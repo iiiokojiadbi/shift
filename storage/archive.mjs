@@ -427,11 +427,6 @@ export async function archiveCall(path, raw) {
     if (!Array.isArray(raw.hints) || !raw.hints.length) throw Error('Supply navigation hints.')
     r.hints = raw.hints
   }
-  if (r.action === 'shadow-select') {
-    if (raw.selection !== null && (!Array.isArray(raw.selection) || !raw.selection.every(name => typeof name === 'string' && name.trim())))
-      throw Error('Expected section titles')
-    r.selection = raw.selection
-  }
   if (r.action === 'shadow-list') {
     if (!Array.isArray(raw.paths) || !raw.paths.every(path => typeof path === 'string')) throw Error('Invalid document selection')
     r.paths = raw.paths

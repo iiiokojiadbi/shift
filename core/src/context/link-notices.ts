@@ -1,5 +1,6 @@
 import { type CheckedLink, reviewLinks, topicSelection } from '../documents/link-review'
 import type { ShadowIndex } from '../documents/scan'
+import { sectionRange, shadowMode } from '../markdown'
 import type { Project } from '../project/load'
 import { recordLabel } from '../records/names'
 import type { ReadRange } from '../records/sources'
@@ -72,6 +73,48 @@ export async function linkNotice(
     const broken = links.filter(row => row.problem)
     if (!broken.length) return ''
     return `[Unresolved knowledge links: ${ids(broken)}. Check this advice before use. ${worker ? 'Report to main.' : inspect(broken[0]!.id)}]\n\n`
+  } catch {
+    return '[Knowledge link check unavailable.]\n\n'
+  }
+}
+
+// Reading documentation should reveal the relevant procedures without
+// requiring the startup map to repeat a file's table of contents.
+export async function documentLinks(
+  project: Project,
+  path: string,
+  text: string,
+  range: ReadRange | ReadRange[] | undefined,
+  worker: boolean,
+) {
+  try {
+    const { links } = await reviewLinks(project, { worker, select: row => row.document === path })
+    const rows = links.filter(row => {
+      if (row.problem) return false
+      if (!range || !row.section) return true
+      try {
+        const target = sectionRange(text, row.section, shadowMode(path))
+        return (Array.isArray(range) ? range : [range]).some(
+          r => target.first < (r.after ?? Infinity) && r.first < (target.after ?? Infinity),
+        )
+      } catch {
+        return false
+      }
+    })
+    if (!rows.length) return ''
+    const topics = new Map<string, CheckedLink[]>()
+    for (const row of rows) {
+      const key = row.file + '\0' + row.topic
+      const group = topics.get(key) ?? []
+      group.push(row)
+      topics.set(key, group)
+    }
+    const labels = [...topics.values()].slice(0, 3).map(group => {
+      const row = group[0]!
+      return ids(group) + ' ' + recordLabel(row.file) + ' → ' + noticeHeading(row.topic)
+    })
+    if (topics.size > labels.length) labels.push('+' + (topics.size - labels.length) + ' more in the full map')
+    return '[Related knowledge: ' + labels.join(' · ') + ']\n\n'
   } catch {
     return '[Knowledge link check unavailable.]\n\n'
   }

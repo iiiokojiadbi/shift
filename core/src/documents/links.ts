@@ -85,9 +85,10 @@ export function annotateMap(lines: string[], start: number, end: number, links: 
     const topic = files.get(row.file)?.get(row.topic)
     const at = files.get(row.document)?.get(row.section)
     if (topic === undefined || topic < 0 || at === undefined || at < 0) continue
-    const list = hints.get(at) ?? []
+    const owner = row.document.startsWith(KNOWLEDGE + '/') ? at : topic
+    const list = hints.get(owner) ?? []
     list.push(row)
-    hints.set(at, list)
+    hints.set(owner, list)
   }
   // Render both projections from the original edges. A filename or a topic
   // can itself contain the separator, even the entire string ".md → ".
@@ -98,6 +99,11 @@ export function annotateMap(lines: string[], start: number, end: number, links: 
       const rows = hints.get(i)
       if (!rows) continue
       for (const row of rows) {
+        if (!row.document.startsWith(KNOWLEDGE + '/')) {
+          const location = row.section ? ' → ' + row.section : ''
+          result.push('    ← ' + (mark?.(row) ?? '') + row.document + location + ' · ' + row.id)
+          continue
+        }
         const file = basename(row.file)
         const label = agent ? agentName('knowledge/' + file) : file
         result.push(`${row.section ? '    ' : '  '}↳ ${mark?.(row) ?? ''}${label} → ${row.topic}`)

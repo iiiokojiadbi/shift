@@ -25,14 +25,7 @@ export function addressSources(paths: Iterable<string>, snapshot: ShadowIndex, k
   return sources
 }
 
-export function addressedEntry(
-  path: string,
-  entry: string,
-  source: AddressSource,
-  file: FileAddresses | undefined,
-  select: boolean,
-  contextOnly = false,
-) {
+export function addressedEntry(path: string, entry: string, source: AddressSource, file: FileAddresses | undefined) {
   const [header, ...lines] = entry.split('\n')
   const knowledge = knowledgePath(path)
   const first = !file
@@ -40,32 +33,23 @@ export function addressedEntry(
     : knowledge
       ? '- ' + file.id + ' ' + header!.slice(2)
       : header!.replace('- `' + path + '`', () => '- ' + file.id + ' `' + basename(path) + '`')
-  const visible = select && source.hints?.selection ? new Set(source.hints.selection) : null
   const pins = new Set(source.hints?.sections.filter(s => s.pin).map(s => s.title))
   const topics = source.topics ?? [
     ...(source.shape.archived ? [] : shadowSections(source.shape, source.hints)).filter(row => !row.pin).map(row => row.title),
     ...(source.hints?.pins ?? []).map(row => row.section ?? ''),
   ]
   const result = [first]
-  let skip = false,
-    count = 0,
-    hidden = 0
+  let count = 0
   const trail = sectionTrail(source.shape, source.hints)
   for (const line of lines) {
-    if (line.startsWith('  pinned')) skip = false
     if (!line.startsWith('  - ')) {
-      if (!skip) result.push(line)
+      result.push(line)
       continue
     }
     const name = topics[count] ?? ''
     const summary = line.endsWith('\\') && line.slice(4) !== name
     const title = line.slice(4, summary ? -1 : undefined)
     count++
-    skip = !!visible && !visible.has(name) && !pins.has(name)
-    if (skip) {
-      hidden++
-      continue
-    }
     if (!file) {
       result.push(line)
       continue
@@ -77,7 +61,6 @@ export function addressedEntry(
     const code = file.code(name, false)
     result.push('  '.repeat(1 + depth) + '- ' + (code || '·') + ' ' + local + (summary ? '\\' : ''))
   }
-  if (visible) result.splice(1, 0, `  selective · ${count} sections · ${hidden} hidden${contextOnly ? '' : ' · doc_outline'}`)
   return result.join('\n')
 }
 

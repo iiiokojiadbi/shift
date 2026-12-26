@@ -1,4 +1,4 @@
-import { linkNotice } from '../context/link-notices'
+import { documentLinks, linkNotice } from '../context/link-notices'
 import { sourceAccess, workerAccess } from '../documents/access'
 import { DIR, KNOWLEDGE } from '../layout'
 import { archiveCall } from '../project/archive'
@@ -73,8 +73,14 @@ export async function readNotice(
   cache?.set(path, snapshot)
   const rows = await snapshot.rows.catch(() => null)
   const sources: SourceNotice = rows ? sourceNotice(project, path, text, rows, range) : { warnings: [], points: [], unavailable: true }
-  if (!isMechanism(path))
-    return { marks, sources, advice: path.startsWith(KNOWLEDGE + '/') ? await linkNotice(project, path, text, range, worker) : '' }
+  if (!isMechanism(path)) {
+    const advice = path.startsWith(KNOWLEDGE + '/')
+      ? await linkNotice(project, path, text, range, worker)
+      : path.startsWith(DIR + '/')
+        ? ''
+        : await documentLinks(project, path, text, range, worker)
+    return { marks, sources, advice }
+  }
   const status: MechanismStatus = rows ? await mechanismStatus(project, path, text, rows) : ({ state: 'unknown' } as const)
   const starts = rows && !range && single ? startRoutes(rows.find(row => !row.section)) : undefined
   const route = starts?.text

@@ -123,7 +123,7 @@ test('An old client cannot publish advice, a pin or a named range with an inspec
   const first = await inspect()
   writeFileSync(path, '# Tests\nRuns without ENV.')
   const { revision } = await inspect()
-  const hint = { section: 'Tests', text: 'Requires ENV.' }
+  const hint = { section: 'Rule', lines: '2', text: 'Requires ENV.' }
   await assert.rejects(call({ action: 'shadow-write', revision: first.revision, ...hint }), /Revision conflict/)
   for (const change of [
     { action: 'shadow-write', ...hint },
@@ -137,7 +137,8 @@ test('An old client cannot publish advice, a pin or a named range with an inspec
   const saved = await call({
     action: 'shadow-write',
     revision: (await prepare(call)).revision,
-    section: 'Tests',
+    section: 'Rule',
+    lines: '2',
     text: 'When to run tests',
   })
   const denied = await call({
@@ -147,7 +148,7 @@ test('An old client cannot publish advice, a pin or a named range with an inspec
         file: 'guide.md',
         revision: saved.revision,
         hints: [
-          { section: 'Tests', text: '' },
+          { section: 'Rule', lines: 'remove', text: '' },
           { section: '', text: 'Wrong advice' },
         ],
       },
@@ -155,8 +156,13 @@ test('An old client cannot publish advice, a pin or a named range with an inspec
   })
   assert.match(denied[0].error, /prepare/)
   assert.equal((await inspect()).hints.sections[0].summary, 'When to run tests')
-  const selected = await call({ action: 'shadow-select', revision: saved.revision, selection: ['Tests'] })
-  await call({ action: 'shadow-write', revision: selected.revision, section: 'Tests', text: '' })
+  await assert.rejects(call({ action: 'shadow-select', revision: saved.revision, selection: ['Tests'] }))
+  await assert.rejects(
+    call({ action: 'shadow-write', revision: (await prepare(call)).revision, section: 'Tests', text: 'Duplicate' }),
+    /lines/,
+  )
+  assert.equal((await inspect()).revision, saved.revision)
+  await call({ action: 'shadow-write', revision: saved.revision, section: 'Rule', lines: 'remove', text: '' })
   assert.deepEqual((await inspect()).hints.sections, [])
 })
 
@@ -181,7 +187,7 @@ test('Inspection separates section changes, reference changes, lost addresses an
     action: 'shadow-annotate',
     revision: (await prepare(call)).revision,
     hints: [
-      { section: 'Guide', text: 'Read the deployment guide.' },
+      { section: 'Deployment', lines: '1-5', text: 'Read the deployment guide.' },
       { section: 'Approval', lines: '9', text: 'Review the answer.' },
     ],
   })
@@ -197,74 +203,13 @@ test('Inspection separates section changes, reference changes, lost addresses an
   assert.equal(duplicate.location, 'ambiguous')
   for (const item of [renamed, duplicate]) assert.deepEqual(item.checks, { text: 'unknown', dependencies: 'unknown' })
   const [added] = await current(before.replace('First', 'New requirement\nFirst'))
-  assert.deepEqual(added.checks, { text: 'changed', dependencies: 'match', extraLines: { count: 1, within: '4-4' } })
-  const [copies] = await current(before.replace('First', 'First\nFirst\nFirst'))
-  assert.deepEqual(copies.checks.extraLines, { count: 2, within: '4-6' })
-  const [end] = await current(before.replace('Second', 'Second\nNot for new releases.'))
-  assert.deepEqual(end.checks.extraLines, { count: 1, within: '6-6' })
-  const [combined] = await current(before.replace('First', 'Red\nGreen').replace('live.md', 'test.md'))
-  assert.deepEqual(combined.checks, { text: 'changed', dependencies: 'changed' })
-  const [wide] = await current(before.replace('Second', 'Second\n' + 'X'.repeat(262145)))
-  assert.equal(wide.checks.extraLines, undefined)
-})
-
-test('Nested insertion clues reuse only candidates that reproduce each parent, independent of hint order', async () => {
-  const keys = ['A', 'B', 'C']
-  const page = changed =>
-    keys
-      .map(
-        key =>
-          `# ${key}\n${'old line '.repeat(8).concat('\n').repeat(280)}${changed && key === 'C' ? 'new' : 'old'}\n## Detail\nrepeat\n${changed ? 'repeat\n' : ''}end`,
-      )
-      .join('\n')
-  const titles = keys.flatMap(key => [key, key + ' → Detail'])
-  async function check(order) {
-    const { path, call } = fixture()
-    writeFileSync(path, page(false))
-    const { revision } = await prepare(call)
-    await call({ action: 'shadow-annotate', revision, hints: order.map(section => ({ section, text: 'See ' + section })) })
-    writeFileSync(path, page(true))
-    const { positions } = await call({ action: 'shadow-inspect' })
-    const checks = Object.fromEntries(positions.map(row => [row.title, row.checks]))
-    for (const key of keys) {
-      const detail = checks[key + ' → Detail'].extraLines
-      assert.equal(detail.count, 1)
-      const [start, end] = detail.within.split('-').map(Number)
-      assert.equal(end, start + 1)
-      if (key !== 'C') assert.deepEqual(checks[key].extraLines, detail)
-    }
-    assert.equal(checks.C.extraLines, undefined)
-    assert.equal(checks.C.insertion, 'limit')
-    const alone = await call({ action: 'shadow-inspect', sections: ['A'] })
-    assert.equal(alone.positions.find(row => row.title === 'A').checks.insertion, 'limit')
-    assert.equal(alone.positions.find(row => row.title === 'A → Detail').checks, undefined)
-    const { documents } = await call({ action: 'shadow-review', paths: ['guide.md'], query: 'see b →' })
-    assert.deepEqual(
-      documents[0].pending.map(row => row.title),
-      ['B → Detail'],
-    )
-    return checks
-  }
-  assert.deepEqual(await check(titles), await check(titles.toReversed()))
-})
-
-test('Equal-cost checks share the limit in source order and focused review can check the skipped one', async () => {
-  const page = extra => ['A', 'B'].map(key => `# ${key}\n${('x'.repeat(64) + '\n').repeat(199)}end${extra}`).join('\n')
-  for (const order of [
-    ['B', 'A'],
-    ['A', 'B'],
-  ]) {
-    const { path, call } = fixture()
-    writeFileSync(path, page(''))
-    const { revision } = await prepare(call)
-    await call({ action: 'shadow-annotate', revision, hints: order.map(section => ({ section, text: 'Read ' + section })) })
-    writeFileSync(path, page('\nExtra'))
-    const { positions } = await call({ action: 'shadow-inspect' })
-    assert.deepEqual(positions.find(row => row.title === 'A').checks.extraLines, { count: 1, within: '202-202' })
-    assert.equal(positions.find(row => row.title === 'B').checks.insertion, 'limit')
-    const { documents } = await call({ action: 'shadow-review', paths: ['guide.md'], query: 'read b' })
-    assert.deepEqual(documents[0].pending[0].checks.extraLines, { count: 1, within: '404-404' })
-  }
+  assert.equal(added.state, 'review')
+  assert.equal(added.checks.text, 'unknown')
+  const { documents } = await call({ action: 'shadow-review', paths: ['guide.md'], query: 'deployment' })
+  assert.deepEqual(
+    documents[0].pending.map(row => row.title),
+    ['Deployment'],
+  )
 })
 
 test('A short answer without saved neighbors needs review but cannot prove displacement', async () => {
@@ -281,114 +226,10 @@ test('A short answer without saved neighbors needs review but cannot prove displ
   assert.deepEqual(review.documents[0].pending[0].checks, answer.checks)
 })
 
-test('Extra lines can start at the heading when a fence hides its other occurrence', async () => {
-  const { path, call } = fixture()
-  const before = '# Guide\n~~~\ntext\n~~~'
-  writeFileSync(path, before)
-  const { revision } = await prepare(call)
-  await call({ action: 'shadow-write', revision, section: 'Guide', text: 'Check the example.' })
-  writeFileSync(path, '# Guide\n~~~\n' + before)
-  const [guide] = (await call({ action: 'shadow-inspect' })).positions
-  assert.equal(guide.state, 'review')
-  assert.deepEqual(guide.checks.extraLines, { count: 2, within: '1-4' })
-  const review = await call({ action: 'shadow-review', paths: ['guide.md'] })
-  assert.deepEqual(review.documents[0].pending[0].checks, guide.checks)
-})
-
-test('Soft wrapping is evidence for review, independent of intermediate reads, the outline cache and sibling writes', async () => {
-  const before = '# Guide\n\nCheck each step first.\n\n- Keep the order.\n\nWait 15 minutes.\n# Other\nContinue.'
-  const wrapped = before.replace('each step', 'each\nstep').replace('15 minutes', '15\nminutes')
-  const neighbor = wrapped.replace('Continue.', 'Resume.')
-  const final = 'Intro\n\n' + neighbor
-  for (const sequential of [true, false]) {
-    const { path, call, cache } = fixture()
-    const inspect = () => call({ action: 'shadow-inspect' })
-    const save = async section =>
-      call({ action: 'shadow-write', section, revision: (await prepare(call)).revision, text: 'Read the steps.' })
-    const paths = ['guide.md']
-    const map = () => call({ action: 'shadow-list', metadata: true, cache: true, paths })
-    const review = async text => {
-      writeFileSync(path, text)
-      const { positions, hints, revision } = await inspect()
-      assert.equal(positions[0].state, 'review')
-      assert.equal(positions[0].checks.wrapping, 'equivalent')
-      assert.equal(
-        hints.sections.some(row => row.title === 'Guide'),
-        false,
-      )
-      const doc = (await call({ action: 'shadow-review', paths })).documents[0]
-      assert.equal(doc.revision, revision)
-      assert.deepEqual(doc.pending[0].checks, positions[0].checks)
-      assert.doesNotMatch(JSON.stringify(doc), /Wait 15|Check each/)
-      return revision
-    }
-    writeFileSync(path, before)
-    await save('Guide')
-    if (sequential) {
-      await review(wrapped)
-      await review(neighbor)
-      await save('Other')
-      const outline = await map()
-      assert.doesNotMatch(JSON.stringify(outline), /wrapping|proseV1/)
-      rmSync(cache)
-    }
-    const revision = await review(final)
-    await map()
-    assert.equal(await review(final), revision)
-    for (const change of [
-      final.replace('15', '51'),
-      final.replace('Wait', 'Do not wait'),
-      final.replace('Keep', 'Change'),
-      final.replace('each\nstep', 'each  \nstep'),
-      final.replace('each\nstep', 'each  step'),
-      final.replace('Wait', '> Wait'),
-      final.replace('# Guide', '## Guide'),
-      final + '\n# Guide\nAnother.',
-    ]) {
-      writeFileSync(path, change)
-      const item = (await inspect()).positions[0]
-      assert.equal(item.state, 'review')
-      assert.equal(item.checks.wrapping, undefined, change)
-    }
-    writeFileSync(path, before)
-    assert.equal((await inspect()).positions[0].state, 'verified')
-  }
-})
-
-test('Old hints cannot learn a prose fingerprint from an unreviewed edit', async () => {
-  const { path, root, call } = fixture()
-  const file = 'guide.md'
-  const before = '# Guide\nRead the steps.\n# Other\nNotes.'
-  writeFileSync(path, before)
-  const inspect = () => call({ action: 'shadow-inspect' })
-  const save = async section => call({ action: 'shadow-write', section, text: 'Check.', revision: (await prepare(call)).revision })
-  await save('Guide')
-  const db = openStore(join(root, '.shift/history.db'))
-  try {
-    db.transactionSync(() => {
-      const key = 'shadow:' + contentID(file)
-      const record = db.get(key)
-      const row = record.versions[0].hints.sections[0]
-      assert.doesNotMatch(JSON.stringify(row), /Read the steps/)
-      delete row.anchor.proseV1
-      db.putSync(key, record)
-    })
-  } finally {
-    db.close()
-  }
-  writeFileSync(path, before.replace('the steps', 'the\nsteps'))
-  await save('Other')
-  assert.deepEqual((await inspect()).positions[0].checks, { text: 'changed', dependencies: 'match' })
-  const selection = [{ path: file, revision: (await inspect()).revision, sections: [{ title: 'Guide', summary: 'Check.' }] }]
-  assert.equal((await call({ action: 'shadow-confirm', paths: [file], selection })).confirmed[0].remaining, 0)
-  writeFileSync(path, before.replace('Read the', 'Read\nthe'))
-  assert.equal((await inspect()).positions[0].checks.wrapping, 'equivalent')
-})
-
 test('Comparison measures the reviewed range, not the entire file or a sparse set of locator samples', async () => {
   const { path, call } = fixture()
   const file = 'guide.md'
-  const compare = async (before, after, section = 'Guide', lines) => {
+  const compare = async (before, after, section = '', lines) => {
     writeFileSync(path, before)
     const { revision } = await prepare(call)
     await call({ action: 'shadow-write', revision, section, lines, text: 'Check the condition.' })
@@ -396,7 +237,7 @@ test('Comparison measures the reviewed range, not the entire file or a sparse se
     const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: before } })
     return report.documents[0].pending.find(item => item.title === section).change
   }
-  const old = '# Guide\nOne two three four five six seven eight nine ten.\n# Other\nUnrelated.'
+  const old = '# Guide\nOne two three four five six seven eight nine ten.'
   const number = await compare(old, old.replace('ten', '11'))
   assert.equal(number.beforeTokens, 13)
   assert.equal(number.tokenEdits, 1)
@@ -422,7 +263,7 @@ test('Comparison measures the reviewed range, not the entire file or a sparse se
   const swapped = await compare('# Guide\nOne two three', '# Guide\nthree two One')
   assert.equal(swapped.tokenEdits, 2)
   const ref = '# Guide\nSee [link].\n# Other\n[link]: prod.md'
-  const link = await compare(ref, ref.replace('prod', 'test'))
+  const link = await compare(ref, ref.replace('prod', 'test'), 'See reference', '2')
   assert.equal(link.dependenciesChanged, true)
   assert.equal(link.textChanged, false)
   assert.equal(link.tokenEdits, 0)
@@ -445,48 +286,11 @@ test('Comparison measures the reviewed range, not the entire file or a sparse se
   assert.equal(other.reflow, undefined)
 })
 
-test('Plain reflow excludes markup, hidden premises, changed spacing, and uncertain targets', async () => {
-  const { path, call } = fixture()
-  const file = 'guide.md'
-  for (const [a, b, wrapping] of [
-    ['Only after review.', 'Never after review.'],
-    ['Wait 15 minutes.', 'Wait 50 minutes.'],
-    ['Check the state.', 'Check  the state.'],
-    ['Check the state.', 'Check\tthe state.'],
-    ['\n\rAlpha beta\n- Limit 10', '\n\rAlpha beta\n- Limit 99'],
-    ['Check the\u00a0state.', 'Check\nthe\u00a0state.'],
-    ['Check the state.', 'Check\n the state.'],
-    ['Check the state.', 'Check\nthe state.\n\nAnother paragraph.'],
-    ['Check the state.\n\nOther.', 'Check\nthe state.\n\nOther.', 'equivalent'],
-    ['<em>Check the state.</em>', '<em>Check\nthe state.</em>'],
-    ['Check a | b\n--- | ---\n1 | 2', 'Check\na | b\n--- | ---\n1 | 2'],
-    ['Check *the state.*', 'Check *the\nstate.*'],
-    ['Check the state.', 'Check  \nthe state.'],
-    ['Check the state.', 'Check\n\nthe state.'],
-    ['Read `the value`.', 'Read `the\nvalue`.'],
-    ['Read [this rule](a.md).', 'Read [this\nrule](a.md).'],
-    ['- Check the state.', '- Check\nthe state.'],
-    ['> Check the state.', '> Check\nthe state.'],
-    ['```\nRun the command\n```', '```\nRun\nthe command\n```'],
-    ['    Run the command', '    Run\nthe command'],
-    ['Check the state.\n# Next\nA', 'Check\nthe state.\n# Next\nB', 'equivalent'],
-    ['Check the state.', 'Check\nthe state.\n# Guide\nOther'],
-  ]) {
-    const before = '# Guide\n' + a
-    writeFileSync(path, before)
-    const { revision } = await prepare(call)
-    await call({ action: 'shadow-write', revision, section: 'Guide', text: 'Read first.' })
-    writeFileSync(path, '# Guide\n' + b)
-    const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: before } })
-    assert.equal(report.documents[0].pending[0].change.reflow, undefined, b)
-    assert.equal(report.documents[0].pending[0].checks.wrapping, wrapping, b)
-  }
-})
-
 test('A skipped file comparison does not spend a short section’s budget; file endings still belong to the baseline', async () => {
   const { path, call } = fixture()
   const file = 'guide.md'
-  const before = '# Guide\nCheck status.\n# Other\nKeep.\n'
+  const before =
+    '# Guide\nCheck status of the last deployment and review each exit code before deciding if a second attempt is safe.\n# Other\nKeep.\n'
   const wrap = before.replace('Check status', 'Check\nstatus')
   const review = async (base, current) => {
     writeFileSync(path, base)
@@ -496,7 +300,7 @@ test('A skipped file comparison does not spend a short section’s budget; file 
       revision,
       hints: [
         { section: '', text: 'Overview.' },
-        { section: 'Guide', text: 'Check status.' },
+        { section: 'Procedure', lines: '2', text: 'Check status.' },
       ],
     })
     writeFileSync(path, current)
@@ -507,24 +311,33 @@ test('A skipped file comparison does not spend a short section’s budget; file 
   assert.equal(ending.textChanged, true)
   assert.equal(ending.tokenChangePercent, 0)
   const [, changed] = await review(before, wrap.trimEnd())
-  assert.equal(changed.reflow, undefined)
+  assert.equal(changed.candidateOnly, true)
   const [, differentEol] = await review(before, wrap.replace('Keep.\n', 'Keep.\r\n'))
-  assert.equal(differentEol.reflow, undefined)
+  assert.equal(differentEol.candidateOnly, true)
   const extra = 'x'.repeat(600000)
   const [large, guide] = await review(before + extra, wrap + extra)
   assert.deepEqual(large, { unavailable: 'comparison limit' })
-  assert.equal(guide.reflow, true)
+  assert.equal(guide.candidateOnly, true)
+  assert.equal(guide.tokenEdits, 0)
 })
 
-test('A new sibling hint cannot vouch for another section’s baseline or authorize MDX reflow', async () => {
+test('A new sibling range cannot vouch for another baseline in Markdown or MDX', async () => {
   const { root, call } = fixture()
   for (const file of ['guide.md', 'guide.mdx']) {
     const path = join(root, file)
-    const original = '# Task\nRead this first.\n# Other\nA'
+    const original =
+      '# Task\nRead this first. Check every operation before it runs and save the previous result before continuing with anything else.\n# Other\nA'
     const second = original.replace('first.', 'last.')
     const annotate = async section => {
       const { revision } = await prepare(call, file)
-      await call({ action: 'shadow-write', file, revision, section, text: 'Read the procedure.' })
+      await call({
+        action: 'shadow-write',
+        file,
+        revision,
+        section: section + ' instructions',
+        lines: section === 'Task' ? '2' : '4',
+        text: 'Read the procedure.',
+      })
     }
     writeFileSync(path, original)
     await annotate('Task')
@@ -540,9 +353,8 @@ test('A new sibling hint cannot vouch for another section’s baseline or author
     assert.equal(result.tokenEdits, 1)
     assert.equal(result.reflow, undefined)
     writeFileSync(path, original.replace('this first', 'this\nfirst'))
-    assert.equal((await review(original)).reflow, file === 'guide.md' ? true : undefined)
-    const row = (await call({ file, action: 'shadow-inspect' })).positions[0]
-    assert.equal(row.checks.wrapping, file === 'guide.md' ? 'equivalent' : undefined)
+    assert.equal((await review(original)).candidateOnly, true)
+    assert.equal((await call({ file, action: 'shadow-inspect' })).positions[0].state, 'review')
   }
 })
 
@@ -789,7 +601,7 @@ test('A warm private pin reuses the outline without persisting the quoted passag
   }
 })
 
-test('Confirming a description cannot verify an unselected legacy hint without an anchor', async () => {
+test('Old heading hints and startup selections never return to navigation or pending review', async () => {
   const { root, path, call } = fixture()
   const file = 'guide.md'
   const settings = 'schema_version = 4\n[docs]\nsources=["guide.md"]'
@@ -805,35 +617,44 @@ test('Confirming a description cannot verify an unselected legacy hint without a
       const key = 'shadow:' + contentID(file)
       const record = db.get(key)
       record.managed = [contentID(root)]
+      record.selection = { tree: contentID(root), names: ['Topic'] }
       record.versions[0].hints.sections.push({ title: 'Topic', summary: 'Legacy' })
       db.putSync(key, record)
     })
   } finally {
     db.close()
   }
-  assert.equal((await inspect()).hints.sections[0].summary, 'Legacy')
+  assert.deepEqual((await inspect()).hints.sections, [])
+  assert.equal((await inspect()).hints.selection, undefined)
+  for (let i = 0; i < 2; i++) {
+    const cached = await call({ action: 'shadow-list', paths: [file], cache: true, metadata: true })
+    assert.doesNotMatch(JSON.stringify(cached.entries[file].hints), /Legacy|selection/)
+  }
   writeFileSync(path, prefix + 'Changed')
-  assert.equal((await inspect()).hints.reviews.length, 2)
+  assert.equal((await inspect()).hints.reviews.length, 1)
   writeFileSync(path, prefix + 'Further edits')
   const { revision, pending } = (await call({ action: 'shadow-review', paths: [file] })).documents[0]
-  assert.deepEqual(pending.find(row => row.title === 'Topic').checks, { baseline: 'unknown' })
+  assert.deepEqual(
+    pending.map(row => row.title),
+    [''],
+  )
   const mismatch = await call({
     action: 'shadow-confirm',
     expected,
     paths: [file],
     selection: [{ path: file, revision, description: 'Checked', sections: [{ title: 'Topic', summary: 'Wrong path' }] }],
   })
-  assert.match(mismatch.conflicts[0].reason, /full heading path/)
+  assert.match(mismatch.conflicts[0].reason, /pending sections/)
   assert.equal((await inspect()).revision, revision)
-  assert.equal((await inspect()).hints.reviews.length, 2)
+  assert.equal((await inspect()).hints.reviews.length, 1)
   const result = await call({
     action: 'shadow-confirm',
     expected,
     paths: [file],
     selection: [{ path: file, revision, description: 'Checked' }],
   })
-  assert.equal(result.confirmed[0].remaining, 1)
+  assert.equal(result.confirmed[0].remaining, 0)
   const { hints } = await inspect()
   assert.deepEqual(hints.sections, [])
-  assert.equal(hints.reviews[0].title, 'Topic')
+  assert.equal(hints.reviews, undefined)
 })

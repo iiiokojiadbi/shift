@@ -177,10 +177,10 @@ test('knowledge has its own navigation and links to a document section without e
   assert.equal(await readFixture(join(cwd, '.shift/map')), map)
   const projected = run('map')
   assert.match(projected, /## Knowledge[\s\S]+experience:edits` — Traps[\s\S]+## Documents without descriptions/)
-  assert.match(projected, /docs\/release.md`[\s\S]+Publish\n +↳ experience:edits → Verify/)
+  assert.match(projected, /Verify\n +← docs\/release.md → Publish · k-/)
   await page.locator('[data-page=map]').click()
-  await page.locator('article button', { hasText: '↳ experience:edits → Verify' }).click()
-  await page.getByText('Local detail', { exact: true }).waitFor()
+  await page.locator('article button', { hasText: '← docs/release.md → Publish · ' + link.id }).click()
+  await page.getByText('Procedure', { exact: true }).waitFor()
   await button('Убрать связь').click()
   await button('Убрать связь').waitFor({ state: 'detached' })
   assert.deepEqual(run('links'), [])
@@ -192,7 +192,7 @@ test('knowledge has its own navigation and links to a document section without e
   const next = run('link', 'experience:edits', 'Verify', document)
   assert.notEqual(next.id, link.id)
   assert.throws(() => run('unlink', link.id), /Revision conflict/)
-  assert.match(run('map'), /release.md`\n {2}↳ experience:edits → Verify/)
+  assert.match(run('map'), /Verify\n {4}← docs\/release.md · k-/)
   await writeFixture(join(cwd, file), '## Verify\n\n### Verify')
   assert.match(run('links')[0].problem, /ambiguous/)
   assert.throws(() => run('link', 'experience:edits', 'Verify', document), /ambiguous/)
@@ -254,7 +254,7 @@ test('a runbook links to experience and to a mapped document from the same panel
   assert.equal(run('link', 'experience:build', 'Cache', 'runbook:build', 'Check').id, links[0].id)
   assert.throws(() => run('link', 'runbook:build', 'Check', 'experience:build', 'Cache'), /Link experience/)
   assert.throws(() => run('link', 'experience:build', 'Cache', 'experience:build', 'Cache'), /Link experience/)
-  assert.match(run('map'), /Packaging\n {4}↳ runbook:build → Check/)
+  assert.match(run('map'), /← docs\/build.md → Packaging · k-/)
   assert.match(run('map'), /Check\n {4}↳ experience:build → Cache/)
   await page.locator('section button', { hasText: 'experience:build → Cache' }).click()
   await page.getByText('Clear cache.', { exact: true }).waitFor()
@@ -348,7 +348,7 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["manual.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
   const { revision } = (await call({ action: 'shadow-inspect', file, prepare: true })).prepared
-  await call({ action: 'shadow-write', file, revision, section: 'Auth → Users → Refresh', text: 'Check rotation' })
+  await call({ action: 'shadow-write', file, revision, section: 'Rotation', lines: '4', text: 'Check rotation' })
   await call({
     action: 'shadow-write',
     file,
@@ -375,7 +375,7 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
     .getByText(/Check rotation/)
     .waitFor()
   const hints = page.locator('[data-shadow-hints]')
-  assert.equal(await hints.locator('button strong').innerText(), 'Refresh')
+  assert.equal(await hints.locator('button strong').innerText(), 'Rotation')
   assert.match(await hints.innerText(), /Users/)
   assert.doesNotMatch(await hints.innerText(), /Device help/)
   assert.ok((await hints.boundingBox()).x > (await page.locator('article').boundingBox()).x)
@@ -510,7 +510,7 @@ test('the section picker saves the full Shadow path even when a hint looks like 
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
-  await call({ action: 'shadow-write', revision, section: 'Guide → Setup', text: 'pinned:' })
+  await call({ action: 'shadow-write', revision, section: 'Procedure', lines: '3', text: 'pinned:' })
   const row = run('case', 'create', 'Setup link')
   await page.goto(url)
   await page.locator('.card').click()

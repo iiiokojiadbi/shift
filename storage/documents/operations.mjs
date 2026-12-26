@@ -59,7 +59,7 @@ export function shadowOperation(history, store, r) {
           const snapshot = sourceAt(root, source, record)
           entry.text = snapshot.text
           bytes += Number(source.stat.size)
-          if (record.versions.length || record.managed || record.selection) entry.hints = navigation(root, record, snapshot).hints
+          if (record.versions.length || record.managed) entry.hints = navigation(root, record, snapshot).hints
         }
         entries[path] = entry
       } catch (error) {
@@ -81,12 +81,11 @@ export function shadowOperation(history, store, r) {
     if (!hints.reviews?.length) return null
     const prior = new Map(saved.sections.map(row => [row.title, row]))
     const results = new Map(positions.map(row => [row.title, row]))
-    const pending =
-      r.query || r.section
-        ? hints.reviews.filter(({ title }) =>
-            view.requested(title, title ? prior.get(title)?.summary : (saved.previousDescription ?? saved.description)),
-          )
-        : hints.reviews
+    const pending = r.query
+      ? hints.reviews.filter(({ title }) =>
+          view.requested(title, title ? prior.get(title)?.summary : (saved.previousDescription ?? saved.description)),
+        )
+      : hints.reviews
     if (!pending.length) return null
     const before = r.files?.[path]
     let baseline, compare
@@ -170,12 +169,6 @@ export function shadowOperation(history, store, r) {
     })
     return { path, revision: result.revision, remaining: result.hints.reviews?.length ?? 0 }
   }
-  if (r.action === 'shadow-select') {
-    const updated = { ...record, revision: randomUUID() }
-    if (r.selection === null) delete updated.selection
-    else updated.selection = { tree, names: r.selection, checkout: documentCheckout(root, path, r.checkout) }
-    return publish(updated)
-  }
   const next = retainedHints(saved, hints)
   const seen = new Set()
   for (const { section: title, lines = '', text: summary } of r.hints ?? [r]) {
@@ -193,38 +186,34 @@ export function shadowOperation(history, store, r) {
     const value = summary.trim()
     if (/<!--\s*\/?shift:docs/.test(value)) throw Error('Reserved map marker in navigation hint.')
     const pin = r.action === 'shadow-pin'
+    if (title && !lines) throw Error('Use a file description or name a passage with lines.')
     if (pin && (!title || !lines || lines === 'remove')) throw Error('Pin a named range of lines.')
     if (!preparation && (pin || value || (lines && lines !== 'remove')))
       throw Error('Update and restart Shift, then use prepare before saving a hint or pin.')
     if (!title) {
       if (lines) throw Error('Supply a virtual section title with lines.')
-      // A range preparation also covers the file description in a combined
-      // batch. A missing section on a single edit must not change the file label.
-      if (scope && value && !r.hints?.some(edit => edit.section && edit.text?.trim() && !edit.lines))
-        throw Error('Include a prepared section hint or prepare with path alone for a description.')
+      if (scope) throw Error('Prepare the file description separately or use full=true.')
       next.description = value
     } else {
-      if (!title.trim() || title.trim() !== title || (lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')
+      if (!title.trim() || title.trim() !== title || /<!--|\\$/.test(title)) throw Error('Invalid section title.')
       const old = next.sections.find(row => row.title === title)
       next.sections = next.sections.filter(row => row !== old)
       if (lines === 'remove') {
-        if (!old?.virtual || value) throw Error('Remove an existing virtual section with an empty replacement.')
+        if (!old || value) throw Error('Remove an existing virtual section with an empty replacement.')
       } else {
-        if (old?.virtual && !lines) throw Error('Supply the current lines for a virtual section, or "remove".')
-        if (value || lines) {
-          const anchor = anchors().captureHint(title, lines)
-          if (scope && !scope.some(([first, after]) => first <= anchor.first && anchor.after <= after))
-            throw Error('Prepare the section or lines you are annotating: ' + title)
-          const active = hints.sections.find(row => row.title === title && row.first === anchor.first && row.after === anchor.after)
-          next.sections.push({
-            title,
-            summary: value,
-            source: digest,
-            anchor,
-            ...(lines ? { virtual: true, binding: active?.binding ?? randomUUID() } : {}),
-            ...(pin ? { pin: true } : {}),
-          })
-        }
+        const anchor = anchors().capture(title, lines)
+        if (scope && !scope.some(([first, after]) => first <= anchor.first && anchor.after <= after))
+          throw Error('Prepare the section or lines you are annotating: ' + title)
+        const active = hints.sections.find(row => row.title === title && row.first === anchor.first && row.after === anchor.after)
+        next.sections.push({
+          title,
+          summary: value,
+          source: digest,
+          anchor,
+          virtual: true,
+          binding: active?.binding ?? randomUUID(),
+          ...(pin ? { pin: true } : {}),
+        })
       }
     }
   }

@@ -26,7 +26,7 @@
   - Document reminders and shift preparation
 - Private hints and review
   - Private hints, pins and review
-  - Passage comparisons and reflow
+  - Passage comparisons
 - Workspace behavior
   - Workspace theme
   - Web archive lifetime
@@ -140,6 +140,8 @@ A failed [archive process](../storage/cli.mjs) can report a structured pre-write
 
 **Start with** [Resolution](../core/src/documents/link-review.ts), [notices](../core/src/context/link-notices.ts), [map observation](../core/src/context/map-observer.ts), [worker observation](../core/src/context/changes.ts).
 
+Put links to documents under the [knowledge topic](../core/src/documents/links.ts) and show relevant topics in an ordinary [document read](../core/src/records/mechanisms.ts). On a map click, check the saved ID and current path under the reader's role in the [server](../workspace/server/routes.mjs) and [reader](../workspace/record-edit.ts).
+
 Compare role visibility, scoped knowledge reads, the initial unresolved IDs in the map cursor, preparation, [workspace links](../workspace/knowledge-links.ts), [CLI selectors](../workspace/cli/commands.mjs) and [single-link reads](../core/src/tools/shift-read.ts). Check both endpoints before showing a helper any link details. Preserve explicit removals without announcing a recovery.
 
 **Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [role instructions](../core/test/tools.test.ts).
@@ -166,7 +168,7 @@ Agent map in [`documents/address-map.ts`](../core/src/documents/address-map.ts),
 
 **Start with** [Visibility](../core/src/documents/access.ts), [index](../core/src/documents/scan.ts), [`documents/startup-map.ts`](../core/src/documents/startup-map.ts), [`context/session.ts`](../core/src/context/session.ts).
 
-The [CLI](../workspace/cli/commands.mjs) uses the role snapshot for `map --startup` and the working store for `records --knowledge`. Check main and worker context, direct reads, session previews and [`workspace/web/sizes.tsx`](../workspace/web/sizes.tsx). Compare the delivered map with the full map.
+The [CLI](../workspace/cli/commands.mjs) uses the role snapshot for `map --startup` and the working store for `records --knowledge`. Check main and worker context, direct reads, session previews and [`workspace/web/sizes.tsx`](../workspace/web/sizes.tsx). Compare the file rows and separate pinned passages at startup with the headings available on the full map. Count both document groups together.
 
 **Tests** — [`tools.test.ts`](../core/test/tools.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs).
 
@@ -174,7 +176,7 @@ The [CLI](../workspace/cli/commands.mjs) uses the role snapshot for `map --start
 
 **Start with** [Inventory and visibility](../core/src/documents/entries.ts), [private labels](../storage/map-entries.mjs) and [map layout](../core/src/documents/map-layout.ts).
 
-Main prepares a revision for one path. Group only assets discovered by [Shadow Docs](../core/src/documents/scan.ts). Share the same classification across the map, [folder outline](../core/src/documents/read.ts) and preparation. Resolve the closest collection before counting individual exceptions. Keep folder totals independent of document pagination and expand relative exception names for map cursors. Keep omitted members in the map cursor for selective reads. Check [shift preparation](../core/src/shift/preparation.ts), [workspace navigation](../workspace/navigation.ts), CLI and private backup.
+Main prepares a revision for one path. Group only assets discovered by [Shadow Docs](../core/src/documents/scan.ts). Share the same classification across the map, [folder outline](../core/src/documents/read.ts) and preparation. Resolve the closest collection before counting individual exceptions. Keep folder totals independent of document pagination and expand relative exception names for map cursors. Keep omitted members in the map cursor for targeted reads. Check [shift preparation](../core/src/shift/preparation.ts), [workspace navigation](../workspace/navigation.ts), CLI and private backup.
 
 **Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [backup and CLI](../workspace/test/backup.test.mjs), [web links](../workspace/test/web.test.ts).
 
@@ -182,7 +184,7 @@ Main prepares a revision for one path. Group only assets discovered by [Shadow D
 
 **Start with** [Map cursor](../core/src/context/map-reads.ts), [session snapshot](../core/src/context/session.ts), [reads](../core/src/tools/shift-read.ts) and the main and worker checkpoints in each adapter.
 
-Compare the full projection from the same startup render with the visible rows. Pass collection membership from the [map layout](../core/src/documents/map-layout.ts) to the reader. Choose between a list and a summary before advancing the cursor. Remember which collections covered nested files so a loose count in the parent folder cannot absorb their removals. Preserve the fingerprints and omitted keys independently of notice delivery. Start over on history replacement.
+Compare the full projection from the same startup render with the visible rows. Omitted outlines keep their fingerprints. Track budget omissions separately so an unchanged refresh stays quiet. Pass collection membership from the [map layout](../core/src/documents/map-layout.ts) to the reader. Choose between a list and a summary before advancing the cursor. Remember which collections covered nested files so a loose count in the parent folder cannot absorb their removals. Preserve the fingerprints and omitted keys independently of notice delivery. Start over on history replacement.
 
 **Tests** — [Collection changes](../core/test/map-reads.test.ts) and [partial reads](../adapters/npm/test/working-records.test.ts).
 
@@ -208,15 +210,15 @@ Check direct and batched reads, own writes, fresh review warnings and [host chec
 
 **Start with** [`core/src/documents/edits.ts`](../core/src/documents/edits.ts), [`storage/documents/anchors.mjs`](../storage/documents/anchors.mjs), [annotations](../storage/documents/annotations.mjs) and [document operations](../storage/documents/operations.mjs).
 
-`shift_record` [prepares source ranges](document-hints.md#private-hints-and-virtual-sections) before a hint or pin. Test a stale preparation and an unread sibling. Check manual `sft docs confirm` separately. [Navigation](../workspace/navigation.ts) keeps file line numbers for excerpts. [The reader](../workspace/web/components/reader.tsx) pairs the saved text with its [annotations](../workspace/web/components/annotations.tsx). Check a moved passage, a draft and a changed passage. Toggle notes and check that the [reading column](../workspace/web/components/reader.module.css) stays in place.
+`shift_record` [prepares source ranges](document-hints.md#private-hints-and-virtual-sections) before naming or pinning a passage. A file description only needs the path and a prepared revision. Test a stale preparation and an unread sibling. Check manual `sft docs confirm` separately. [Navigation](../workspace/navigation.ts) keeps file line numbers for excerpts. [The reader](../workspace/web/components/reader.tsx) pairs the saved text with its [annotations](../workspace/web/components/annotations.tsx). Check a moved passage, a draft and a changed passage. Toggle notes and check that the [reading column](../workspace/web/components/reader.module.css) stays in place.
 
 **Tests** — [`storage/test/documents.test.mjs`](../storage/test/documents.test.mjs), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`annotations.test.mjs`](../workspace/test/browser/annotations.test.mjs).
 
-### Passage comparisons and reflow
+### Passage comparisons
 
 **Start with** [`storage/documents/anchors.mjs`](../storage/documents/anchors.mjs) and [`storage/documents/comparison.mjs`](../storage/documents/comparison.mjs).
 
-`shift_record` inspection and [CLI review](../workspace/cli/commands.mjs) show [review clues](document-hints.md#review-a-changed-hint) from saved fingerprints. Check literal search against visible pending advice. [Short address mentions](../workspace/hint-mentions.ts) search the full visible hint index and resolve the target with the shared reader. Keep candidate mentions separate from saved links and source bindings. Only [explicit comparisons](../workspace/project.ts) with the original file measure edits or enable reflow confirmation. The startup map runs neither diagnostic.
+`shift_record` inspection and [CLI review](../workspace/cli/commands.mjs) show [review clues](document-hints.md#review-a-changed-hint) from saved fingerprints. Check literal search against visible pending advice. [Short address mentions](../workspace/hint-mentions.ts) search the full visible hint index and resolve the target with the shared reader. Keep candidate mentions separate from saved links and source bindings. Only [explicit comparisons](../workspace/project.ts) with the original file measure edits. Verification requires reading the current text and checking each selected range.
 
 **Tests** — [`storage/test/documents.test.mjs`](../storage/test/documents.test.mjs), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs).
 

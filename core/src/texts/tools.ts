@@ -20,7 +20,7 @@ export function resultHeader(label: string, index: number, count: number) {
   return `--- [${index + 1}/${count}] ${label.replace(/[\r\n\u2028\u2029]+/g, ' ')} ---`
 }
 
-export const REVIEW_SCOPE = 'affected documentation, section summaries, user decisions and knowledge'
+export const REVIEW_SCOPE = 'affected documentation, file descriptions and marked passages, user decisions and knowledge'
 export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including procedures and pitfalls or mechanisms verified this stretch. Use updated for changes this stretch, otherwise no_changes_needed. The letter alone does not count.`
 
 export const SHIFT_INSTRUCTIONS = `Call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift with your working letter, omit action and pass after and review.`
@@ -36,8 +36,6 @@ export function recordHelp(raw: Record<string, unknown>) {
   const action = raw.action
   if (
     action === 'pin' ||
-    action === 'selective' ||
-    action === 'automatic' ||
     (action === 'annotate' && raw.lines !== undefined) ||
     (action === 'prepare' && raw.allowLarge) ||
     (raw.targets !== undefined && (action === 'inspect' || action === 'prepare' || action === 'annotate'))
@@ -49,7 +47,7 @@ export function recordHelp(raw: Record<string, unknown>) {
 }
 
 export const GUIDE_DESCRIPTION =
-  'Get the Shift startup instructions for your current project and level. Use docs for pins, selective maps and virtual sections, editing for batches, drafts and deletion, flow for recovery and saved history, migration for project upgrades.'
+  'Get the Shift startup instructions for your current project and level. Use docs for file descriptions, pins and virtual sections, editing for batches, drafts and deletion, flow for recovery and saved history, migration for project upgrades.'
 
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
@@ -72,7 +70,7 @@ export const STATUS_DESCRIPTION =
 export const STATUS_SCHEMA = { type: 'object', properties: {} }
 
 export const OUTLINE_DESCRIPTION =
-  'Find a section in a document or knowledge record. Use filter for heading paths and summaries, then read a result by ID or heading path. A folder or ./ shows document and asset counts, descriptions and asset formats. Page numbers start at 1.'
+  'Find a section in a document or knowledge record. Use filter for heading paths and knowledge summaries, then read a result by ID or heading path. A folder or ./ shows document and asset counts, descriptions and asset formats. Page numbers start at 1.'
 
 const positiveInteger = { type: 'integer', minimum: 1 }
 export const OUTLINE_SCHEMA = {
@@ -184,8 +182,7 @@ const targets = {
     find: textField,
     ...hintFields,
   }),
-  description:
-    'Use targets alone. Inspect or prepare sections by path. Annotate with hints and one prepared revision per file. Check each result.',
+  description: 'Use targets alone. Prepare by path and save descriptions or ranges with one revision per file. Check each result.',
 }
 
 export const TOOL_TEXTS: Record<string, ToolText> = {
@@ -279,8 +276,6 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'confirm',
             'annotate',
             'pin',
-            'selective',
-            'automatic',
             'bind',
             'label',
             'extract',
@@ -330,7 +325,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         path: {
           type: 'string',
           description:
-            'Mapped document instead of name. Prepare sections together for hints, or the file for a description. Use a unique title and lines for a passage or pin.',
+            'Mapped document instead of name. Prepare by path for a description, full=true or sections for ranges. Use a unique title and lines for a passage or pin.',
         },
         name: recordName,
         revision: {
@@ -347,7 +342,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         section: { type: 'string' },
         sections: {
           ...sectionList,
-          description: 'Limit inspection or preparation. For selective, choose startup sections.',
+          description: 'Limit inspection or preparation to these passages.',
         },
         details: { ...flag, description: 'Include all sections and earlier hints for one whole document.' },
         full: {
@@ -355,7 +350,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description:
             'Prepare with path alone for the description. Use full=true for the entire numbered file or sections for selected passages.',
         },
-        allowLarge: { ...flag, description: 'Prepare oversized parents for nested hints only.' },
+        allowLarge: { ...flag, description: 'Read an oversized parent to choose a smaller passage.' },
         edits: {
           ...edits,
           description:

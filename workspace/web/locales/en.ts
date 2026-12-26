@@ -37,7 +37,7 @@ export default {
   sizeOverflow: 'Outside budget',
   sizeFolded: 'Folded',
   sizeDescribed: 'Current description',
-  sizeSummarized: 'Section hints',
+  sizeSummarized: 'Named range descriptions',
   sizeReview: 'Needs review',
   sizeEmpty: 'No navigation',
   sizeNone: 'No matching documents',

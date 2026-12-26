@@ -124,7 +124,6 @@ export type ShadowReview = {
   candidate?: { first: number; after: number }
 }
 export type ShadowHints = {
-  selection?: string[]
   managed?: boolean
   pins?: Pin[]
   description: string
@@ -236,14 +235,17 @@ const QUOTED = /^ {0,3}> ?/
 // A pinned block: a `> [!IMPORTANT]` quote, as GitHub draws it, outside code fences.
 export type Pin = { section: string | null; text: string; virtual?: boolean }
 
-// The pinned blocks of a text: each one's lines without their `> `, and the `##` or `###` section it is in.
-export function pinned(text: string): Pin[] {
+// Use the same boundaries as section reads. An H1 or an unnamed heading
+// ends the previous section even though it supplies no label for the quote.
+export function pinned(text: string, marks: readonly Heading[], mode: HeadingMode): Pin[] {
   const lines = text.split('\n')
-  const inside = fenced(lines)
-  const marks = headings(text).filter(heading => heading.level >= 2)
+  const { inside, code } = codeBlocks(lines, mode)
   const found: Pin[] = []
+  let next = 0
   for (let at = 0; at < lines.length; at++) {
-    if (inside.has(at) || !PIN.test(lines[at] ?? '')) continue
+    if (inside.has(at) || code?.has(at) || !PIN.test(lines[at] ?? '')) continue
+    while (next < marks.length && marks[next]!.line <= at) next++
+    const heading = marks[next - 1]
     let end = at + 1
     while (end < lines.length && !inside.has(end) && QUOTED.test(lines[end] ?? '')) end++
     const body = lines
@@ -251,7 +253,7 @@ export function pinned(text: string): Pin[] {
       .map(line => line.replace(QUOTED, ''))
       .join('\n')
       .trim()
-    if (body !== '') found.push({ section: marks.filter(heading => heading.line <= at).at(-1)?.title ?? null, text: body })
+    if (body !== '') found.push({ section: heading && heading.level > 1 && heading.title ? heading.title : null, text: body })
     at = end - 1
   }
 

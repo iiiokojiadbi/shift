@@ -552,7 +552,8 @@ test('a live map change reports only affected fields, and compact restores a com
     expect(fields).not.toContain(part)
   expect(await hook('UserPromptSubmit')).toBe('')
   const complete = await hook('SessionStart', { source: 'compact' })
-  expect(complete).toMatch(/Untouched\n.*Build\n.*Install/)
+  expect(complete).toContain('`example.md`')
+  expect(complete).not.toMatch(/Untouched\n.*Build\n.*Install/)
   expect(complete).toContain('Unrelated decision marker')
   expect(complete).not.toContain('(changed)')
   expect(await hook('UserPromptSubmit')).toBe('')
@@ -706,8 +707,8 @@ test('two threads sharing a document each observe changes during shell commands'
   const first = (event: string, extra = {}) => hook(event, { session_id: 'editor-a', ...extra })
   const other = (event: string, extra = {}) => hook(event, { session_id: 'editor-b', ...extra })
   const shell = { tool_name: 'Bash', tool_use_id: 'edit' }
-  expect(await first('SessionStart')).toMatch(/- [a-z]+ Setup/)
-  expect(await other('SessionStart')).toMatch(/- [a-z]+ Setup/)
+  expect(await first('SessionStart')).toContain('`example.md`')
+  expect(await other('SessionStart')).toContain('`example.md`')
   await first('PreToolUse', shell)
   await appendFile(doc, 'Added by the first thread.\n')
   expect(await first('PostToolUse', shell)).toContain('Setup (changed)')
@@ -718,7 +719,7 @@ test('two threads sharing a document each observe changes during shell commands'
   expect(await other('UserPromptSubmit')).toBe('')
   expect(await first('UserPromptSubmit')).toContain('Setup (changed)')
   expect(await first('UserPromptSubmit')).toBe('')
-  expect(await other('SessionStart', { source: 'compact' })).toMatch(/- [a-z]+ Setup/)
+  expect(await other('SessionStart', { source: 'compact' })).toContain('`example.md`')
   expect(await first('UserPromptSubmit')).toBe('')
 })
 
@@ -1200,7 +1201,7 @@ test('an unreadable Git configuration defers private writes until Git can verify
   expect(await readFile(settings, 'utf8')).toBe(source)
   expect(await Bun.file(join(root, '.shift/history.db')).exists()).toBe(false)
   await writeFixture(config, original)
-  expect(await hook('SessionStart')).toContain('Setup')
+  expect(await hook('SessionStart')).toContain('example.md')
   expect(await Bun.file(join(root, '.shift/history.db')).exists()).toBe(true)
   expect(git('check-ignore', '.shift/history.db').trim()).toBe('.shift/history.db')
 })
@@ -1407,14 +1408,21 @@ test('a cold start retires cleared review receipts on replacement without anothe
   await writeFixture(doc, '# Guide\n## Start\nOriginal')
   await call('shift_start', { sources: ['docs'] })
   const revision = JSON.parse(await call('shift_record', { action: 'prepare', path, full: true })).revision
-  await call('shift_record', { action: 'annotate', path, section: 'Guide → Start', revision, replacement: 'Check the startup procedure.' })
+  await call('shift_record', {
+    action: 'annotate',
+    path,
+    section: 'Service start',
+    lines: '3',
+    revision,
+    replacement: 'Check the startup procedure.',
+  })
   const compact = () => hook('SessionStart', { source: 'compact' })
   await hook('UserPromptSubmit', { prompt: 'Read the guide.' })
   for (const text of ['Changed', 'Changed again']) {
     await writeFixture(doc, '# Guide\n## Start\n' + text)
     expect(await call('shift_read', { path })).not.toContain('Hints to review')
     const changed = await hook('UserPromptSubmit', { prompt: 'Check changes.' })
-    expect(changed).toContain('Start — needs review')
+    expect(changed).toContain('Service start — needs review')
     expect(changed).toContain('Compare the flagged hints')
     expect(await hook('UserPromptSubmit', { prompt: 'Again.' })).not.toContain('needs review')
     await writeFixture(doc, '# Guide\n## Start\nOriginal')

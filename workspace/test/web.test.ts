@@ -5,6 +5,8 @@ import { readWorkerContext } from '../../core/src/context/session'
 import { contextSizes } from '../../core/src/context/sizes'
 import { renderMap } from '../../core/src/documents/map-format'
 import { shadowSections, shadowShape } from '../../core/src/documents/shadow'
+import { fitDocuments } from '../../core/src/documents/startup-map'
+import { sectionRange } from '../../core/src/markdown'
 import { DEFAULT_SETTINGS } from '../../core/src/project/settings'
 import { GUIDE_SECTIONS } from '../../core/src/texts/tools'
 import { TOOLS } from '../../core/src/tools/registry'
@@ -12,7 +14,7 @@ import { memoryProject, started } from '../../core/test/memory'
 import { caseList } from '../case-list'
 import { criteria } from '../criteria.mjs'
 import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
-import { hintTree, mapLabels, marginNotes, noteOffsets, sessionTargets } from '../navigation'
+import { mapLabels, marginNotes, noteOffsets, sessionTargets } from '../navigation'
 import { instructionPreview } from '../project'
 import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
@@ -143,58 +145,59 @@ test('only the live map supplies document and section links', () => {
   ])
 })
 
-test('session links distinguish a literal backslash and a nested heading from an identical hint', async () => {
-  const path = 'docs/run.md'
+test('session targets follow visible file numbers without publishing hidden headings', () => {
+  const text = ['<!-- shift:docs — Shadow Docs -->', '## Documents', '- 8 `run.md`', '- 9 `other.md`', '<!-- /shift:docs -->'].join('\n')
+  const targets = sessionTargets(text, {
+    'docs/run.md': { stamp: '1', addressVersion: [8, 1] },
+    'folded.md': { stamp: '1', addressVersion: [7, 1] },
+  })
+  expect(Object.values(targets)).toEqual([{ path: 'docs/run.md', label: 'run.md', address: '8' }])
+  expect(mapLinks(text, {}, {}, targets).filter(row => row.path)).toHaveLength(1)
+})
+
+test('session pins link to the source passage without issuing a heading address', () => {
   const text = [
     '<!-- shift:docs — Shadow Docs -->',
+    '## Pinned',
+    '- From `docs/rules.md` · Essential',
+    '    · Quote',
     '## Documents',
-    '- 8 `docs/run.md`',
-    '  - a C:\\',
-    '    - b Child',
-    '    - ab2 Other\\',
-    '    - b Child',
-    '    - · Duplicate',
-    '- 9 `other.md`',
-    '  - a Check',
+    '- 2 `rules.md`',
     '<!-- /shift:docs -->',
   ].join('\n')
-  const snapshot = {
-    [path]: { stamp: '1', addressVersion: [8, 1], hints: { description: '', sections: [{ title: 'C:\\ → Other', summary: '- b Child' }] } },
-    'folded.md': { stamp: '1', addressVersion: [7, 1] },
-  } satisfies Parameters<typeof sessionTargets>[1]
-  const targets = await sessionTargets(text, snapshot, async () => [
-    { path, id: '8a', title: 'C:\\' },
-    { path, id: '8b', title: 'C:\\ → Child' },
-    { path, id: '8ab2', title: 'C:\\ → Other' },
-  ])
-  const links = mapLinks(text, {}, {}, targets).filter(row => row.path)
-  expect(links.map(row => [row.path, row.label, row.address, row.section])).toEqual([
-    [path, path, '8', undefined],
-    [path, 'a C:\\', '8a', 'C:\\'],
-    [path, 'b Child', '8b', 'C:\\ → Child'],
-    [path, 'ab2 Other', '8ab2', 'C:\\ → Other'],
-  ])
-  expect(JSON.stringify(targets)).not.toContain('folded.md')
-  const folded = (next: string, owner?: string) =>
-    sessionTargets(
-      ['<!-- shift:docs — Shadow Docs -->', '- 8 `run.md`', '  - a C:\\\\', '    - b Child', next, '<!-- /shift:docs -->'].join('\n'),
-      { [path]: { stamp: '1', addressVersion: [8, 1], hints: { description: '', sections: [{ title: 'C:\\', summary: '- b Child' }] } } },
-      async () => [
-        { path, id: '8a', title: 'C:\\' },
-        { path, id: '8b', title: 'C:\\ → Child' },
-        { path, id: '8c', title: 'C:\\ → Child → Deep' },
-        { path, id: '8d', title: 'Passage', virtual: true },
-      ],
-      [path],
-      owner ? new Map([[4, owner]]) : undefined,
-    )
-  const branch = await folded('      - c Deep')
-  expect(branch[2]?.label).toBe('a C:\\')
-  expect(branch[3]?.address).toBe('8b')
-  expect((await folded('      - d Passage'))[3]?.address).toBe('8b')
-  const link = '    ↳ experience:testing → Checks'
-  expect((await folded(link, 'C:\\'))[3]).toBeUndefined()
-  expect((await folded(link, 'C:\\ → Child'))[3]?.address).toBe('8b')
+  const targets = sessionTargets(text, {
+    'docs/rules.md': {
+      stamp: '1',
+      addressVersion: [2, 1],
+      hints: { description: '', sections: [], pins: [{ section: 'Essential', text: 'Quote', virtual: true }] },
+    },
+  })
+  expect(mapLinks(text, {}, {}, targets)[2]).toMatchObject({ section: 'Essential', path: 'docs/rules.md' })
+  expect(targets[2]?.address).toBeUndefined()
+})
+
+test('a public quote opens only a unique section that actually contains it', () => {
+  const path = 'docs/rules.md'
+  for (const [boundary, expected] of [
+    ['##\tEssential ##', 'Essential'],
+    ['# B', undefined],
+    ['##', undefined],
+    ['## Old', undefined],
+  ] as const) {
+    const source = '# A\n## Old\nPrevious\n' + boundary + '\n> [!IMPORTANT]\n> New'
+    const shape = shadowShape(source, true)
+    const item = { path, entry: '- `docs/rules.md`', pins: shape.pins, description: 'missing' as const }
+    const plan = fitDocuments({ full: '', items: [item], limit: 1024 }, text => text.length)
+    const text = ['<!-- shift:docs — Shadow Docs -->', plan.text, '<!-- /shift:docs -->'].join('\n')
+    const targets = sessionTargets(text, { [path]: { stamp: '1', shape } })
+    const quote = mapLinks(text, {}, {}, targets).find(row => row.line.startsWith('- From '))
+    expect(quote?.path).toBe(path)
+    expect(quote?.section).toBe(expected)
+    if (quote?.section) {
+      const { first, after } = sectionRange(source, quote.section, true)
+      expect(source.split('\n').slice(first, after)).toContain('> New')
+    }
+  }
 })
 
 test('a status edit omits values normalized by the browser and preserves explicit clears', () => {
@@ -355,7 +358,7 @@ test('a private pin stays a section target while imported quote labels remain pl
   expect(mapLinks(map).filter(row => row.section)).toEqual([expect.objectContaining({ path, section: 'Recovery' })])
 })
 
-test('human map labels keep targets, passage titles, summaries and links under their headings', () => {
+test('human map labels keep targets and passage titles without reviving ordinary summaries', () => {
   const path = 'docs/guide.md'
   const shape = shadowShape('# Auth\n## Users\nDetails\n### Refresh\n## Devices\n### Refresh\n# Auth → Literal')
   const hints = {
@@ -375,30 +378,19 @@ test('human map labels keep targets, passage titles, summaries and links under t
     '  - Auth',
     '    - Users',
     '      - Auth → Passage\\',
-    '      - Refresh\\',
+    '      - Refresh',
     '    - Devices',
     '      - Refresh',
     '  - Auth → Literal',
   ])
   expect(rows.filter(r => r.label === 'Refresh').map(r => r.section)).toEqual(['Auth → Users → Refresh', 'Auth → Devices → Refresh'])
-  expect(rows.map(r => r.line).join('\n')).toContain('      - Refresh\\\n        Renew user credentials.\n        ↳ runbook-help.md → Next')
+  expect(map).not.toContain('Renew user credentials.')
+  expect(map).toContain('Read carefully.')
 })
 
-test('private hints follow heading order and leave unmatched or virtual paths intact', () => {
-  const current = { title: 'Auth → Users → Refresh', summary: 'Renew.' }
-  const virtual = { title: 'Other → Passage', first: 3, after: 4, summary: 'Details.' }
-  const review = { title: 'Auth → Devices → Refresh', reason: 'changed' }
-  const missing = { title: 'Missing → Old', reason: 'missing' }
-  const nodes = hintTree('# Auth\n## Users\n### Refresh\nDetails\n## Skip\n## Devices\n### Refresh', true, {
-    description: '',
-    sections: [virtual, current],
-    reviews: [missing, review],
-  })
-  expect(nodes.map(row => row.label)).toEqual(['Auth', 'Other → Passage', 'Missing → Old'])
-  const topics = nodes[0]!.children
-  expect(topics.map(row => row.label)).toEqual(['Users', 'Devices'])
-  expect(topics[0]!.children[0]!.hint).toBe(current)
-  expect(topics[1]!.children[0]!.review).toBe(review)
+test('old labels on ordinary headings cannot reappear as notes or reviews', () => {
+  const hints = { description: '', sections: [{ title: 'Start', summary: 'Old advice' }], reviews: [{ title: 'Gone', reason: 'missing' }] }
+  expect(marginNotes('## Start', true, hints)).toEqual([])
 })
 
 test('an unnamed boundary ends passage nesting and a trailing backslash stays in the heading path', () => {
@@ -420,7 +412,7 @@ test('an unnamed boundary ends passage nesting and a trailing backslash stays in
   expect(rows.filter(r => r.section).map(r => [r.line, r.section])).toEqual([
     ['  - Guide', 'Guide'],
     ['    - C:\\', 'Guide → C:\\'],
-    ['      - Setup\\', 'Guide → C:\\ → Setup'],
+    ['      - Setup', 'Guide → C:\\ → Setup'],
     ['  - Recovery\\', 'Recovery'],
   ])
 })
@@ -440,52 +432,40 @@ test('a knowledge link after a single backslash heading keeps that target and it
   ])
 })
 
-test('note cards introduce their own branches and missing parents appear once per branch', () => {
-  const text = '# Guide\n## Settings\n### Read\nText\n### Save\n## Other\n### Settings\n#### Read\n#### Save'
+test('named passages follow source order under repeated parents and keep literal arrows', () => {
+  const text = '# Guide\n## Settings\n### Read\nText\nMore\n## Other\n### Settings\n#### Read\nOther'
   const hints = {
     description: '',
     sections: [
-      { title: 'Guide → Settings', summary: 'Start' },
-      { title: 'Guide → Settings → Read', summary: 'Open' },
-      { title: 'A → B', first: 3, after: 4, summary: 'Passage' },
-      { title: 'Guide → Settings → Save', summary: 'Commit' },
-      { title: 'Guide → Other → Settings → Read', summary: 'Other read' },
-    ],
-    reviews: [
-      { title: 'Guide → Other → Settings → Save', reason: 'changed' },
-      { title: 'Missing → Save', reason: 'missing' },
+      { title: 'Last', first: 8, after: 9, summary: 'Other' },
+      { title: 'A → B', first: 3, after: 4, summary: 'One' },
+      { title: 'Next', first: 4, after: 5, summary: 'Two' },
     ],
   }
   const rows = marginNotes(text, true, hints)
   expect(rows.map(r => [r.label, r.depth, r.headings])).toEqual([
-    ['Settings', 0, []],
-    ['Read', 1, []],
-    ['A → B', 0, []],
-    ['Save', 1, ['Settings']],
-    ['Read', 2, ['Other', 'Settings']],
-    ['Save', 2, []],
-    ['Missing → Save', 0, []],
+    ['A → B', 2, ['Settings', 'Read']],
+    ['Next', 2, []],
+    ['Last', 3, ['Other', 'Settings', 'Read']],
   ])
-  const excerpt = marginNotes(text, true, hints, { first: 2, after: 5 })
-  expect(excerpt.map(row => row.headings)).toEqual([['Settings'], [], ['Settings']])
-  expect(excerpt[0]!.parents).toEqual(['Guide', 'Settings'])
+  const part = marginNotes(text, true, hints, { first: 4, after: 9 })
+  expect(part[0]!.parents).toEqual(['Guide', 'Settings', 'Read'])
+  expect(part[0]!.headings).toEqual(['Settings', 'Read'])
 })
 
 test('a single annotated branch is not necessarily the file title', () => {
   const hints = {
     description: '',
     sections: [
-      { title: 'Settings → Read', summary: 'Open' },
-      { title: 'Settings → Save', summary: 'Commit' },
+      { title: 'Intro', first: 1, after: 2, summary: 'Open' },
+      { title: 'Final', first: 2, after: 3, summary: 'Commit' },
     ],
   }
-  for (const text of ['## Settings\n### Read\n### Save\n## Other', '# Settings\n## Read\n## Save\n# Other']) {
-    const rows = marginNotes(text, true, hints)
-    expect(rows.map(row => [row.depth, row.headings])).toEqual([
+  for (const text of ['## Settings\nRead\nSave\n## Other', '# Settings\nRead\nSave\n# Other'])
+    expect(marginNotes(text, true, hints).map(row => [row.depth, row.headings])).toEqual([
       [1, ['Settings']],
       [1, []],
     ])
-  }
 })
 
 test('margin notes use exact file lines, including excerpt offsets, repeated titles, pins and ambiguous reviews', () => {
@@ -493,20 +473,20 @@ test('margin notes use exact file lines, including excerpt offsets, repeated tit
   const hints = {
     description: 'About',
     sections: [
-      { title: 'B → Repeat', summary: 'Second' },
+      { title: 'Second part', first: 4, after: 5, summary: 'Second' },
       { title: 'Quote', first: 5, after: 7, pin: true, summary: '' },
-      { title: 'A → Repeat', summary: 'First' },
+      { title: 'First part', first: 1, after: 2, summary: 'First' },
     ],
     reviews: [
-      { title: 'B → Same', reason: 'ambiguous' },
+      { title: 'B → Same', virtual: true, reason: 'ambiguous' },
       { title: 'Gone', reason: 'changed', virtual: true, candidate: { first: 2, after: 3 } },
     ],
   }
   const rows = marginNotes(source, true, hints)
   const locate = noteOffsets(source, 0)
   expect(rows.map(row => [row.label, row.first])).toEqual([
-    ['Repeat', 1],
-    ['Repeat', 4],
+    ['First part', 1],
+    ['Second part', 4],
     ['Quote', 5],
     ['B → Same', undefined],
     ['Gone', undefined],
@@ -543,7 +523,6 @@ test('knowledge first leaves later document addresses clickable and manual paths
     '  - a Topic',
     '## Documents with descriptions',
     '- 1 `first.md` — Guide',
-    '  - b Start',
     '### Manual entries',
     '- Path `src/app.ts` — Entry point',
     '## Assets with descriptions',
@@ -552,20 +531,15 @@ test('knowledge first leaves later document addresses clickable and manual paths
     '- 3 `last.txt`',
     '<!-- /shift:docs -->',
   ].join('\n')
-  const targets = await sessionTargets(
-    text,
-    { 'docs/first.md': { stamp: '1', addressVersion: [1, 1] }, 'docs/last.txt': { stamp: '2', addressVersion: [3, 1] } },
-    async ids => {
-      expect(ids).toEqual(['1b'])
-      return [{ path: 'docs/first.md', id: '1b', title: 'Start' }]
-    },
-  )
+  const targets = sessionTargets(text, {
+    'docs/first.md': { stamp: '1', addressVersion: [1, 1] },
+    'docs/last.txt': { stamp: '2', addressVersion: [3, 1] },
+  })
   const links = mapLinks(text, {}, {}, targets).filter(row => row.path)
   expect(links.map(row => [row.address, row.path])).toEqual([
     ['2', '.shift/knowledge/runbook-example.md'],
     ['2a', '.shift/knowledge/runbook-example.md'],
     ['1', 'docs/first.md'],
-    ['1b', 'docs/first.md'],
     ['3', 'docs/last.txt'],
   ])
 })

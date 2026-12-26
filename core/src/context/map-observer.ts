@@ -178,6 +178,7 @@ export async function observeMap(
       session.presentation?.full,
       session.supplement,
       session.assetRoots,
+      session.presentation?.plan.folded,
     )
   if (links.issues) {
     prints.linkIssues = links.issues

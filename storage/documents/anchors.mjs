@@ -2,7 +2,7 @@
 // match as the source of a section read or as evidence for a navigation hint.
 import { createHash } from 'node:crypto'
 import { codeBlocks, shadowBoundaries } from '../../core/src/markdown.ts'
-import { comparePassages, plainProse, tokenPattern, windowSize as window } from './comparison.mjs'
+import { comparePassages, tokenPattern, windowSize as window } from './comparison.mjs'
 
 export { GLOSSARY, NAMES, SETTINGS } from '../../core/src/layout.ts'
 export { agentName, knowledgeFile } from '../../core/src/records/names.ts'
@@ -126,33 +126,6 @@ function tokenIndex(rows) {
   return { seeds, candidate }
 }
 
-// Find an interval whose removal restores the exact saved section. Identical
-// lines at either edge can give several alignments; report their union, not
-// the first match. This explains an edit, never the validity of the advice.
-function insertion(rows, { first, after }, count, current, expected, start) {
-  const begin = start ?? first
-  let left = 0
-  for (let i = first; i < begin; i++) left += rows[i].length + 1
-  let right = left
-  for (let i = begin; i < begin + count; i++) right += rows[i].length + 1
-  for (let at = begin; at + count <= after; at++) {
-    // Drop the following newline, or the preceding one for a trailing group.
-    const trailing = at + count === after
-    const hash = trailing
-      ? digest(current.slice(0, left - 1))
-      : createHash('sha256').update(current.slice(0, left)).update(current.slice(right)).digest('hex')
-    if (hash === expected) {
-      let last = at
-      while (last + count < after && rows[last] === rows[last + count]) last++
-      while (at > first && rows[at - 1] === rows[at + count - 1]) at--
-      return { first: at, after: last + count }
-    }
-    if (trailing || start !== undefined) break
-    left += 1 + rows[at].length
-    right += 1 + rows[at + count].length
-  }
-}
-
 export function anchorIndex(text, mode = true) {
   const normalized = text.replace(/\r\n/g, '\n')
   const rows = normalized.replace(/\n$/, '').split('\n')
@@ -183,7 +156,7 @@ export function anchorIndex(text, mode = true) {
     return paths[lo - 1]?.[1] ?? ''
   }
 
-  let parsed, refs, prose, fallbackDigest
+  let parsed, refs, fallbackDigest
   function parse() {
     if (parsed === undefined) {
       parsed = null
@@ -196,37 +169,6 @@ export function anchorIndex(text, mode = true) {
       }
     }
     return parsed
-  }
-  // Preserve every other line, even blank lines between paragraphs. Tag the
-  // paragraphs so a plain line can never compare equal to a nested block.
-  function proseDigest({ first, after }) {
-    if (mode !== true || after - first > maxLines || !parse()) return
-    if (!prose) {
-      prose = new Map()
-      // A standalone CR advances the parser's line number but not the anchor's.
-      if (normalized.includes('\r')) return
-      for (const block of parsed.children) {
-        const { start, end } = block.position
-        if (block.type === 'heading' && normalized[start.offset] === '#') prose.set(start.line - 1, 'heading')
-        const words = plainProse(normalized, block)
-        if (words && words.includes(' ') && rows[end.line - 1]?.length === end.column - 1)
-          prose.set(start.line - 1, { words, end: end.line })
-      }
-    }
-    if (prose.get(first) !== 'heading') return
-    let parts
-    let from = first
-    for (let at = first + 1; at < after; at++) {
-      const block = prose.get(at)
-      if (!block || block === 'heading' || block.end > after) continue
-      parts ??= []
-      parts.push(...rows.slice(from, at), [block.words])
-      from = block.end
-      at = from - 1
-    }
-    if (!parts) return
-    parts.push(...rows.slice(from, after))
-    return digest(JSON.stringify(parts))
   }
   const occurrences = new Map()
   for (const [i, line] of rows.entries()) {
@@ -263,7 +205,7 @@ export function anchorIndex(text, mode = true) {
     // A sibling in the same preparation may use a completely unrelated link.
     let target
     for (const position of positions) {
-      if (position.checks?.dependencies !== 'changed') continue
+      if (position.checks?.dependencies !== 'changed' || !ranges.some(r => r.first <= position.first && position.after <= r.after)) continue
       if (target || position.checks.text !== 'match') return
       target = position
     }
@@ -384,89 +326,26 @@ export function anchorIndex(text, mode = true) {
           : !(anchor.alone && first === 0 && after === rows.length)
       : first !== anchor.first && (anchor.before || anchor.next) && !neighbor(first - 1, anchor.before) && !neighbor(after, anchor.next)
   }
-  function captureHint(title, lines) {
-    const anchor = capture(title, lines)
-    if (!lines) {
-      const stamp = proseDigest(anchor)
-      if (stamp) anchor.proseV1 = stamp
-    }
-    return anchor
-  }
-  function work() {
-    return { budget: 4 * 1024 * 1024, found: new Map() }
-  }
-  function explainAll(items) {
-    // Inspect children before their parents. A narrow result can be tested
-    // against another hint's own digest for the price of a single comparison.
-    const task = work()
-    const span = ({ match }) => (match.candidate ? match.candidate.after - match.candidate.first : 0)
-    items.sort((a, b) => span(a) - span(b) || (a.match.candidate?.first ?? 0) - (b.match.candidate?.first ?? 0))
-    for (const { row, match } of items) match.checks = explain(row, match, task)
-  }
-  // Explicit inspection only. Neither these observations nor a review
-  // candidate can promote a pending row or change the last saved evidence.
-  function explain({ anchor, virtual, pending }, match, task = work()) {
+  // Only named ranges can carry private advice. A fuzzy candidate is
+  // useful for manual inspection but cannot identify the original text.
+  function explain({ anchor, pending }, match) {
     if (!anchor) return { baseline: 'unknown' }
     const checks = pending ? { pending: true } : {}
-    const target = match.first !== undefined ? match : !virtual && match.candidate
-    if (!target) return { ...checks, text: 'unknown', dependencies: 'unknown' }
-    const { first, after } = target
-    const changed = match.location === 'changed'
-    checks.text = changed ? 'changed' : 'match'
-    checks.dependencies = dependencies(first, after) === anchor.dependencies ? 'match' : 'changed'
-    if (virtual && displaced(anchor, target, true)) checks.neighbors = anchor.before || anchor.next || anchor.alone ? 'changed' : 'unknown'
-    if (!changed || pending) return checks
-    const previous = anchor.after - anchor.first
-    const count = after - first - previous
-    if (after - first > maxLines) {
-      if (count > 0) checks.insertion = 'limit'
-      return checks
-    }
-    if (checks.dependencies === 'match' && anchor.proseV1 && anchor.proseV1 === proseDigest(target)) {
-      checks.wrapping = 'equivalent'
-      return checks
-    }
-    if (count <= 0) return checks
-    const current = body(first, after)
-    const cost = current.length * (previous + 1)
-    const known = task.found.get(count)
-    let extra
-    if (current.length <= 256 * 1024) {
-      // Separate branches can have additions of the same length. Probe
-      // only starts inside this passage, never scan a file-wide list.
-      if (known) {
-        for (let at = first; at + count <= after && current.length <= task.budget; at++) {
-          if (!known.has(at)) continue
-          task.budget -= current.length
-          extra = insertion(rows, target, count, current, anchor.hash, at)
-          if (extra) break
-        }
-      }
-      if (!extra && cost <= task.budget) {
-        task.budget -= cost
-        extra = insertion(rows, target, count, current, anchor.hash)
-        if (!extra) return checks
-      }
-    }
-    if (extra) {
-      const starts = known ?? new Set()
-      starts.add(extra.first)
-      if (!known) task.found.set(count, starts)
-      checks.extraLines = { count, within: `${extra.first + 1}-${extra.after}` }
-    } else checks.insertion = 'limit'
+    if (match.first === undefined) return { ...checks, text: 'unknown', dependencies: 'unknown' }
+    checks.text = 'match'
+    checks.dependencies = dependencies(match.first, match.after) === anchor.dependencies ? 'match' : 'changed'
+    if (displaced(anchor, match, true)) checks.neighbors = anchor.before || anchor.next || anchor.alone ? 'changed' : 'unknown'
     return checks
   }
   return {
     capture,
-    captureHint,
     locate,
     range,
     sizeProblem,
     outsideDefinition,
     address: title => names.get(title)?.address,
     explain,
-    explainAll,
     unique: title => names.get(title)?.address === title,
-    compare: before => comparePassages(before, { text, rows, mode, dependencies, maxLines }),
+    compare: before => comparePassages(before, { text, rows, dependencies }),
   }
 }

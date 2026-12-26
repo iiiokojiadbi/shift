@@ -105,10 +105,10 @@ export const commands = {
   'docs check': ['', 'Audit visible Shadow Docs, local links, heading paths and code fences', 0, 0, 'docs check'],
   'docs review': ['[PATH [--from BEFORE]] [--search TEXT]', 'Find pending hints and inspect changes', 0, 1, 'docs review --json'],
   'docs confirm': [
-    '--from FILE | PATH --from BEFORE --reflow TITLE --revision REV',
+    '--from FILE',
     'Confirm selected hints after reading the changed files. Each file commits separately.',
     0,
-    1,
+    0,
     'docs confirm --from -',
   ],
   map: ['[--startup main|worker]', 'Read the documentation map', 0, 0, 'map'],
@@ -162,7 +162,7 @@ export function optionsFor(key) {
   if (key === 'sources') return ['focus', 'review']
   if (key === 'source') return ['from', 'recheck', 'revision']
   if (key === 'docs review') return ['from', 'search']
-  if (key === 'docs confirm') return ['from', 'reflow', 'revision']
+  if (key === 'docs confirm') return ['from']
   if (key === 'backup revert') return ['revision']
   if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
   if (key === 'idea item') return ['revision', 'delete']
@@ -224,7 +224,6 @@ const hints = {
   delete: '      Delete the numbered item.',
   previous: 'PREFIX   Refuse if the current prefix has changed.',
   recheck: '       Reuse the saved reason and selections for this claim. Give the exact section if bound.',
-  reflow: 'TITLE   Recheck one plain Markdown paragraph using the earlier document supplied with --from.',
   reply: 'NUMBER   Quote this comment by its one-based number. Also pass --revision.',
   revision: 'REV   Use the revision you read. On conflict, read again and merge your changes.',
   source: 'TEXT   Repeat for several sources. Pass "" to clear them.',
@@ -336,15 +335,12 @@ const examples = {
   ],
   'docs review': [
     'sft docs review --search "retry delay"',
-    'Check the current source. Previous advice, extra lines and matching prose are review clues, not confirmation.',
     'sft docs review docs/a.md --from earlier.md --json',
     'Use the full earlier source or pipe it with --from -. Token changes and nine-token overlap measure text, not trust.',
   ],
   'docs confirm': [
-    'sft docs confirm docs/a.md --from earlier.md --reflow "Guide → Setup" --revision REV',
-    'Use --reflow only for a section marked reflow in the comparison. Otherwise --from takes a JSON selection:',
     'Read the current sources and sft docs review --json. Select pending entries only. Virtual sections require current lines.',
-    '[{"path":"docs/a.md","revision":"a-...","description":"When to read this","sections":[{"title":"A → B","summary":"Check this first"}]}]',
+    '[{"path":"docs/a.md","revision":"a-...","description":"When to read this","sections":[{"title":"Recovery","lines":"7-9","summary":""}]}]',
   ],
   links: ['sft links --review k-12', 'sft links --review', 'sft links --review docs/guide.md', 'sft links --review --json'],
   link: [

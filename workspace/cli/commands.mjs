@@ -115,7 +115,6 @@ export async function execute() {
           'startup',
           'after',
           'previous',
-          'reflow',
           'reply',
           'search',
           'order',
@@ -183,12 +182,10 @@ export async function execute() {
     countUsage(null, 'sft projects')
     return output(await projects(), values.json)
   }
-  const reflow = key === 'docs confirm' && (rest.length || values.reflow !== undefined || values.revision !== undefined)
-  if (reflow && (!rest.length || !values.reflow || !values.revision || !values.from)) throw Error(help(key))
   if (key === 'docs review' && values.from !== undefined && !rest.length) throw Error(help(key))
   if (key === 'source' && (values.recheck ? !rest.length || values.from !== undefined : rest.length)) throw Error(help(key))
   let selection
-  if ((key === 'docs confirm' && !reflow) || (key === 'source' && !values.recheck) || key === 'idea save') {
+  if (key === 'docs confirm' || (key === 'source' && !values.recheck) || key === 'idea save') {
     if (!values.from) throw Error('Supply --from FILE or --from -.')
     selection = JSON.parse(await readInput(values.from))
   }
@@ -326,18 +323,12 @@ export async function execute() {
       ? output(rows.map(publicClaim), true)
       : describe(rows) || 'No matching source bindings. For shared annotations, use sft annotations PATH.'
   }
-  if (key === 'docs review' || reflow) {
+  if (key === 'docs review') {
     const path = rest[0]
     const query = values.search?.trim().toLowerCase()
     if (query === '') throw Error('Supply nonempty text after --search.')
     const text = values.from === undefined ? undefined : await readInput(values.from)
-    const report = await docsReview(project, undefined, rest.length ? { path, text, section: values.reflow } : undefined, query)
-    if (!reflow) return output(report, values.json)
-    const doc = report.documents[0]
-    if (!doc || doc.revision !== values.revision) throw Error('No matching revision. Review the current document again.')
-    const item = doc.pending.find(row => row.title === values.reflow)
-    if (!item?.change?.reflow) throw Error('Cannot verify a plain paragraph reflow. Review the section manually.')
-    selection = [{ path, revision: doc.revision, sections: [{ title: item.title, summary: item.previous }] }]
+    return output(await docsReview(project, undefined, rest.length ? { path, text } : undefined, query), values.json)
   }
   if (key === 'docs confirm') {
     const result = await docsReview(project, selection)

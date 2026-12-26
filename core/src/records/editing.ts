@@ -63,7 +63,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   }
   if (raw.hints !== undefined)
     throw Error(
-      'Use replacement for one hint. For several, use action="annotate" with targets: [{path, revision, hints: [{section, replacement}]}].',
+      'Use replacement for one hint. For several, use action="annotate" with targets: [{path, revision, hints: [{replacement}, {section, lines, replacement}]}].',
     )
   if (raw.ids !== undefined) throw Error(`For short addresses use ${READ_TOOL}(ids), then pass the document path and heading.`)
   if (raw.targets !== undefined)
@@ -86,29 +86,13 @@ async function prepareRecord(
     throw Error(`Read records and documents with ${READ_TOOL} using name, path, ids or reads.`)
   if (raw.path !== undefined && raw.action === 'confirm')
     throw Error(
-      'confirm checks a named mechanism, not a document hint. For a Shadow Docs hint, prepare the section, check the source, then annotate at that revision.',
+      'confirm checks a named mechanism. For a document, prepare the description or passage, check the source, then annotate at that revision.',
     )
   if (raw.full !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
     throw Error('Use full=true only when preparing a mapped document.')
   if (raw.allowLarge !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
     throw Error('Use allowLarge only with prepare and named sections.')
   if (raw.details !== undefined && !(inspecting && raw.path !== undefined)) throw Error('Use details with a document inspection.')
-  if (raw.action === 'selective' || raw.action === 'automatic') {
-    const { sections } = raw
-    if (
-      Object.keys(raw).some(key => raw[key] !== undefined && !['action', 'path', 'revision', 'sections'].includes(key)) ||
-      (raw.action === 'automatic'
-        ? sections !== undefined
-        : !Array.isArray(sections) || sections.some(name => typeof name !== 'string' || !name.trim()))
-    )
-      throw Error('Use selective with path, revision and sections, or automatic with path and revision.')
-    return shadowRecord(
-      p,
-      field(raw, 'path'),
-      { revision: field(raw, 'revision'), selection: Array.isArray(sections) ? sections : null, hints: [] },
-      receipt,
-    )
-  }
   const pin = raw.action === 'pin'
   if (pin && (!raw.path || !raw.section || !raw.lines || raw.lines === 'remove'))
     throw Error('Pin a passage with its document path, revision, unique virtual section title and lines.')
@@ -121,7 +105,9 @@ async function prepareRecord(
       (raw.sections !== undefined && !inspecting) ||
       (inspecting && (raw.revision !== undefined || raw.replacement !== undefined))
     )
-      throw Error('Inspect or prepare a path with optional sections. Annotate with revision, replacement and optional section.')
+      throw Error(
+        'Inspect or prepare a path with optional sections. Annotate a description with revision and replacement. For a passage add both section and lines.',
+      )
     return shadowRecord(
       p,
       field(raw, 'path'),

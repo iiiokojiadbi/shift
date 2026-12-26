@@ -4,7 +4,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { BOARD, LETTER } from '../../../core/test/data'
-import { writeFixture } from '../../../core/test/project-fixture'
+import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
 import { deferred, fields, type Packet, Requests, textInput } from '../protocol'
@@ -94,7 +94,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
         writeFixture(join(records, 'board'), BOARD),
         writeFixture(join(records, 'decisions'), 'none'),
         writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
-        writeFixture(join(root, 'docs', 'work.md'), '---\ndescription: Map fixture.\n---\n# Work\n\n## Acceptance marker\n'),
+        writeFixture(join(root, 'docs', 'work.md'), '---\ndescription: Map fixture.\n---\n# Work\n\n## Hidden heading\n'),
         writeFixture(
           join(home, 'config.toml'),
           `model = "fixture"
@@ -111,6 +111,7 @@ trust_level = "trusted"
 `,
         ),
       ])
+      await describeFixture(root, 'docs/work.md', 'Acceptance marker')
       if (mode === 'wait') await writeFixture(join(records, 'beads'), 'offline')
       const oldIndex = join(records, 'TASKS.md')
       if (mode === 'wait') await writeFixture(oldIndex, 'Unrelated leftover index.')
@@ -210,6 +211,7 @@ trust_level = "trusted"
         expect(requests[3]?.split('Unique fixture letter body').length).toBe(2)
         expect(requests[3]?.split('how the shift mod works:').length).toBe(2)
         expect(requests[3]?.split('Acceptance marker').length).toBe(2)
+        expect(requests[3]).not.toContain('Hidden heading')
         await waitFor(twice ? 'second resume' : 'final response', end.promise)
         expect(requests[0]).toContain('The user asks you to shift now')
         expect(requests[0]).not.toContain('Estimated text tokens (4 characters per token).')

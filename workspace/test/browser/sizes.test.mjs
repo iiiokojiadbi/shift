@@ -321,12 +321,18 @@ test(`session map opens named knowledge and related topics in the current map`, 
     join(cwd, '.shift/map'),
     `# Map\n<!-- shift:docs — generated -->\n## Documents\n- \`${doc}\`\n\n  - Publish\n\n## Knowledge\n- \`${path}\` — Deploy\n\n  - Deploy\n  - ${topic}\n  - Rollback\n- \`${other}\` — Other\n\n  - ${topic}\n<!-- /shift:docs -->\n`,
   )
-  run('link', name, topic, doc, 'Publish')
+  const edge = run('link', name, topic, doc, 'Publish')
+  const labelForDoc = '← docs/release.md → Publish · ' + edge.id
+  await writeFixture(join(cwd, '.shift/knowledge/runbook-publish.md'), '## Release\n\nBegin here.')
+  run('link', name, topic, 'runbook:publish', 'Release')
   await page.goto(url)
   const view = page.locator('#content')
   const button = name => view.getByRole('button', { name, exact: true })
   await page.locator('[data-page=map]').click()
-  await button(`↳ ${name} → ${topic}`).click()
+  await button(labelForDoc).click()
+  await view.getByText('Procedure', { exact: true }).waitFor()
+  await view.locator('.back').click()
+  await button('↳ ' + name + ' → ' + topic).click()
   await view.getByText('Read the receipt.', { exact: true }).waitFor()
   assert.doesNotMatch(await view.innerText(), /Only in the full record/)
   await page.locator('[data-page=sizes]').click()
@@ -335,6 +341,14 @@ test(`session map opens named knowledge and related topics in the current map`, 
       await view.getByText(role, { exact: true }).click()
       await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
     }
+    await button('Открыть map').click()
+    const linked = page.waitForResponse(r => r.url().includes('&link='))
+    await button(labelForDoc).click()
+    const address = new URL((await linked).url())
+    await view.getByText('Procedure', { exact: true }).first().waitFor()
+    address.searchParams.set('heading', 'Other')
+    assert.equal((await fetch(address)).status, 400)
+    await view.locator('.back').click()
     for (const label of [name, /^[a-z]+\d* Verify → receipt$/, `↳ ${name} → ${topic}`]) {
       await button('Открыть map').click()
       await button(name).waitFor()
@@ -362,7 +376,7 @@ test(`session map opens named knowledge and related topics in the current map`, 
   }
 })
 
-test('the size map resolves nested document codes across identical file and heading labels', async () => {
+test('the size map opens the right whole document across identical filenames', async () => {
   const { cwd, page, url } = await workspace()
   const source = folder => `# Run
 
@@ -410,21 +424,21 @@ Stop.
   assert.match(await view.innerText(), /one-B/)
   await back()
   await preview()
-  const check = /^[a-z]+\d* Check$/
-  const main = await open(check, 3)
+  assert.equal(await button(/^[a-z]+\d* Check$/).count(), 0)
+  const main = await open('run.md', 1)
   assert.equal(main.searchParams.get('id'), file('two'))
   assert.equal(main.searchParams.get('view'), 'edit')
   const field = view.locator('[name=record]')
   await field.getByText('two-B', { exact: true }).click()
-  assert.doesNotMatch(await field.innerText(), /two-A|Stop/)
+  assert.match(await field.innerText(), /two-A[\s\S]*Stop/)
   await page.keyboard.press('End')
   await page.keyboard.insertText(' updated')
   await saveRecord(page)
-  await field.locator('h3').click()
+  await field.locator('h3').last().click()
   await page.keyboard.press('End')
   await page.keyboard.insertText(' again')
   await saveRecord(page)
-  assert.doesNotMatch(await field.innerText(), /two-A|Stop/)
+  assert.match(await field.innerText(), /two-A[\s\S]*Stop/)
   const updated = source('two').replace('### Check\n\ntwo-B', '### Check again\n\ntwo-B updated')
   assert.equal(await readFile(join(cwd, file('two')), 'utf8'), updated)
   assert.equal(await readFile(join(cwd, file('one')), 'utf8'), source('one'))
@@ -435,14 +449,15 @@ Stop.
   await view.getByText('Worker', { exact: true }).click()
   await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
   await preview()
-  const worker = await open(check, 2)
+  const worker = await open('run.md', 1)
   assert.equal(worker.searchParams.get('view'), 'worker')
   await view.getByText('two-A', { exact: true }).waitFor()
   assert.equal(await field.count(), 0)
-  assert.doesNotMatch(await view.innerText(), /two-B|one-A|Stop/)
+  assert.match(await view.innerText(), /two-B updated[\s\S]*Stop/)
+  assert.doesNotMatch(await view.innerText(), /one-A/)
   await back()
   await writeFixture(join(cwd, file('two')), updated.replace('## Alpha', '## Changed'))
-  assert.equal((await fetch(worker)).status, 400)
+  assert.equal((await fetch(worker)).status, 200)
   await writeFixture(settings, `${shared}[files]\nalways=["${file('one')}"]\n`)
   first.searchParams.set('view', 'worker')
   assert.equal((await fetch(first)).status, 400)
@@ -464,10 +479,9 @@ test('saving an addressed excerpt keeps a passage ending on the blank line befor
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-write', revision, section: 'Passage', lines: '5-6', text: 'Read this part' })
   await page.goto(url)
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('[data-page=map]').click()
   const view = page.locator('#content')
-  await view.getByRole('button', { name: 'Открыть map' }).click()
-  await view.getByRole('button', { name: /^[a-z]+ A$/ }).click()
+  await view.getByRole('button', { name: 'A', exact: true }).click()
   const note = view.locator('[data-shadow-hints]').getByText('Read this part')
   await note.waitFor()
   await view.getByText('Intro', { exact: true }).click()
@@ -490,7 +504,8 @@ test('literal arrows keep knowledge topics flat and a colliding label cannot ope
     '# Top\n## Start\n<!-- shift:summary - a Verify -->\n## Branch\\\n# Top → Branch\\\n## Check ##\n\nRight record.\n\n## Verify\n\nOne destination.',
   )
   await writeFixture(join(cwd, '.shift/knowledge/experience-a.md'), '# Other\n## b → Check ##\n\nWrong record.')
-  for (const topic of ['Check ##', 'Verify']) run('link', 'experience:a → b', topic, 'docs/release.md', 'Publish')
+  await writeFixture(join(cwd, '.shift/knowledge/runbook-publish.md'), '## Release\n\nBegin here.')
+  for (const topic of ['Check ##', 'Verify']) run('link', 'experience:a → b', topic, 'runbook:publish', 'Release')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
@@ -530,7 +545,7 @@ test('only saved links open knowledge, even after a literal backslash or an iden
   const call = input => archiveCall(join(cwd, '.shift/history.db'), { file: 'manual.md', ...input })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   const arrow = '↳ experience:deploy → Check'
-  const saved = await call({ action: 'shadow-write', revision, section: 'Start', text: arrow })
+  const saved = await call({ action: 'shadow-write', revision, text: arrow })
   run('link', 'experience:deploy', 'Check', 'runbook:deploy', 'Directory C:\\')
   await page.goto(url)
   const view = page.locator('#content')
@@ -555,7 +570,7 @@ test('only saved links open knowledge, even after a literal backslash or an iden
     await view.getByText('Verify receipt.', { exact: true }).waitFor()
     await view.locator('.back').click()
   }
-  await call({ action: 'shadow-select', revision: saved.revision, selection: ['Keep'] })
+  await call({ action: 'shadow-write', revision: saved.revision, text: '' })
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   for (const role of ['Main', 'Worker']) {
@@ -628,7 +643,8 @@ test(`session map opens escaped archive keys and keeps Markdown labels literal i
       'experience:api%3av2': { text: '---\nkind: experience\nabout: Legacy\n---\n## API\n\nArchive record.\n\n## Other\n\nSibling.' },
     },
   })
-  for (const topic of topics) run('link', 'experience:build', topic, 'manual.md', 'Start')
+  await writeFixture(join(cwd, '.shift/knowledge/runbook-publish.md'), '## Release\n\nBegin here.')
+  for (const topic of topics) run('link', 'experience:build', topic, 'runbook:publish', 'Release')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
@@ -764,8 +780,9 @@ test('session map rejects retired file numbers for both roles', async () => {
   await writeFixture(join(cwd, hidden), '# Internal\n\n## Check\n\nPrivate detail.\n\n## Other\n\nNot selected.')
   const body = '# Shared\n\n## Start\n\nOriginal.\n\n### Restart\n\nNested entry.\n\n## Start → Restart\n\nUnique topic.'
   await writeFixture(join(cwd, shared), body)
-  run('link', 'experience:hidden', 'Check', 'docs/release.md', 'Publish')
-  run('link', 'experience:shared', 'Start → Restart', 'docs/release.md', 'Publish')
+  await writeFixture(join(cwd, '.shift/knowledge/runbook-publish.md'), '## Release\n\nBegin here.')
+  run('link', 'experience:hidden', 'Check', 'runbook:publish', 'Release')
+  run('link', 'experience:shared', 'Start → Restart', 'runbook:publish', 'Release')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')

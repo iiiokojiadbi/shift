@@ -1,9 +1,8 @@
-import type { Target } from '../core/src/documents/addresses'
-import { mapBounds } from '../core/src/documents/map-format'
+import { mapBounds, startupPins } from '../core/src/documents/map-format'
 import { type ShadowIndex } from '../core/src/documents/scan'
 import { sectionTrail, shadowSections } from '../core/src/documents/shadow'
 import { DIR } from '../core/src/layout'
-import { type HeadingMode, headings, shadowHeadings, type ShadowHints, type ShadowReview, type ShadowSection } from '../core/src/markdown'
+import { type HeadingMode, headings, shadowBoundaries, type ShadowHints, type ShadowReview, type ShadowSection } from '../core/src/markdown'
 import { knowledgeFile } from '../core/src/records/names'
 
 // Local labels never replace link targets. Store an explicit path only when the rendered text is ambiguous.
@@ -20,18 +19,11 @@ interface MapRow {
   always?: boolean
 }
 
-export type RelatedRows = Record<number, { path: string; section: string }>
+export type RelatedRows = Record<number, { path: string; section: string; link?: string }>
 
 // Resolve only the document rows that survived role filtering and folding.
 // The same basename or local heading can appear in several branches.
-export async function sessionTargets(
-  text: string,
-  snapshot: ShadowIndex,
-  resolve: (ids: string[]) => Promise<Target[]>,
-  folded: string[] = [],
-  linkOwners: ReadonlyMap<number, string> = new Map(),
-) {
-  const compact = new Set(folded)
+export function sessionTargets(text: string, snapshot: ShadowIndex) {
   const files = new Map<string, string>()
   for (const [path, entry] of Object.entries(snapshot)) {
     if (entry.addressVersion) files.set(String(entry.addressVersion[0]), path)
@@ -39,47 +31,21 @@ export async function sessionTargets(
   const targets: Record<number, Omit<MapRow, 'line'>> = {}
   const lines = text.split('\n')
   const { start, end } = mapBounds(lines)
-  const headings = new Map<number, { path: string; address: string; label: string }>()
-  let path: string | undefined
-  let number: string | undefined
   for (let i = start + 1; i < end; i++) {
-    const line = lines[i]!
-    if (line && !line.startsWith(' ')) {
-      const file = /^- (\d+) `([^`]+)`/.exec(line)
-      number = file?.[1]
-      path = number && files.get(number)
-      if (path && file) targets[i] = { path, label: file[2], address: number }
-      continue
-    }
-    if (!path || !number) continue
-    const item = /^ +- (([a-z]+\d*) .+)/.exec(line)
-    if (item) headings.set(i, { path, address: number + item[2], label: item[1]! })
+    const file = /^- (\d+) `([^`]+)`/.exec(lines[i]!)
+    if (!file) continue
+    const path = files.get(file[1]!)
+    if (path) targets[i] = { path, label: file[2], address: file[1] }
   }
-  if (!headings.size) return targets
-  const addresses = await resolve([...headings.values()].map(row => row.address))
-  const sections = new Map(addresses.map(target => [target.id, target]))
-  for (const [i, row] of headings) {
-    const target = sections.get(row.address)
-    if (!target?.title || target.path !== row.path) continue
-    // A heading can end in a literal backslash and the next line can
-    // look exactly like another section's hint. Only skip this code's hint.
-    const hint = row.label.endsWith('\\') && snapshot[row.path]?.hints?.sections.find(h => h.title === target.title)?.summary
-    // Compaction can drop a bullet-like hint but retain the matching
-    // child as the parent of a deeper topic. Its code still names that child.
-    if (hint && lines[i + 1] === '    ' + hint) {
-      const child = headings.get(i + 1)
-      const title = child && sections.get(child.address)?.title
-      // A virtual descendant uses a standalone address. Its indentation
-      // in the delivered tree identifies the branch that survived folding.
-      const nested = /^ {6,}- /.test(lines[i + 2] ?? '')
-      // A link on the parent can keep its bullet-like hint even when
-      // the actual child was folded away. Use the generated link's owner.
-      const owner = linkOwners.get(i + 2)
-      const retained = compact.has(row.path) && title && (owner === title || nested)
-      if (!retained) headings.delete(i + 1)
-    }
-    const label = hint ? row.label.slice(0, -1) : row.label
-    targets[i] = { ...row, label, section: target.title }
+  for (const { index, path, section } of startupPins(lines, start, end)) {
+    const source = snapshot[path]
+    if (!source) continue
+    const named = source.hints?.pins?.some(pin => pin.section === section)
+    const heading =
+      section &&
+      source.shape?.pins?.some(pin => pin.section === section) &&
+      source.shape.boundaries.filter(([name]) => name === section || name.endsWith(' → ' + section)).length === 1
+    targets[index] = { path, label: path, ...(named || heading ? { section } : {}) }
   }
   return targets
 }
@@ -175,53 +141,6 @@ export function mapLabels(text: string, snapshot: ShadowIndex, related?: Related
   return labels
 }
 
-export interface HintNode {
-  label: string
-  fileTitle?: boolean
-  line?: number
-  hint?: ShadowSection
-  review?: ShadowReview
-  children: HintNode[]
-}
-
-// Hints are saved in edit order. Walk the document instead, keeping only
-// branches with advice. A virtual or missing title has no inferred parents.
-export function hintTree(text: string, mode: HeadingMode, hints: ShadowHints) {
-  const roots: HintNode[] = []
-  const stack: HintNode[] = []
-  const pending = new Map<string, HintNode>()
-  for (const hint of hints.sections) pending.set(hint.title, { label: hint.title, hint, children: [] })
-  for (const review of hints.reviews ?? []) if (review.title) pending.set(review.title, { label: review.title, review, children: [] })
-  const headings = shadowHeadings(text, mode)
-  // Identify the document title before filtering out branches without notes.
-  const first = headings[0]
-  const titleLine = first?.level === 1 && headings.findLast(h => h.level === 1) === first ? first.line : undefined
-  const seen = new Set<string>()
-  const duplicates = new Set<string>()
-  for (const { address } of headings) {
-    if (seen.has(address)) duplicates.add(address)
-    seen.add(address)
-  }
-  for (const { address, chain, title, line } of headings) {
-    const item = pending.get(address)
-    const real = item && item.hint?.first === undefined && !item.review?.virtual && !duplicates.has(address)
-    const node: HintNode = real ? item : { label: title, children: [] }
-    node.label = title
-    if (real) node.line = line - 1
-    else if (line === titleLine) node.fileTitle = true
-    stack.length = chain.length - 1
-    stack.push(node)
-    if (!real) continue
-    pending.delete(address)
-    let children = roots
-    for (const parent of stack) {
-      if (children.at(-1) !== parent) children.push(parent)
-      children = parent.children
-    }
-  }
-  return roots.concat([...pending.values()])
-}
-
 export interface MarginNote {
   label: string
   parents: string[]
@@ -235,28 +154,38 @@ export interface MarginNote {
 
 // Keep file coordinates even for an excerpt. A candidate is never a jump target.
 export function marginNotes(text: string, mode: HeadingMode, hints: ShadowHints, part?: { first: number; after?: number }) {
-  const rows: { node: HintNode; parents: HintNode[]; first?: number; after?: number }[] = []
-  function collect(nodes: HintNode[], parents: HintNode[]) {
-    for (const node of nodes) {
-      const first = node.hint?.first ?? node.line
-      const after = node.hint?.after ?? (first === undefined ? undefined : first + 1)
-      const inView = !part || (first !== undefined && first >= part.first && (after ?? Infinity) <= (part.after ?? Infinity))
-      if ((node.hint || node.review) && inView) rows.push({ node, parents, first, after })
-      collect(node.children, [...parents, node])
-    }
+  const rows: MarginNote[] = []
+  for (const hint of hints.sections) {
+    const { first, after } = hint
+    if (first === undefined || after === undefined || (part && (first < part.first || after > (part.after ?? Infinity)))) continue
+    rows.push({ label: hint.title, first, after, hint, depth: 0, parents: [], headings: [] })
   }
-  collect(hintTree(text, mode, hints), [])
-  rows.sort((a, b) => (a.first ?? Infinity) - (b.first ?? Infinity))
-  // Only a contiguous run of cards can share a heading. An inserted passage
-  // breaks the run, and an excerpt can omit a parent's own card.
-  let previous: HintNode[] = []
-  return rows.map(({ node, parents, first, after }): MarginNote => {
-    const branch = parents.filter(parent => !parent.fileTitle)
-    const headings = branch.filter((parent, i) => parent !== previous[i]).map(parent => parent.label)
-    previous = [...branch, node]
-    const { label, hint, review } = node
-    return { label, parents: parents.map(parent => parent.label), depth: branch.length, headings, hint, review, first, after }
-  })
+  // Group ranges by their current heading chain. A literal arrow in a
+  // passage name carries no structural meaning.
+  rows.sort((a, b) => a.first! - b.first!)
+  const headings = shadowBoundaries(text, mode)
+  const title = headings[0]?.level === 1 && headings.findLast(h => h.level === 1) === headings[0] ? headings[0] : undefined
+  const chain: typeof headings = []
+  let previous: typeof headings = []
+  let index = 0
+  for (const row of rows) {
+    while (index < headings.length && headings[index]!.line <= row.first! + 1) {
+      const next = headings[index++]!
+      while (chain.length && chain.at(-1)!.level >= next.level) chain.pop()
+      if (next.title) chain.push(next)
+    }
+    const parents = chain.filter(h => h.line <= row.first!)
+    const branch = parents.filter(h => h !== title)
+    row.parents = parents.map(h => h.title)
+    row.depth = branch.length
+    row.headings = branch.filter((h, i) => h !== previous[i]).map(h => h.title)
+    previous = branch
+  }
+  // A pending location cannot safely be attached to a heading or excerpt.
+  if (!part)
+    for (const review of hints.reviews ?? [])
+      if (review.title && review.virtual) rows.push({ label: review.title, review, depth: 0, parents: [], headings: [] })
+  return rows
 }
 
 // Markdown parsing and heading discovery use different grammars. Match source

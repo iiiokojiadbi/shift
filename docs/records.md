@@ -21,7 +21,7 @@
   - MDX and plain text
   - Exclude translations and other copies
   - Short addresses
-  - Selective startup
+  - Choosing a document
   - Startup map budget
   - Browse folded files and folders
   - Private hints and virtual sections
@@ -40,9 +40,9 @@ For a first installation, see [Starting a project](#starting-a-project). For an 
 
 A record describes current state. Its sections, line limit and date check keep it usable between shifts. Earlier versions remain readable in retained snapshots.
 
-The main chat receives the [introduction](concept.md#how-the-model-sees-it) automatically. In an open chat, call `shift_guide()` to get just the startup instructions for the current project and support level. The introduction covers routine edits and the formats for decisions, glossary entries, knowledge, the board and the working letter. Open `shift_guide(section="docs")` for pins, selective maps or virtual sections, `shift_guide(section="editing")` for batch writes, drafts, imports or deletion, `shift_guide(section="flow")` for recovery and saved history, and `shift_guide(section="migration")` before upgrading a project. Ordinary reads return the requested content without a guide.
+The main chat receives the [introduction](concept.md#how-the-model-sees-it) automatically. In an open chat, call `shift_guide()` to get just the startup instructions for the current project and support level. The introduction covers routine edits and the formats for decisions, glossary entries, knowledge, the board and the working letter. Open `shift_guide(section="docs")` for file descriptions, pins or virtual sections, `shift_guide(section="editing")` for batch writes, drafts, imports or deletion, `shift_guide(section="flow")` for recovery and saved history, and `shift_guide(section="migration")` before upgrading a project. Ordinary reads return the requested content without a guide.
 
-Read project files with any tool. Reading a document does not prompt a navigation question or mark a hint as reviewed. When Shadow Docs detects a new or edited document, it can ask whether the next agent would know when to open it. The heading alone may suffice. Only agents allowed to annotate the document get this question, once per path in the session. Excluded paths, extra startup files and files outside the configured sources do not qualify.
+Read project files with any tool. Reading a document does not prompt a navigation question or mark a hint as reviewed. When Shadow Docs detects a new or edited document, it can ask whether the next agent would know when to open it. Keep the description useful even if the answer changes. Only agents allowed to annotate the document get this question, once per path in the session. Excluded paths, extra startup files and files outside the configured sources do not qualify.
 
 A new review warning still gets through after an earlier reminder. Use the affected path and heading if there is no usable short address. Compare the advice with the current source before trusting or changing it. [Shift preparation](concept.md#the-loop) lists pending reviews, missing descriptions, knowledge and source checks without confirming anything. These counts are not writing targets.
 
@@ -158,9 +158,9 @@ Folders alone do not start Shift. Check the [upgrade guide](upgrade.md#upgrading
 
 [Read file numbers, section codes and generations](map.md#short-addresses).
 
-### Selective startup
+### Choosing a document
 
-[Choose which headings appear at startup](map.md#selective-startup).
+[Choose a file from its description and request an outline](map.md#choosing-a-document).
 
 ### Startup map budget
 
@@ -176,7 +176,7 @@ Folders alone do not start Shift. Check the [upgrade guide](upgrade.md#upgrading
 
 ### Review a changed hint
 
-[Compare earlier text and check a reflow](document-hints.md#review-a-changed-hint).
+[Compare earlier text and review pending advice](document-hints.md#review-a-changed-hint).
 
 ### Confirm several hints
 

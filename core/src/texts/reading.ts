@@ -3,9 +3,9 @@ import { OUTLINE_TOOL, READ_TOOL } from '../layout'
 const ADDRESS_ADVICE =
   'For example, heading a under b in file 1 is 1a, not 1ba. Keep any digits after the code. Read it with shift_read(ids=["1a"]) or expand the file with doc_outline(id="1"). If the address is unavailable, use the path.'
 
-export const MAP_READING = `- \`map\` is an index of documents and reusable knowledge, not a list of everything you must read. Start with the symptom or decision in the request. Look at headings, the hints beside them and related topics marked ↳. A hint tells you where to look; open the source to find out what is true.
+export const MAP_READING = `- \`map\` is an index of documents and reusable knowledge, not a list of everything you must read. Start with the symptom or decision in the request. Choose a document by its description and open the file for details. Under a knowledge topic, ↳ leads to related experience and ← shows where the topic applies.
   - Use a runbook for a procedure. Check the prerequisites, stop conditions and expected result. For a familiar symptom, open experience and look for the clue that distinguishes this cause. For a mechanism, trace the entry points and check what happens when a condition changes.
-  - Choose a topic by its title and summary. Individual tasks may only appear inside it. For mechanisms use the title and description. A shared annotation can highlight one passage or connect several places under one ID. Check why they belong together. If a source changed or a place was lost, recheck the claim. A matching source alone cannot prove it.`
+  - Choose a topic by its title and summary. Individual tasks may only appear inside it. For mechanisms use the title and description. A shared annotation connects a question to the places that help answer it. Check why they belong together. If a source changed or a place was lost, recheck the claim. A matching source alone cannot prove it.`
 
 export const OPEN_RECORDS = `### Open the part you need
 
@@ -21,7 +21,7 @@ export const MAPPED_READING = `**Example: a mapped document.** Open a section by
 
 export const SHADOW_READING = `### Read from the Shadow Docs map
 
-The map lists files with numbers and headings with short codes. Indentation shows which topics belong together. The address uses just the number and the code printed beside the heading you want. Do not concatenate parent codes. ${ADDRESS_ADVICE}
+Startup shows one row per document. Read the whole file with any suitable tool. For a long reference, use ${OUTLINE_TOOL}(path) for the headings or add filter to narrow them. The outline and full map give short section codes. The address uses just the file number and the code printed beside the heading. Do not concatenate parent codes. ${ADDRESS_ADVICE}
 
 If part of the map was folded to save space, use ${OUTLINE_TOOL}(path="./") to browse folders before deciding the answer is missing. If a short address no longer works, look up the current one or use the path and title. For repeated headings you can specify a full heading path, for example section="Example → Checks". Use file paths in shared documents: another checkout may have different numbers.
 

@@ -10,6 +10,7 @@ export type MapCursor = {
   initialLinkIssues?: string[]
   hashes: Record<string, number>
   missing: string[]
+  compact?: string[]
   unseen?: string[]
   assetRoots?: string[]
 }
@@ -73,19 +74,39 @@ function foldedHash(row: string, numberHidden: boolean) {
   const body = row.replace(/^( +- )[a-z]+\d* /gm, '$1')
   return numberHidden ? -1 - textFingerprint(body.replace(/^- \d+ /, '- ')) : textFingerprint(body)
 }
-export function deliveredMap(text: string, fullDocs?: string, fullAnnotations?: string, assetRoots?: string[]): MapCursor {
+export function deliveredMap(
+  text: string,
+  fullDocs?: string,
+  fullAnnotations?: string,
+  assetRoots?: string[],
+  folded?: string[],
+): MapCursor {
   const shown = parts(text)
   const all = new Map(shown)
+  const omitted = new Set(folded)
+  const compact = new Set<string>()
   if (fullDocs) {
     // Folded groups can use different folder labels. Only the full projection
     // determines the keys used for comparing later reads.
     for (const key of all.keys()) if (!key.startsWith('.shift/knowledge/') && !key.startsWith('#') && key !== '@rules') all.delete(key)
     const full = mapParts('<!-- shift:docs — Shadow Docs -->\n' + fullDocs + '\n<!-- /shift:docs -->')
-    for (const [key, row] of full.entries) all.set(key, row)
+    for (const [key, row] of full.entries) {
+      all.set(key, row)
+      // A one-line entry is complete by design. Keep the outline fingerprint
+      // without advertising every omitted heading as a gap on each refresh.
+      if (folded && !omitted.has(key) && shown.has(key) && shown.get(key) !== row) compact.add(key)
+    }
+    const warning = fullDocs.match(/^Pinned: .+$/m)?.[0]
+    if (warning && !shown.get('@rules')?.includes(warning)) {
+      const rules = [shown.get('@rules'), warning].filter(Boolean).join('\n')
+      shown.set('@rules', rules)
+      all.set('@rules', rules)
+    }
   }
   if (fullAnnotations) addSupplement(all, fullAnnotations.split('\n'))
   return {
     ...(assetRoots?.length ? { assetRoots } : {}),
+    ...(compact.size ? { compact: [...compact] } : {}),
     unseen: [...all.keys()].filter(key => !shown.has(key)),
     hashes: Object.fromEntries(
       [...all].map(([key, row]) => [
@@ -93,7 +114,7 @@ export function deliveredMap(text: string, fullDocs?: string, fullAnnotations?: 
         shown.get(key) === row ? textFingerprint(row) : foldedHash(row, !/^- \d+ /.test(shown.get(key) ?? '')),
       ]),
     ),
-    missing: [...all].flatMap(([key, row]) => (shown.get(key) === row ? [] : [key])),
+    missing: [...all].flatMap(([key, row]) => (shown.get(key) === row || compact.has(key) ? [] : [key])),
   }
 }
 
@@ -116,11 +137,13 @@ export function addressRows(update: MapUpdate | undefined, missing?: string) {
     })
     const rows = mapParts(text).entries
     const gaps = new Set(previous?.missing)
+    const compact = new Set(previous?.compact)
     return [...rows]
       .flatMap(([key, row]) => {
         if (missing && !matches(key, missing)) return []
         if (
-          previous?.hashes[key] === (gaps.has(key) ? foldedHash(row, (previous?.hashes[key] ?? 0) < 0) : textFingerprint(row)) &&
+          previous?.hashes[key] ===
+            (gaps.has(key) || compact.has(key) ? foldedHash(row, (previous?.hashes[key] ?? 0) < 0) : textFingerprint(row)) &&
           !(missing && gaps.has(key))
         )
           return []
@@ -228,19 +251,21 @@ export async function readMap(
     if (full || (!previous && !missing)) return { ...start, hashes: current, missing: [] }
     const before = previous?.hashes ?? {}
     const gaps = new Set(previous?.missing ?? [])
+    const compact = new Set(previous?.compact)
     const unseen = new Set(previous?.unseen ?? [])
     if (missing) {
       const saved = { ...before }
       const rows = []
       for (const [key, row] of entries) {
-        if (!requested(key) || (!gaps.has(key) && before[key] === current[key])) continue
+        if (!requested(key) || (!gaps.has(key) && before[key] === (compact.has(key) ? foldedHash(row, false) : current[key]))) continue
+        compact.delete(key)
         rows.push(describe(key, row))
         saved[key] = current[key]!
         gaps.delete(key)
         unseen.delete(key)
       }
       result = rows.join('\n\n') || 'No missing entries for this selection.'
-      return rows.length ? { ...previous, hashes: saved, missing: [...gaps], unseen: [...unseen] } : previous
+      return rows.length ? { ...previous, compact: [...compact], hashes: saved, missing: [...gaps], unseen: [...unseen] } : previous
     }
     const { folded, summaries, assetRoots } = collectionChanges(collections, entries, before, unseen, previous?.assetRoots)
     const lines = []
@@ -250,16 +275,18 @@ export async function readMap(
         unseen.add(key)
         continue
       }
-      if (gaps.has(key) && before[key] === foldedHash(row, (before[key] ?? 0) < 0)) {
+      if ((compact.has(key) || gaps.has(key)) && before[key] === foldedHash(row, (before[key] ?? 0) < 0)) {
         current[key] = before[key]!
         continue
       }
+      compact.delete(key)
       if (!gaps.has(key) && Object.hasOwn(before, key) && before[key] === current[key]) continue
       lines.push((!unseen.delete(key) && Object.hasOwn(before, key) ? 'Updated' : 'Added') + '\n' + describe(key, row))
       gaps.delete(key)
     }
     for (const key of Object.keys(before))
       if (!Object.hasOwn(current, key)) {
+        compact.delete(key)
         gaps.delete(key)
         if (!unseen.delete(key)) lines.push('Removed from map: ' + display(key))
       }
@@ -267,7 +294,14 @@ export async function readMap(
     result = lines.join('\n\n') || 'Map is up to date.'
     if (gaps.size) result += '\n' + gaps.size + ' folded entries. Use missing with a path, folder/ or "*".'
     if (!lines.length && previous && gaps.size === previous.missing.length) return previous
-    return { ...start, hashes: current, missing: [...gaps], unseen: [...unseen], ...(assetRoots.length ? { assetRoots } : {}) }
+    return {
+      ...start,
+      ...(compact.size ? { compact: [...compact] } : {}),
+      hashes: current,
+      missing: [...gaps],
+      unseen: [...unseen],
+      ...(assetRoots.length ? { assetRoots } : {}),
+    }
   })
   return result
 }

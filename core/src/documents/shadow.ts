@@ -82,7 +82,7 @@ export function shadowShape(text: string, managed = false, mode: HeadingMode = t
     boundaries,
     ...(literalChains.length ? { literalChains } : {}),
     ...(!topics.length && lines.length <= 512 ? { rows: lines.map(textFingerprint) } : {}),
-    ...(managed ? { archived: frontmatter(text.replace(/^\uFEFF/, '')).get('archived') === 'true', pins: pinned(text) } : {}),
+    ...(managed ? { archived: frontmatter(text.replace(/^\uFEFF/, '')).get('archived') === 'true', pins: pinned(text, topics, mode) } : {}),
   }
 }
 export type ShadowShape = ReturnType<typeof shadowShape>
@@ -135,10 +135,9 @@ export function sectionTrail(shape?: ShadowShape, hints?: ShadowHints) {
 }
 
 export function shadowSections(shape: ShadowShape, hints?: ShadowHints) {
-  const summaries = new Map(hints?.sections.map(row => [row.title, row.summary]))
   const real: { title: string; line: number; summary: string; pin?: boolean }[] = shape.boundaries
     .filter(([name]) => name)
-    .map(([title, line]) => ({ title, line, summary: summaries.get(title) ?? '' }))
+    .map(([title, line]) => ({ title, line, summary: '' }))
   const virtual = hints?.sections.filter(row => row.first !== undefined) ?? []
   return virtual.length ? real.concat(virtual.map(row => ({ ...row, line: row.first! + 1 }))).sort((a, b) => a.line - b.line) : real
 }

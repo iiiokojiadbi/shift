@@ -1,22 +1,18 @@
+import type { Pin } from '../markdown'
 import { basename, dirname } from '../paths'
-import type { DocumentSizes } from './shadow'
 
 export type MapItem = {
   path: string
   entry: string
   id?: string
-  headings: number
-  virtual: number
   description: 'current' | 'review' | 'missing'
-  sizes?: DocumentSizes
+  pins?: Pin[]
+  review?: boolean
 }
 export type MapBudget = {
-  byDescription?: boolean
-  complete?: string
   full: string
   limit: number
   items: MapItem[]
-  linkTag?: string
   pending?: boolean
   contextOnly?: boolean
 }
@@ -35,79 +31,6 @@ export const PATH_RESERVE = 1000
 export const describedHeading = '## Documents with descriptions'
 export const unsignedHeading = '## Documents without descriptions'
 const header = '## Documents'
-const directions =
-  'Use doc_outline(path) for a file or folder, shift_read for the full map. (N) counts headings without a description. File and outline sizes are chars/tokens.'
-
-function compact(item: MapItem, contextOnly: boolean) {
-  const { path, entry, virtual, headings, sizes, description } = item
-  const [first, ...lines] = entry.split('\n')
-  const selection = lines.find(line => line.startsWith('  selective · '))
-  const status = description === 'current' ? '' : description === 'review' ? ' · description needs review' : ' · no description'
-  const file = sizes
-    ? ` · file ${sizes.file.characters}/${sizes.file.tokens} · outline ${sizes.outline.characters}/${sizes.outline.tokens}`
-    : ''
-  const counts = `  ${headings} headings${virtual ? ` + ${virtual} virtual` : ''}${file}${status}${contextOnly ? '' : ' · doc_outline'}`
-  // Keep a linked heading with its target. Never output a summary on its own.
-  const groups: string[][] = []
-  for (const line of lines) {
-    if (!line || line === selection) continue
-    if (!groups.length || /^  (?:- |pinned|↳)/.test(line) || (item.id && /^ +- /.test(line))) groups.push([])
-    groups.at(-1)!.push(line)
-  }
-  const pinned = (group: string[]) => group[0]?.startsWith('  pinned') || (group[1] === '    pinned:' && group[2]?.startsWith('    · '))
-  // A shortened heading only makes sense under its original parents.
-  // Keep the parent rows when a budget tier drops their other children.
-  function withParents(kept: string[][]) {
-    if (!item.id || !kept.length) return kept
-    const visible = new Set(kept)
-    const parents: string[][] = []
-    for (const group of groups) {
-      const indent = /^ +(?=- )/.exec(group[0]!)?.[0].length
-      if (!indent) continue
-      parents.length = indent / 2 - 1
-      if (visible.has(group)) for (const parent of parents) visible.add(parent)
-      parents.push(group)
-    }
-    return groups.filter(group => visible.has(group))
-  }
-  const pins = withParents(groups.filter(pinned))
-  const linked = (group: string[]) => pinned(group) || group.some(line => line.trimStart().startsWith('↳ '))
-  const selected = groups.filter(group => linked(group) || selection || (group[0]?.endsWith('\\') && group.length > 1))
-  const priority = pins.length ? 3 : groups.some(linked) ? 2 : description !== 'missing' || selected.length || virtual ? 1 : 0
-  function title(kept: string[][]) {
-    if (!selection) return first!
-    const visible = kept.filter(group => /^ +- /.test(group[0]!)).length
-    const hidden = Math.max(0, headings + virtual - visible)
-    return first + '\n' + selection.replace(/\d+ hidden/, hidden + ' hidden')
-  }
-  const fold = (groups: string[][]) => {
-    const kept = withParents(groups)
-    return [title(kept), counts, ...kept.flat()].join('\n')
-  }
-  const brief = fold(selected)
-  // A tiny unannotated entry can cost less than its detailed counters.
-  const index = !priority && headings < 10 && (sizes?.file.tokens ?? 0) < 5000 ? `${first} (${headings})` : brief
-  const bare = '- ' + (item.id ? item.id + ' ' : '') + '`' + path + '`'
-  return {
-    path,
-    folder: item.id ? dirname(path) : undefined,
-    describedFile: description === 'current',
-    priority,
-    original: entry,
-    text: entry,
-    brief,
-    index,
-    linked: fold(selected.filter(linked)),
-    short: fold(pins),
-    plain: priority ? entry : bare,
-    // Prefer keeping the cost of opening a book over a small heading count.
-    book: index === brief,
-    described: [title(pins), ...pins.flat()].join('\n'),
-    minimal: [bare, ...pins.flat()].join('\n'),
-    bare,
-  }
-}
-
 // Only paths that would otherwise disappear can draw on the fixed reserve.
 // Prefer naming each file, then group by folder, then fall back to the root.
 function overflowNotes(paths: string[], contextOnly: boolean) {
@@ -123,173 +46,157 @@ ${paths.length} document paths did not fit. ${action}`
   return [list(paths.map(path => '- `' + path + '`')), list([...folders].map(([path, n]) => `- ${path}/ — ${n} documents`)), prompt]
 }
 
-// Only a workspace preview tags generated arrows. Preserve their identity
-// through filtering and folding, but charge exactly the model-facing text.
-export function visibleMapText(text: string, tag: string, visit?: (id: number) => void) {
-  return text.replace(/^( +↳ )(↳+)(\d+):/gm, (match, prefix, stamp, id) => {
+// The workspace annotates generated links with their identities before
+// projecting them. An authored summary can repeat the same visible text.
+export function visibleMapText(text: string, tag: string, visit: (id: number) => void) {
+  return text.replace(/^( +[↳←] )(↳+)(\d+):/gm, (match, prefix, stamp, id) => {
     if (stamp !== tag) return match
-    visit?.(Number(id))
+    visit(Number(id))
     return prefix
   })
 }
 
-// Select from the visible Documents section after adding links. Entry costs
-// rank candidates. Only a count of the joined text can admit a plan.
-export function fitDocuments(
-  { full, limit, items, complete: unfiltered, linkTag, pending, byDescription, contextOnly = false }: MapBudget,
-  measure: Count,
-): StartupMap {
-  const count = linkTag ? (text: string) => measure(visibleMapText(text, linkTag)) : measure
-  const tokens = count(full)
-  const fullTokens = unfiltered ? count(unfiltered) : tokens
-  const complete = { text: full, tokens, fullTokens, folded: [], overflow: [], reserveUsed: 0 }
-  if (tokens <= limit) return complete
+// The startup list answers which file to open. Keep headings in the full
+// projection and quote only explicitly pinned passages, once, outside it.
+export function fitDocuments({ full, limit, items, pending, contextOnly = false }: MapBudget, count: Count): StartupMap {
+  const fullTokens = count(full)
   if (!items.length) {
-    const text = `${header}\n\nSee full map for sources.`
-    return { ...complete, text, tokens: count(text) }
+    const text = fullTokens <= limit ? full : header + '\n\n' + (contextOnly ? 'Ask main for sources.' : 'See full map for sources.')
+    return { text, tokens: count(text), fullTokens, folded: [], overflow: [], reserveUsed: 0 }
   }
-  const rows = items.map(item => compact(item, contextOnly))
-  if (byDescription) rows.sort((a, b) => Number(b.describedFile) - Number(a.describedFile))
-  const over = /^Pinned: /m.test(full) ? 'Over max_pinned. ' : ''
-  // Consecutive addressed entries share one folder prefix even after folding.
-  // Singletons and the final bare list keep a full path when that costs less.
-  function grouped() {
+  const rows = items
+    .map(item => {
+      const { path, id, description } = item
+      const bare = '- ' + (id ? id + ' ' : '') + '`' + path + '`'
+      const title = item.entry.split('\n', 1)[0]!
+      const pins =
+        item.pins
+          ?.map(pin =>
+            ['- From `' + path + '`' + (pin.section ? ' · ' + pin.section : ''), ...pin.text.split('\n').map(line => '    · ' + line)].join(
+              '\n',
+            ),
+          )
+          .join('\n') ?? ''
+      return {
+        path,
+        review: item.review,
+        id,
+        described: description === 'current',
+        folder: id ? dirname(path) : undefined,
+        bare,
+        title,
+        text: title,
+        pins,
+        pinned: !!pins,
+      }
+    })
+    .sort((a, b) => Number(b.described) - Number(a.described))
+  const over = /^Pinned: /m.test(full)
+  let omitted = false
+  let flat = false
+  let showReviewFiles = !contextOnly
+  function render() {
+    const pins = rows.flatMap(row => (row.pins ? [row.pins] : []))
+    const review = rows
+      .filter(row => row.review && row.text)
+      .slice(0, 3)
+      .map(row => row.id ?? row.path)
+    const notes = [
+      over && 'Over max_pinned.',
+      omitted && (contextOnly ? 'Pins omitted. Ask main.' : 'Pins omitted. Read map.'),
+      pending &&
+        'Review hints' +
+          (showReviewFiles && review.length ? ' for ' + review.join(', ') : '') +
+          (contextOnly ? '. Tell main.' : '. See full map.'),
+    ]
+      .filter(Boolean)
+      .join(' ')
     const lines: string[] = []
-    const visible = rows.filter(row => row.text)
-    let previous: string | undefined
-    for (const [i, row] of visible.entries()) {
-      if (byDescription && visible[i - 1]?.describedFile !== row.describedFile) {
-        lines.push(row.describedFile ? describedHeading : unsignedHeading)
-        previous = undefined
+    if (pins.length) lines.push('## Pinned', '', ...pins, '')
+    let group: boolean | undefined
+    let folder: string | undefined
+    for (const row of rows) {
+      if (!row.text) continue
+      if (group !== row.described) {
+        if (group !== undefined) lines.push('')
+        lines.push(row.described ? describedHeading : unsignedHeading)
+        if (group === undefined && notes) lines.push(notes)
+        group = row.described
+        folder = undefined
       }
-      const folder = row.folder
-      if (
-        folder &&
-        (previous === folder ||
-          (visible[i + 1]?.folder === folder && (!byDescription || visible[i + 1]?.describedFile === row.describedFile)))
-      ) {
-        if (previous !== folder) lines.push('### ' + folder + '/')
-        lines.push(row.text.replace('`' + row.path + '`', () => '`' + basename(row.path) + '`'))
-      } else lines.push(row.text)
-      previous = folder
+      if (flat) {
+        lines.push(row.text)
+        continue
+      }
+      if (row.folder && folder !== row.folder) lines.push('### ' + row.folder + '/')
+      folder = row.folder
+      lines.push(folder ? row.text.replace('`' + row.path + '`', () => '`' + basename(row.path) + '`') : row.text)
     }
-    return lines
-  }
-  // Bare paths and overflow groups omit individual review counts.
-  const reviews = pending ? 'Hints to review: shift_read(name="map", full=true). ' : ''
-  const guidance = contextOnly ? (pending ? 'Hints to review. ' : '') + 'Ask the main agent for missing details.' : reviews + directions
-  function layout(direction: string, spacing: string) {
-    const body = grouped()
-    const title = byDescription && body.length ? body.shift()! : header
-    // Asset rows can separate the two groups in the final projection.
-    // Count the same blank line between groups even in the bare list.
-    if (byDescription && spacing === '\n') {
-      const split = body.indexOf(unsignedHeading)
-      if (split >= 0) body.splice(split, 0, '')
+    if (group === undefined) {
+      lines.push(header, notes)
+      if (count(lines.join('\n')) > limit) {
+        // Even the byte estimate must fit the smallest base allowance.
+        const flags = [over && 'max_pinned!', omitted && 'Pins omitted.', pending && 'Review hints.'].filter(Boolean)
+        return [header, flags.join(' ')].join('\n')
+      }
     }
-    return [title, direction, ...body].join(spacing)
+    return lines.join('\n').trimEnd()
   }
-  const join = () => layout(over + guidance, '\n\n')
-  const folded = () => rows.filter(r => r.text !== r.original).map(r => r.path)
-  let cost = 0
-  function check() {
-    const text = join()
-    cost = count(text)
-    return cost <= limit ? { ...complete, text, tokens: cost, folded: folded() } : undefined
-  }
-  let ready = check()
-  if (ready) return ready
-  // Avoid encoding identical candidates at successive levels.
-  const costs = new Map<string, number>()
-  function weight(text: string) {
-    if (!costs.has(text)) costs.set(text, count(text))
-    return costs.get(text)!
-  }
-  for (const level of ['brief', 'index', 'plain', 'linked', 'short', 'described', 'minimal'] as const) {
-    const savings = rows
-      .filter(row => row.text !== row[level])
-      .map(row => ({ row, gain: weight(row.text) - weight(row[level]) }))
-      .filter(x => x.gain > 0)
-      .sort((a, b) => {
-        if (level === 'plain' && a.row.book !== b.row.book) return a.row.book ? 1 : -1
-        if (level === 'minimal' && a.row.priority !== b.row.priority) return a.row.priority - b.row.priority
-        return b.gain - a.gain
-      })
+  let text = render()
+  let tokens = count(text)
+  const result = (): StartupMap => ({
+    text,
+    tokens,
+    fullTokens,
+    folded: rows.filter(r => r.text !== r.title || (r.pinned && !r.pins)).map(r => r.path),
+    overflow: rows.filter(r => !r.text).map(r => r.path),
+    reserveUsed: 0,
+  })
+  if (tokens <= limit) return result()
+
+  // Prefer every path over optional descriptions. Estimate a batch of
+  // savings, then measure the actual joined text before accepting it.
+  function reduce(field: 'text' | 'pins', bare = false) {
+    const candidates = rows
+      .map(row => ({ row, gain: count(row[field]) - (bare ? count(row.bare) : 0) }))
+      .filter(item => item.gain > 0)
+      .sort((a, b) => (!bare && field === 'text' ? Number(a.row.described) - Number(b.row.described) : 0) || b.gain - a.gain)
     let i = 0
-    while (i < savings.length) {
+    while (i < candidates.length && tokens > limit) {
+      let estimate = tokens
       do {
-        const { row, gain } = savings[i++]!
-        cost -= gain
-        row.text = row[level]
-      } while (cost > limit && i < savings.length)
-      ready = check()
-      if (ready) return ready
+        const { row, gain } = candidates[i++]!
+        row[field] = bare ? row.bare : ''
+        if (field === 'pins') omitted = true
+        estimate -= gain
+      } while (i < candidates.length && estimate > limit)
+      text = render()
+      tokens = count(text)
     }
   }
-  // Before using the reserve, try all paths with just a directory pointer.
-  // Removing one complete row at a time must never add counters or headings.
-  // The entire prefix must fit even at the 64-byte fallback limit.
-  function shortDirections(omitPins: boolean) {
-    if (omitPins) {
-      if (contextOnly) return pending ? 'Pins omitted. Review hints: main.' : 'Pins omitted. Ask main.'
-      return pending ? 'Pins omitted. Review hints: map.' : 'Pins omitted. Read map.'
-    }
-    if (contextOnly) return pending ? 'Review hints: ask main.' : 'Ask main for details.'
-    if (pending) return 'Review hints: read map.'
-    return over ? 'Use doc_outline(path).' : 'Use doc_outline(path) for files and folders.'
+  // Directory headings can cost more than the paths they abbreviate.
+  // Try full paths before dropping any description, quotation or file ID.
+  flat = true
+  const plain = render()
+  const plainTokens = count(plain)
+  if (plainTokens < tokens) {
+    text = plain
+    tokens = plainTokens
+  } else flat = false
+  if (tokens > limit && pending && showReviewFiles) {
+    showReviewFiles = false
+    text = render()
+    tokens = count(text)
   }
-  let direction = over + shortDirections(false)
-  const list = () => {
-    if (byDescription && rows.some(row => row.text)) return layout(direction, '\n')
-    const prefix = [header, '', direction]
-    const flat = [...prefix, ...rows.map(row => row.text).filter(Boolean)].join('\n')
-    if (!items.some(item => item.id)) return flat
-    const short = [...prefix, ...grouped()].join('\n')
-    return count(short) < count(flat) ? short : flat
-  }
-  // Keep passages until even the paths and pins alone would overflow.
-  // Announce any loss inside the base budget, never in the path reserve.
-  const pinned = rows.filter(row => row.priority === 3)
-  if (pinned.length && count(list()) > limit) {
-    direction = over + shortDirections(true)
-    const order = pinned.map(row => ({ row, gain: weight(row.text) - weight(row.bare) })).sort((a, b) => b.gain - a.gain)
-    let remaining = count(list())
-    for (const { row, gain } of order) {
-      row.text = row.bare
-      remaining -= gain
-      if (remaining <= limit) {
-        remaining = count(list())
-        if (remaining <= limit) break
-      }
-    }
-  }
-  const byFolder = new Map<string, number>()
-  for (const row of rows) {
-    const folder = dirname(row.path)
-    byFolder.set(folder, (byFolder.get(folder) ?? 0) + weight(row.text))
-  }
-  const ranked = [...rows].sort((a, b) => a.priority - b.priority || byFolder.get(dirname(b.path))! - byFolder.get(dirname(a.path))!)
-  let base = list()
-  let costLeft = count(base)
-  let next = 0
-  while (costLeft > limit && next < ranked.length) {
-    do {
-      const row = ranked[next++]!
-      costLeft -= weight(row.text + '\n')
-      row.text = ''
-    } while (costLeft > limit && next < ranked.length)
-    base = list()
-    costLeft = count(base)
-  }
-  const paths = rows.filter(row => !row.text).map(row => row.path)
-  const baseTokens = count(base)
-  if (!paths.length) return { ...complete, text: base, tokens: baseTokens, folded: folded() }
-  for (const note of overflowNotes(paths, contextOnly)) {
-    const text = base + '\n\n' + note
-    if (count('\n\n' + note) > PATH_RESERVE) continue
-    const tokens = count(text)
-    const reserveUsed = tokens - baseTokens
-    if (reserveUsed <= PATH_RESERVE) return { text, tokens, fullTokens, folded: folded(), overflow: paths, reserveUsed }
+  reduce('text', true)
+  if (tokens > limit) reduce('pins')
+  if (tokens > limit) reduce('text')
+  const plan = result()
+  if (!plan.overflow.length) return plan
+  for (const note of overflowNotes(plan.overflow, contextOnly)) {
+    const combined = text + '\n\n' + note
+    const total = count(combined)
+    if (total - tokens <= PATH_RESERVE) return { ...plan, text: combined, tokens: total, reserveUsed: total - tokens }
   }
   throw Error('Invalid document budget')
 }

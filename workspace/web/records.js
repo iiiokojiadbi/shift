@@ -43,6 +43,14 @@ export function renderMap(content, text, open, reader, labels, related, targets)
       if (line.startsWith('## ')) grouped = false
       if (/^### (Runbooks|Experience|Mechanisms)\s*$/.test(line)) grouped = true
       const edge = related?.[i]
+      if (edge?.link) {
+        const { path, section } = edge
+        const label = line.trim()
+        const expected = '← ' + path + (section ? ' → ' + section : '') + ' · ' + edge.link
+        if (label !== expected) return line
+        const target = mapTargets.push({ label, open: () => open.document(path, section || undefined, { link: edge.link }) }) - 1
+        return line.replace(label, '[' + target + '](#mapped-' + target + ')')
+      }
       const hint = edge && line.trim()
       const destination = hint ? topics.get(hint) : row
       if (!destination?.path || (edge && (edge.path !== destination.path || edge.section !== destination.section))) return line
@@ -54,7 +62,7 @@ export function renderMap(content, text, open, reader, labels, related, targets)
       else if (!section && !row.label) display = (grouped && labelsByPath.get(path)) || recordLabel(path)
       const target = mapTargets.push({ label: display, open: () => open.document(path, section, destination) }) - 1
       const link = `[${target}](#mapped-${target})`
-      return line.replace(section ? label : `\`${label}\``, () => link)
+      return line.replace(section && !line.startsWith('- From ') ? label : `\`${label}\``, () => link)
     })
     .join('\n')
   return reader(content, { text, presentation, mapTargets, follow: open.reference })

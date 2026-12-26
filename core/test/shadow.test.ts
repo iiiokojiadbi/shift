@@ -46,8 +46,8 @@ test('Shadow Docs maps a plain worktree without imposing project markup', async 
   const map = (await sessionFiles(p)).find(f => f.path === '.shift/map')?.text
   expect(map).toContain(path)
   expect(map).not.toContain('shift:summary')
-  expect(map).toContain('Users → Refresh')
-  expect(map).toContain('Devices → Refresh')
+  expect(map).not.toMatch(/Users|Devices|Refresh|hidden|selective/)
+  expect(await docOutline(p, path)).toContain('Devices → Refresh')
   expect(map).not.toMatch(/Fake|no description|Not a pin|excluded.md/)
   expect(await readMapped(p, 'documentation/plain.md')).toBe('Plain text')
   expect(await readMapped(p, path, 'Devices → Refresh')).toBe('### Refresh\nSecond\n#### Errors\nExpired')
@@ -169,47 +169,18 @@ test('the startup budget is a positive project setting with a fixed path reserve
   expect(await docOutline(p, path, false, { page: 1 })).toContain('page 1/1')
 })
 
-test('measure the exact joined Documents section and keep links, hints and smaller siblings', async () => {
+test('the document budget counts the file list and keeps the full outline separate', async () => {
   const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
   const { fitDocuments, visibleMapText } = await import('../src/documents/startup-map')
-  const headings = Array.from({ length: 120 }, (_, i) => '  - Chapter ' + i).join('\n')
-  const book = '- `docs/book.md` — Read to install\n  - Setup\\\n    Check before deployment\n    ↳ runbook.md → Setup\n' + headings
-  const small = '- `docs/small.md`\n  - Useful topic'
-  const full = '## Documents\n\n' + book + '\n\n' + small
-  const items = [
-    { path: 'docs/book.md', entry: book, headings: 121, virtual: 0, description: 'current' as const },
-    { path: 'docs/small.md', entry: small, headings: 1, virtual: 0, description: 'missing' as const },
-  ]
-  const plan = fitDocuments({ full, items, limit: 160 }, countTokens)
-  expect(plan.text).toContain('Read to install')
-  expect(plan.text).toContain('121 headings')
-  expect(plan.text).toContain('Check before deployment')
-  expect(plan.text).toContain('↳ runbook.md → Setup')
-  expect(plan.text).toContain('Useful topic')
-  expect(plan.text).not.toContain('Chapter 11')
-  expect(plan.reserveUsed).toBe(0)
+  const full = '## Documents\n- `docs/a.md` — Setup\n  - Topic'.repeat(20)
+  const items = [{ path: 'docs/a.md', entry: '- 7 `docs/a.md` — Setup', id: '7', description: 'current' as const }]
+  const plan = fitDocuments({ full, items, limit: 2000 }, countTokens)
+  expect(plan.text).toBe('## Documents with descriptions\n### docs/\n- 7 `a.md` — Setup')
   expect(plan.tokens).toBe(countTokens(plan.text))
-  expect(plan.tokens).toBeLessThanOrEqual(160)
-  // A preview must not fold an extra heading to pay for a link's identity.
-  const linkTag = '↳↳'
-  const mark = (text: string) => text.replace('↳ runbook.md', `↳ ${linkTag}21:runbook.md`)
-  for (const limit of [countTokens(full), plan.tokens]) {
-    const expected = fitDocuments({ full, items, limit }, countTokens)
-    const preview = fitDocuments(
-      { full: mark(full), items: items.map(row => ({ ...row, entry: mark(row.entry) })), limit, linkTag },
-      countTokens,
-    )
-    expect({ ...preview, text: visibleMapText(preview.text, linkTag) }).toEqual(expected)
-  }
-  const prefix = '## Documents\n\n- `docs/book.md`\n  - Chapter'
-  const exact = prefix + ' word'.repeat(12000 - countTokens(prefix))
-  for (const source of [exact, exact + ' word']) {
-    const budget = fitDocuments({ full: source, items: [{ ...items[0]!, entry: source.slice(14) }], limit: 12000 }, countTokens)
-    expect(budget.fullTokens).toBe(source === exact ? 12000 : 12001)
-    expect(budget.tokens).toBeLessThanOrEqual(12000)
-    expect(budget.text === source).toBe(source === exact)
-    expect(budget.reserveUsed).toBe(0)
-  }
+  expect(plan.fullTokens).toBe(countTokens(full))
+  const seen: number[] = []
+  expect(visibleMapText('    ← ↳2:docs/setup.md\n    ↳ ↳1:guide', '↳', id => seen.push(id))).toBe('    ← docs/setup.md\n    ↳ guide')
+  expect(seen).toEqual([2, 1])
 })
 
 test('Shadow Docs keeps canonical links when a duplicate disappears and resolves unambiguous legacy links', async () => {
@@ -390,111 +361,64 @@ test('only use the reserve after trying a bare path index', async () => {
   }
 }, 15000)
 
-test('fold small counters before dropping the size of a large outline', async () => {
-  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+test('a flat path list can retain every file number without using the reserve', async () => {
   const { fitDocuments } = await import('../src/documents/startup-map')
-  const items = Array.from({ length: 40 }, (_, i) => {
-    const path = 'docs/' + i + '.md'
-    const headings = i ? 4 : 120
-    return {
-      path,
-      headings,
-      entry: '- `' + path + '`' + Array.from({ length: headings }, (_, k) => '\n  - Chapter ' + k).join(''),
-      description: 'missing' as const,
-      virtual: 0,
-      sizes: i ? undefined : { file: { characters: 60000, tokens: 15000 }, outline: { characters: 4000, tokens: 1000 } },
+  const items = Array.from('abcdefghijk', (c, i) => ({
+    id: String(i + 1),
+    path: c + '/x.md',
+    entry: '- ' + (i + 1) + ' `' + c + '/x.md`',
+    description: 'missing' as const,
+  }))
+  const plan = fitDocuments({ full: items.map(row => row.entry).join('\n'), items, limit: 225 }, s => new TextEncoder().encode(s).length)
+  expect(plan.overflow).toEqual([])
+  expect(plan.reserveUsed).toBe(0)
+  for (const row of items) expect(plan.text).toContain(row.entry)
+})
+
+test('shorten a review warning before dropping the only file number', async () => {
+  const { fitDocuments } = await import('../src/documents/startup-map')
+  const entry = '- 1 `docs/a.md`'
+  const items = [{ entry, path: 'docs/a.md', id: '1', review: true, description: 'review' as const }]
+  const plan = fitDocuments({ full: entry, items, limit: 80, pending: true }, s => new TextEncoder().encode(s).length)
+  expect(plan.overflow).toEqual([])
+  expect(plan.reserveUsed).toBe(0)
+  expect(plan.text).toContain('Review hints')
+  expect(plan.text).toContain(entry)
+  expect(plan.tokens).toBeLessThanOrEqual(80)
+})
+
+test('pins are independent of file descriptions and stay inside the document budget', async () => {
+  const { fitDocuments } = await import('../src/documents/startup-map')
+  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+  const row = {
+    path: 'docs/a.md',
+    id: '1',
+    entry: '- 1 `docs/a.md` — ' + 'Search terms '.repeat(100),
+    description: 'current' as const,
+    pins: [{ section: 'Rule', text: 'Never skip the receipt check.' }],
+  }
+  const full = '## Documents\nPinned: too much\n' + row.entry
+  const plan = fitDocuments({ full, items: [row], limit: 80 }, countTokens)
+  expect(plan.text).toContain('## Pinned')
+  expect(plan.text).toContain('Never skip the receipt check.')
+  expect(plan.text).toContain('Over max_pinned')
+  expect(plan.text).toContain('- 1 `docs/a.md`')
+  expect(plan.text).not.toContain('Search terms')
+  expect(plan.tokens).toBe(countTokens(plan.text))
+  for (const contextOnly of [true, false]) {
+    for (const measure of [countTokens, (s: string) => new TextEncoder().encode(s).length]) {
+      const result = fitDocuments(
+        { full, items: [{ ...row, pins: [{ section: 'Rule', text: 'Large '.repeat(200) }] }], limit: 64, pending: true, contextOnly },
+        measure,
+      )
+      expect(result.text).toContain('Pins omitted')
+      expect(result.text).toContain('Review hints')
+      expect(result.text).not.toContain('Large')
+      expect(result.tokens - result.reserveUsed).toBeLessThanOrEqual(64)
+      if (contextOnly) expect(result.text).not.toContain('doc_outline')
+      expect(result.tokens).toBe(measure(result.text))
     }
-  })
-  const full = '## Documents\n\n' + items.map(row => row.entry).join('\n\n')
-  const plan = fitDocuments({ full, items, limit: 410 }, countTokens)
-  expect(plan.reserveUsed).toBe(0)
-  expect(plan.text).toContain('120 headings · file 60000/15000 · outline 4000/1000')
-  expect(plan.text.match(/^- `/gm)?.length).toBe(items.length)
-  expect(plan.text.match(/\(4\)/g)?.length).toBeLessThan(items.length - 1)
-})
-
-test('the startup map keeps verified pins before other hints and signals an omitted pin within the base budget', async () => {
-  const { fitDocuments } = await import('../src/documents/startup-map')
-  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
-  const path = 'docs/rules.md'
-  const pin = '  - Recovery\n    pinned:\n    · Restore the verified copy.'
-  const entry = '- `docs/rules.md` — ' + 'Description '.repeat(120) + '\n  - Commands\\\n    ' + 'Other '.repeat(100) + '\n' + pin
-  const budget = { full: '## Documents\n\n' + entry, items: [{ path, entry, headings: 1, virtual: 1, description: 'current' as const }] }
-  const plan = fitDocuments({ ...budget, limit: 64 }, countTokens)
-  expect(plan.text).toContain(pin)
-  expect(plan.text).not.toMatch(/Other|Description|omitted/)
-  expect(plan.tokens).toBeLessThanOrEqual(64)
-  expect(plan.reserveUsed).toBe(0)
-  for (const measure of [countTokens, (text: string) => new TextEncoder().encode(text).length]) {
-    const long = entry + ' extra'.repeat(80)
-    const result = fitDocuments({ full: '## Documents\n\n' + long, items: [{ ...budget.items[0]!, entry: long }], limit: 64 }, measure)
-    expect(result.text).toContain('Pins omitted')
-    expect(result.text).not.toContain('Restore')
-    expect(result.tokens).toBe(measure(result.text))
-    expect(result.tokens - result.reserveUsed).toBeLessThanOrEqual(64)
-    expect(result.reserveUsed).toBeLessThanOrEqual(1000)
   }
-})
-
-test('folded maps preserve the pin length warning even with the smallest budget', async () => {
-  const { fitDocuments } = await import('../src/documents/startup-map')
-  const { renderMap, mapParts } = await import('../src/documents/map-format')
-  const { DEFAULT_SETTINGS } = await import('../src/project/settings')
-  const path = 'docs/manual.md'
-  const sections = Array.from({ length: 120 }, (_, i) => ({ title: 'Rules ' + i, summary: '' }))
-  const pins = [{ section: 'Recovery', text: 'Restore the copy.', virtual: true }]
-  const full = renderMap([{ path, description: null, sections, pins }], { ...DEFAULT_SETTINGS.docs, sources: ['docs'], maxPinned: 5 }, [])
-  const items = [{ path, entry: mapParts(full).entries.get(path)!, description: 'missing' as const, headings: 120, virtual: 1 }]
-  const count = (text: string) => new TextEncoder().encode(text).length
-  for (const limit of [64, 256]) {
-    const child = fitDocuments({ full, items, limit, pending: true, contextOnly: true }, count)
-    expect(child.text).toMatch(/Review hints:.*main|Hints to review:?.*main/)
-    expect(child.text).not.toMatch(/doc_outline|shift_read/)
-    expect(child.tokens - child.reserveUsed).toBeLessThanOrEqual(limit)
-    const review = fitDocuments({ full, items, limit, pending: true }, count)
-    expect(review.text).toContain('Over max_pinned')
-    expect(review.text).toMatch(/Review hints:.*map|Hints to review:.*map/)
-    if (limit === 64) expect(review.text).toContain('Pins omitted')
-    expect(review.tokens - review.reserveUsed).toBeLessThanOrEqual(limit)
-    const result = fitDocuments({ full, items, limit }, count)
-    expect(result.text).toContain('Over max_pinned')
-    expect(result.text).toContain(limit === 64 ? 'Pins omitted' : 'Restore the copy.')
-    expect(result.tokens - result.reserveUsed).toBeLessThanOrEqual(limit)
-    expect(result.reserveUsed).toBeLessThanOrEqual(1000)
-  }
-})
-
-test('a summary reading pinned: does not turn a heading into a pin', async () => {
-  const { fitDocuments } = await import('../src/documents/startup-map')
-  const { renderMap, mapParts } = await import('../src/documents/map-format')
-  const { DEFAULT_SETTINGS } = await import('../src/project/settings')
-  const path = 'a.md'
-  const sections = [{ title: 'FAQ', summary: 'pinned:' }]
-  const full = renderMap([{ path, description: null, sections, pins: [] }], { ...DEFAULT_SETTINGS.docs, sources: [path] }, [])
-  const items = [{ path, entry: mapParts(full).entries.get(path)!, description: 'missing' as const, headings: 1, virtual: 0 }]
-  const plan = fitDocuments({ full, items, limit: 64 }, text => new TextEncoder().encode(text).length)
-  expect(plan.text).not.toContain('Pins omitted')
-  expect(plan.text).toContain('a.md')
-})
-
-test('folded addressed headings keep the ancestors that distinguish equal local titles', async () => {
-  const { fitDocuments } = await import('../src/documents/startup-map')
-  const entry = [
-    '- 1 `docs/a.md`',
-    '  - a Users\\',
-    '    Accounts',
-    '    - b Refresh\\',
-    '    Tokens',
-    '  - c Devices',
-    '    - d Refresh\\',
-    '    Hardware',
-    '  - e ' + 'Other'.repeat(100),
-  ].join('\n')
-  const items = [{ path: 'docs/a.md', id: '1', entry, headings: 5, virtual: 0, description: 'missing' as const }]
-  const plan = fitDocuments({ full: '## Documents\n\n' + entry, items, limit: 400 }, text => text.length)
-  expect(plan.text).not.toContain('Other')
-  expect(plan.text).toContain('  - c Devices\n    - d Refresh')
-  expect(plan.tokens).toBeLessThanOrEqual(400)
 })
 
 test('Shadow warnings use strict limits and never write or require a contents list', async () => {
@@ -543,7 +467,7 @@ test('compact document groups reach the session with exactly their measured byte
           ]
         : []),
     ]
-    const plan = fitDocuments({ byDescription: true, items, full: entry, limit: both ? limit + 55 : limit }, count)
+    const plan = fitDocuments({ items, full: entry, limit: both ? limit + 55 : limit }, count)
     expect(plan.overflow).toEqual([])
     const actual = orderMap([MAP_START, plan.text, MAP_END].join('\n'), extra).split(MAP_START)[1]!.split(MAP_END)[0]!.trim()
     expect(actual).toBe(plan.text)

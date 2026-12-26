@@ -816,9 +816,10 @@ function readDocument(data, path, section, anchor, bar) {
 }
 const open = {
   reference: followReference,
-  document: (path, section, { anchor, address, topic, back = 'map' } = {}) => {
+  document: (path, section, { anchor, address, topic, link, back = 'map' } = {}) => {
     const query = new URLSearchParams({ id: path })
     if (address) query.set('address', address)
+    if (link) query.set('link', link)
     if (back === 'sizes' && sizeRole === 'worker') query.set('view', 'worker')
     if (topic) query.set('topic', topic)
     else if (section && !address) query.set('heading', section)

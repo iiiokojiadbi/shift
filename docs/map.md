@@ -3,7 +3,7 @@
 - Refresh the map
 - Manual paths and asset collections
 - Short addresses
-- Selective startup
+- Choosing a document
 - Startup map budget
 - Browse folded files and folders
 
@@ -13,12 +13,12 @@ Check [which files are visible](shadow-docs.md) before investigating a missing e
 
 A standalone `shift_read(name="map")` compares current visible entries with the map supplied to this history and subsequent map results. It returns additions, updated entries and removals. With no changes it says `Map is up to date.` A change notice alone never consumes a map update. Each reader has an independent checkpoint. A new history starts with its own map. Without an available checkpoint a read can return the full map.
 
-- To fetch details omitted by the startup budget or a selective outline, use `shift_read(name="map", missing="docs/setup.md")`. A file path, folder ending in `/` or knowledge name also selects outstanding marks explicitly attached to that location. For example, `missing="src/check.ts"` and `missing="runbook:release"` can find the same mark even when the code file has no map entry. The first match delivers the mark once for this history. A mention in the caption alone does not count. Other changes remain available. Use `missing="*"` for all outstanding entries.
+- To fetch details omitted by the startup budget, use `shift_read(name="map", missing="docs/setup.md")`. A file path, folder ending in `/` or knowledge name also selects outstanding marks explicitly attached to that location. For example, `missing="src/check.ts"` and `missing="runbook:release"` can find the same mark even when the code file has no map entry. The first match delivers the mark once for this history. A mention in the caption alone does not count. Other changes remain available. Use `missing="*"` for all outstanding entries.
 - When a collection gains many assets, an ordinary refresh can summarize their names. A single addition stays visible. For several additions Shift compares the character lengths of the list and the summary. A summary such as ``Assets `docs/icons/` +200`` leaves all 200 names available through `missing`. A folder request includes earlier gaps there too. An unchanged refresh does not repeat the summary.
 - A refresh names removed paths that this history received and counts unseen files removed from folded asset lists without revealing their names. Replacing files can produce both additions and removals even if the total stays the same. Individually described files and shared marks keep their own updates.
 - For the entire current map use `shift_read(name="map", full=true)`. This also refreshes the checkpoint. Section, numbered and mixed batch reads keep their existing results and leave the standalone checkpoint alone.
 
-The generated map puts Knowledge and shared Annotations ahead of the file inventory. Documents with descriptions come first, followed by described assets, documents without descriptions and assets without descriptions. Empty groups can disappear. A description belongs to the whole document. A section hint or a shared mark alone leaves the document in the undescribed group. Its address stays the same when you describe it.
+The generated map puts Knowledge and shared Annotations ahead of the file inventory. Documents with descriptions come first, followed by described assets, documents without descriptions and assets without descriptions. Empty groups can disappear. A description belongs to the whole document. A named passage or a shared mark alone leaves the document in the undescribed group. Its address stays the same when you describe it.
 
 ## Manual paths and asset collections
 
@@ -42,7 +42,7 @@ At `shift(action="prepare")`, review pending hints and shared marks. Counts of m
 
 ## Short addresses
 
-The agent map groups files by directory. In Shadow Docs a decimal number identifies a document or local knowledge file in this worktree. Append the lowercase code beside a heading, at any depth. For example, `shift_read(ids=["125b", "127c"])` reads two sections in order. Use `doc_outline(id="125")` for the file or `doc_outline(id="125b")` for a subtree. An unavailable address rejects the batch by default. To keep the other results use `shift_read(ids=["125b", "127c"], partial=true)`. For a heading selected by title, use a path and `section` in place of the address. When Git exclusions do not protect the private registry, the map falls back to paths and keeps selective navigation. Refresh the outline or use the existing path forms. Keep paths in shared documentation.
+The agent map groups files by directory. In Shadow Docs a decimal number identifies a document or local knowledge file in this worktree. Append the lowercase code beside a heading, at any depth. For example, `shift_read(ids=["125b", "127c"])` reads two sections in order. Use `doc_outline(id="125")` for the file or `doc_outline(id="125b")` for a subtree. An unavailable address rejects the batch by default. To keep the other results use `shift_read(ids=["125b", "127c"], partial=true)`. For a heading selected by title, use a path and `section` in place of the address. When Git exclusions do not protect the private registry, the map uses project-relative paths. Refresh the outline or use the existing path forms. Keep paths in shared documentation.
 
 Shift stores issued addresses in private history. Inserting a heading or changing body text preserves the other addresses. Each address requires a unique target and current access. A confirmed removal retires its address. Replacing a section with another of the same name between observations can look like a body edit. File numbers never transfer. A section code can be reused within its file after two more structural changes. Copy any generation suffix in full. An old `125b` cannot open `125b2`. A write returns the revision on the first line and affected addresses below. Other readers receive updates at their next observation.
 
@@ -50,21 +50,29 @@ To find advice that points to a changed section, run `sft docs mentions 125b` wi
 
 Treat each match as a candidate. The words come from a private hint and can include an example or a quoted error. A current hint refers to its own source version. Open the destination and check whether it still supports the recommendation. For declared relationships, check `sft links PATH` and [`sft sources PATH`](source-checks.md#check-knowledge-against-project-sources) separately. Use paths here even if the old ID no longer resolves.
 
-## Selective startup
+## Choosing a document
 
-For a repetitive reference, changelog or archive, use `shift_record(action="inspect", path=…)` for its navigation revision and choose useful entry points with `shift_record(action="selective", path=…, revision=…, sections=["Users → Refresh", "Recovery"])`. Use unique heading paths or verified virtual titles. Pins remain visible. The startup entry includes a hidden count. The [startup budget](#startup-map-budget) still applies. Open the full outline on demand. To remove the private selection, inspect again and use `shift_record(action="automatic", path=…, revision=…)`. Neither operation edits the source.
+At startup, use the file number, filename and description to choose the document. Files without a description have their own group. Without a file number, the row shows the full project path. For example, under `docs/` a reader might see the following entry.
+
+```text
+- 54 `workspace-editing.md` — Edit documents, annotations and decisions in the browser. Check revision conflicts, mobile navigation and the decisions CLI.
+```
+
+Read the whole file with any suitable tool. For a long reference, request `doc_outline(id="54")` or filter the outline. The startup list omits heading trees by design. They are available in the full map and do not count as missing entries. Already issued codes keep working while their targets remain valid.
+
+Knowledge topics show where they apply with `←` and point to related experience with `↳`. A [shared mark](annotations.md) explains a reason to compare several places. Only [pinned passages](document-hints.md#pin-a-passage) appear as quotations at startup.
+
+Earlier private heading labels and choices of startup headings no longer affect display or review. Move any unique terms that help select the file into its description.
 
 ## Startup map budget
 
-In Shadow Docs, `[docs] startup_tokens` defaults to 12,000 tokens. Use an integer of at least 64. Both visible document groups share one budget, including their headings, links and navigation instructions. Manual paths use the [separate allowance](#refresh-the-map). Knowledge, user decisions, the glossary and other records are separate. Shift measures the joined section with the local o200k_base tokenizer. If unavailable, Shift uses the UTF-8 byte count as a conservative upper bound and labels the estimate in the size report. Changing the setting affects the next start or shift. It leaves the delivered context and change notices intact.
+In Shadow Docs, `[docs] startup_tokens` defaults to 12,000 tokens. Use an integer of at least 64. Both document groups, their folder labels, pinned passages and warnings share one budget. Manual paths use the [separate allowance](#refresh-the-map). Knowledge, user decisions, the glossary and other records are separate. Shift measures the joined section with the local o200k_base tokenizer. If unavailable, Shift uses the UTF-8 byte count as a conservative upper bound and labels the estimate in the size report. Changing the setting affects the next start or shift. It leaves the delivered context and change notices intact.
 
-If the map fits, every entry stays intact. Otherwise Shift folds expensive outlines first. A folded book keeps its path, verified description or description status, heading and virtual section counts, and file and outline sizes in characters and tokens when available. Short entries without descriptions may show just a path and heading count in parentheses. Links to knowledge and verified section hints take priority over plain headings. A long source with a short outline can stay open.
-
-Before spending the reserve, Shift can reduce entries to paths alone. It drops small heading counts before size details for large books. When paths still do not fit, **Outside the startup budget** names the remaining files or groups them by folder with counts. A fixed reserve of up to 1,000 tokens pays only for this notice. If even the folders exceed it, the notice gives the total and points to the root. Review noisy roots and suggest better starting points. Check [Context size](workspace-context.md#context-size) for the complete list.
+When the list exceeds the budget, Shift removes descriptions before dropping verified quotations. A warning marks omitted pins. Use the full map to recover them. Shift tries a bare path list before using the reserve. When paths still do not fit, **Outside the startup budget** names the remaining files or groups them by folder with counts. A fixed reserve of up to 1,000 tokens pays only for this notice. If even the folders exceed it, the notice gives the total and points to the root. Review noisy roots and suggest better starting points. Check [Context size](workspace-context.md#context-size) for the complete list.
 
 ## Browse folded files and folders
 
 - Use `doc_outline(path="docs/icons/")` for a folder summary, even when the folder contains only assets. Document totals distinguish described, undescribed, pending and unavailable files. Asset totals separate individual descriptions, folder coverage and missing descriptions. Formats come from file extensions. The summary includes all visible descendants once and shows up to ten formats and ten nested collections. Open a subfolder for its own totals.
 - Use `doc_outline(path="./")` to browse the visible tree. The filter and page select document rows only. Folder totals stay the same. For example, `doc_outline(path="documentation/", filter="token", page=2)` returns the second page of matching paths or descriptions. Folder pages contain up to 50 rows.
 - Use `doc_outline(path)` for a full file outline with line numbers. Supply `page` for 50 rows at a time or `section` for a unique heading and its descendants. Read the text with `shift_read(path, section)`. An explicit read of `map` and the workspace map retain the full outline.
-- To find one entry, try `doc_outline(name="experience:build", filter="timeout")` or `doc_outline(path="docs/build.md", section="Tests", filter="timeout")`. The filter matches a case-insensitive substring of a heading path or its current summary. It skips body text, line numbers and stale advice. Each page lists up to 50 matching headings. A matching parent name also appears in the paths of its children. Open a result by its short address or copy the [heading path](record-edits.md#read-a-revision).
+- To find one entry, try `doc_outline(name="experience:build", filter="timeout")` or `doc_outline(path="docs/build.md", section="Tests", filter="timeout")`. The filter matches a case-insensitive substring of a heading path, a named passage or its description, or a knowledge topic summary. It skips body text, line numbers and stale advice. Each page lists up to 50 matching headings. A matching parent name also appears in the paths of its children. Open a result by its short address or copy the [heading path](record-edits.md#read-a-revision).

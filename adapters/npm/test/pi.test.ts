@@ -638,7 +638,8 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   }
   await reader.on('session_start')
   const first = await run(reader)
-  expect(first.block).toMatch(/Slots\n.*Stable/)
+  expect(first.block).toContain('api.md')
+  expect(first.block).not.toMatch(/Slots\n.*Stable/)
   expect((await run(writer)).block).toBe(first.block)
   const content = body.replace('one', 'new body').replace('## Stable', '## Revised')
   const call = { toolCallId: 'write1', toolName: 'write', input: { path, content } }
@@ -655,7 +656,9 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   expect(after.message).not.toContain('API guide')
   expect((await run(resumed)).message).not.toContain('(changed)')
   await resumed.on('session_compact', { reason: 'manual' })
-  expect((await run(resumed)).block).toMatch(/Slots\n.*Revised/)
+  const restoredBlock = (await run(resumed)).block
+  expect(restoredBlock).toContain('api.md')
+  expect(restoredBlock).not.toMatch(/Slots\n.*Revised/)
 })
 
 test('a project that has not started Shift shows one tool, no doctrine and no note, and writes nothing; the start tool starts it', async () => {
@@ -690,7 +693,7 @@ test('every open chat follows the project: a start in one activates the others, 
   expect(second.active()).toContain('shift')
   const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
   await second.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift_map).toContain('### docs/\n\n- 1 `a.md`')
+  expect(run.systemPromptOptions.sections.shift_map).toContain('### docs/\n- 1 `a.md`')
   expect(run.systemPromptOptions.sections.shift_map).not.toContain('The first guide')
   // The owner takes Shift's records away: nothing is told, nothing is written, and nothing is installed.
   await rename(join(root, '.shift'), join(root, '.shift.away'))
@@ -707,7 +710,7 @@ test('every open chat follows the project: a start in one activates the others, 
   expect(await second.call('shift_start')).toContain('Shift is started')
   run.systemPromptOptions.sections = {}
   await second.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift_map).toContain('### docs/\n\n- 1 `b.md`')
+  expect(run.systemPromptOptions.sections.shift_map).toContain('### docs/\n- 1 `b.md`')
   expect(run.systemPromptOptions.sections.shift_map).not.toContain('`a.md`')
 })
 

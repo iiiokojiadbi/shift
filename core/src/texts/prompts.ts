@@ -76,9 +76,9 @@ export function knowledgePlacement(knowledge: Placement | null): string {
   return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
-export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path, sections): include nested targets together. Use path alone for a description or full=true for the whole file. Check prior hints against the source. Keep useful search terms, add missing ones. Save with action="annotate", the same path, the prepared h- revision, the section title and your hint as replacement. Omit section for a file description. Use action="pin" only within prepared text.`
+export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path) returns the file description and h- revision. Keep useful search terms. Save with action="annotate", path, revision and a one-line replacement.`
 export const NAVIGATION_ADVICE =
-  'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task. Include section and lines for pins. Check flagged hints against the source.'
+  'Use the path alone for a description. Add full=true or sections to prepare a named range. Include section and lines for a passage. Use action="pin" only for rules needed on every task.'
 
 export function renderWorkerContext(records: readonly SessionFile[], mappedDocs: boolean = true, tools = true, editShared = false) {
   const canEdit = tools && editShared
@@ -87,7 +87,9 @@ export function renderWorkerContext(records: readonly SessionFile[], mappedDocs:
     ? 'To correct shared knowledge or the glossary, get the current text and revision. Example: shift_read(name="experience:example", numbered=true). Use shift_record with action="replace", the real name and returned revision, the original lines and the replacement text.' +
       (mappedDocs ? ' For editable mapped documents use path instead of name in both calls.' : '') +
       ` Check for a new revision. ${LINE_ADVICE} On conflict reread the whole item and preserve the other change. When a connection is easy to miss, report the reason and locations to the main agent.` +
-      (mappedDocs ? ` Use line edits for MDX and plain text. Keep hints useful on their own. ${HINT_ADVICE} ${NAVIGATION_ADVICE}` : '')
+      (mappedDocs
+        ? ` Use line edits for MDX and plain text. Describe when to open the file. Leave details inside it. ${HINT_ADVICE} ${NAVIGATION_ADVICE}`
+        : '')
     : 'Report the finding, the evidence and any stale guidance to the main agent. If a connection is easy to miss, report the locations and why they matter together. Do not save Shift records yourself.'
   const docs = mappedDocs
     ? 'Follow project conventions without adding Shift markup or editing the generated map.' +
@@ -110,7 +112,7 @@ ${tools ? OPEN_RECORDS : 'Work from the supplied records. Tell the main agent if
 
 ${tools && mappedDocs ? MAPPED_READING + '\n\n' : ''}${tools && mappedDocs ? SHADOW_READING : ''}${docs}
 
-If a file or folder description is missing or outdated, report the path, what you verified and suggested wording to the main agent. Only main manages asset and manual path descriptions. Check advice behind an unresolved ↳ link before use. Report the link ID and evidence to main.
+If a file or folder description is missing or outdated, report the path, what you verified and suggested wording to the main agent. Only main manages asset and manual path descriptions. Check advice behind an unresolved knowledge link before use. Report the link ID and evidence to main.
 
 ### Cases and epics
 

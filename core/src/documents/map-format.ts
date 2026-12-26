@@ -170,6 +170,23 @@ export function mapParts(text: string) {
   return { other: other.join('\n'), entries }
 }
 
+// Keep each quotation with its path for the size breakdown and workspace.
+export function startupPins(lines: string[], start: number, end: number) {
+  const rows: { path: string; section?: string; index: number; text: string }[] = []
+  let pinned = false
+  for (let i = start + 1; i < end; i++) {
+    const line = lines[i]!
+    if (line.startsWith('## ')) pinned = line === '## Pinned'
+    if (!pinned) continue
+    const hit = /^- From `([^`]+)`(?: · (.+))?$/.exec(line)
+    if (!hit) continue
+    const index = i
+    while (i + 1 < end && lines[i + 1]!.startsWith('    · ')) i++
+    rows.push({ path: hit[1]!, section: hit[2], index, text: lines.slice(index, i + 1).join('\n') })
+  }
+  return rows
+}
+
 // A document's pinned blocks under its entry, each with the section it is in: the label on a line of its own, then
 // every line of the block under it starting with " · ", a list item's own marker replaced.
 function pinRows(pins: readonly Pin[]): string[] {

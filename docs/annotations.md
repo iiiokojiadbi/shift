@@ -5,25 +5,25 @@
 - Visibility and missing places
 - Find and review marks
 
-A [private hint](document-hints.md) guides a reader to a passage. A shared mark can connect that passage with another file, a knowledge record or a glossary term.
+A [file description](document-hints.md) helps a reader choose a document. A shared mark can connect that passage with another file, a knowledge record or a glossary term.
 
 ## Shared annotations
 
-Use a mark for a connection the next reader could miss. Start with just a passage. Later you can add a question, a code location and a step in a runbook to the same ID. Use one ID per question. Three to five places often suffice. During preparation Shift can suggest one visible mark that shares a place or caption. Keep separate questions even on the same line. A missing file keeps its place and ID. A restricted place hides its entire mark and leaves independent marks visible. Extend the existing mark when that reason stays the same. A caption can say what to notice or compare from any of its places. Omit paths already visible on the map. Give a note without places enough context to stand alone. Two marks can overlap without merging. Keep separate IDs when the reasons to open a passage differ. Existing section hints, pins, knowledge links and source bindings continue to work independently.
+Use a mark for a connection the next reader could miss. Give the reader a question or consequence that the file alone leaves out. If reading the file already explains the point, skip the mark. Use one ID per question. Three to five places often suffice. During preparation Shift can suggest one visible mark that shares a place or caption. Keep separate questions even on the same line. A missing file keeps its place and ID. A restricted place hides its entire mark and leaves independent marks visible. Extend the existing mark when that reason stays the same. A caption can say what to notice or compare from any of its places. Omit paths already visible on the map. Give a note without places enough context to stand alone. Two marks can overlap without merging. Keep separate IDs when the reasons to open a passage differ. File descriptions, pins, knowledge links and source bindings continue to work independently.
 
-For example, highlight the condition in a manual and then connect it to an implementation. The paths and numbers here are illustrative. Read each place first.
+For example, a check can be skipped when a setting is absent. The manual, the release procedure and the code each explain part of the decision. Connect them under the same question. The following names are illustrative. Read each place first.
 
 ```text
-shift_record(action="prepare", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}])
-shift_record(action="annotate", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}], revision="n-…")
-shift_read(annotation="#42")
+shift_record(action="prepare", annotation="new", places=[{name:"runbook:release",section:"Release → Checks"},{path:"docs/setup.md",lines:"8-9"},{path:"src/check.ts",symbol:"shouldSkip"}], replacement="Did the suite run? Check the setting and the test report before publishing.")
 ```
+
+Repeat the same fields with `action="annotate"` and the returned `revision`. Use `shift_read(annotation="#42")` with the ID from the save receipt.
 
 ## Edit a mark
 
 Use the returned ID in place of `#42`. Only main edits shared marks. Include the final caption in `replacement` at preparation and repeat the exact edits with the returned revision. A caption change keeps the previous evidence for retained places. Independent preparations can be saved in any order. Each has a unique revision and receives its ID at the first successful save. Two preparations with identical text and places still create two marks. A preview can abbreviate a selected passage. Check the full source for context. A stale edit requires another preview.
 
-- To make a standalone note, supply a short `replacement` with no places. To highlight a passage, supply a place with no text. Use both to leave a comment. Each mark has one common line of up to 1,000 characters.
+- To make a standalone note, supply a short `replacement` with no places. A connection between places can stand alone when the reason is clear from their titles. Each mark has one common line of up to 1,000 characters.
 - To extend a mark, prepare with its ID and just the additional places. Use a project-relative `path`, a knowledge `name` such as `runbook:release`, or `name:"glossary"`. Choose the entire file or one [source selection](source-checks.md#check-knowledge-against-project-sources). Example additions are `{path:"src/check.ts",symbol:"shouldSkip"}` and `{name:"runbook:release",section:"Release → Checks"}`. A section is a full heading path. Use lines for a passage without a real heading. A whole binary file can be marked by its bytes without interpreting its contents.
 - To change the question, supply `replacement`. Omitting it keeps the text. An empty string clears the text when at least one place remains.
 - To remove the second place, prepare with `detach=[2]` and the current revision from reading the mark. To replace or recheck it, include its new selection in `places` in the same call. Check the detached and added places. Save using the preview revision. Numbers refer to the order in the current mark, even when lines moved. Changing the text or adding a place leaves the other baselines alone.

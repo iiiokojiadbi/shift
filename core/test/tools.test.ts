@@ -424,7 +424,7 @@ test('a fresh project supplies Shift terms once to every role without writing a 
     'letter',
     'Hold',
     'Shadow Docs',
-    'navigation hints',
+    'private description',
     'Shadow Code',
     'mechanism records',
     'optional source bindings',
@@ -543,7 +543,7 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
     expect(text).toContain('path alone for a description')
     expect(text).toContain('full=true')
     expect(text).toContain('action="pin"')
-    expect(text).toContain('action="selective"')
+    expect(text).not.toMatch(/action="(selective|automatic)"|nested hints/)
   }
   const context = (await readWorkerContext(project, undefined, { tools: false }))!.observation.doctrine
   for (const text of [doctrine, worker, sub, context]) {
@@ -559,7 +559,7 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
     expect(text).toContain('doc_outline(path="./")')
   }
   expect(context).not.toMatch(/shift_read|doc_outline|shift_record/)
-  expect(doctrine).toContain('consider a shared annotation')
+  expect(doctrine).toContain('Skip obvious highlights')
   expect(doctrine).toContain('one #ID')
   expect(worker).toContain('report the reason and locations to the main agent')
   expect(doctrine).toContain('Recheck affected examples, headings and summaries if meaning changes.')
@@ -577,7 +577,8 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
   const reply = await tool('shift_guide').run({ section: 'docs' }, callOn(project))
   if ('deny' in reply) throw Error(reply.deny)
   expect(reply.result).toContain('without a background watcher')
-  expect(reply.result).toContain('section="Users → Refresh"')
+  expect(reply.result).toContain('sections=["Users → Refresh"]')
+  expect(reply.result).not.toContain('selective')
   expect(reply.result).toContain('lines="remove"')
   expect(reply.result).not.toContain('links to managed docs')
 })
@@ -591,7 +592,7 @@ test('line edit guidance distinguishes a single batch from consecutive saves', a
     expect(reply.result).toContain('reread with numbered=true')
     const writer = (await readWorkerContext(project, undefined, { editShared: true }))!.observation.doctrine
     expect(writer).toContain('report the reason and locations to the main agent')
-    expect(writer.includes('Keep hints useful on their own')).toBe(!!project.settings.docs.sources.length)
+    expect(writer.includes('Describe when to open the file')).toBe(!!project.settings.docs.sources.length)
     expect(reply.result).toContain('old line 12 is now 14')
     expect(reply.result).toContain('same original text')
   }
@@ -984,7 +985,8 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
   }
   const project = await memoryProject(seed, ROOT)
   const prior = await readWorkerContext(project)
-  expect(prior?.text).toContain('Visible topic')
+  expect(prior?.text).toContain(path)
+  expect(prior?.text).not.toContain('Visible topic')
   expect(prior?.text).toContain('Shared rules')
   expect(prior?.text).not.toMatch(/Hidden|Private notice|needle|(?:board|BOARD)\.md|letter\.md|private\.md/)
   const copied = await tool('shift_read').run({ name: 'map' }, callOn(project, { role: 'worker' }))
@@ -1206,8 +1208,9 @@ test('shift_start maps only the selected sources and leaves an occupied glossary
       sources: sources === undefined ? ['docs'] : sources.length ? ['manual', 'read me#1.txt'] : [],
     })
     expect(project.set.has('files.glossary')).toBe(false)
-    expect(result.result.includes('Default document')).toBe(sources === undefined)
-    expect(result.result.includes('Selected document')).toBe(!!sources?.length)
+    expect(result.result).not.toMatch(/Default document|Selected document/)
+    expect(result.result.includes('docs/test.md')).toBe(sources === undefined)
+    expect(result.result.includes('manual/example.mdx')).toBe(!!sources?.length)
     expect(result.result.includes('read me#1.txt')).toBe(!!sources?.length)
     expect((await startSession(project)).tools.some(row => row.name === 'doc_outline')).toBe(sources?.length !== 0)
     for (const [path, text] of Object.entries(files)) expect(await store.read(path)).toBe(text)

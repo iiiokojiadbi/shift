@@ -1748,7 +1748,8 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
   const prompt = async () => JSON.stringify(await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false }))
   await start()
   const first = await full()
-  expect(first).toMatch(/Slots\n.*Stable/)
+  expect(first).toContain('docs/api.md')
+  expect(first).not.toMatch(/Slots\n.*Stable/)
   id = 'writer'
   await start()
   const written = body.replace('one', 'different body').replace('## Stable', '## Changed')
@@ -1764,7 +1765,9 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
   expect(result).toContain('Stable (deleted)')
   expect(await prompt()).not.toContain('Slots (changed)')
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'old', toolUses: [] }] })
-  expect(await full()).toMatch(/Slots\n.*Changed/)
+  const refreshed = await full()
+  expect(refreshed).toContain('docs/api.md')
+  expect(refreshed).not.toMatch(/Slots\n.*Changed/)
 
   const key = 'context:reader /proj'
   const cached = saved.get(key) as { version?: number; files: string; checkpoint: { mapNotes: string[] } }

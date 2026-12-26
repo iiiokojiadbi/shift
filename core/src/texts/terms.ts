@@ -16,7 +16,7 @@ export const MEMORY_ONLY =
 export const WAIT_ONLY = 'Shift level 2: use after="wait" only. The next user message resumes the work.'
 
 export const SHADOW_OVERVIEW =
-  'Shadow Docs builds the map from selected files and headings. Private navigation hints stay in this working tree across shifts. They tell readers when to open a passage so they can skip the search.'
+  'Shadow Docs builds the map from selected files. A private description helps readers choose a file and skip the search. Descriptions and named passages stay in this working tree across shifts.'
 
 // Helpers need the vocabulary even when they have no tools. Only main gets instructions for a shift.
 export function shiftTerms(shadow: boolean) {

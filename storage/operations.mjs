@@ -43,7 +43,6 @@ const access = {
   'shadow-annotate': create,
   'shadow-confirm': write,
   'shadow-pin': create,
-  'shadow-select': create,
   'shadow-retire': write,
   'working-list': { ...read, empty: () => ({}) },
   'working-write': initialize,

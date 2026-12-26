@@ -16,10 +16,10 @@ test('nested notes share a heading and keep keyboard navigation across branches'
     action: 'shadow-annotate',
     revision,
     hints: [
-      { section: 'Guide → Settings', text: 'Start here' },
-      { section: 'Guide → Settings → Read', text: 'Read details' },
-      { section: 'Guide → Settings → Save', text: 'Save details' },
-      { section: 'Guide → Other → Read', text: 'Inspect details' },
+      { section: 'Overview', lines: '2', text: 'Start here' },
+      { section: 'Reading', lines: '3-4', text: 'Read details' },
+      { section: 'Saving', lines: '5-6', text: 'Save details' },
+      { section: 'Inspection', lines: '8-9', text: 'Inspect details' },
     ],
   })
   await page.goto(url)
@@ -29,20 +29,20 @@ test('nested notes share a heading and keep keyboard navigation across branches'
   const cards = panel.locator('button[aria-pressed]')
   const titles = cards.locator('strong')
   await titles.last().waitFor()
-  assert.deepEqual(await titles.allTextContents(), ['Settings', 'Read', 'Save', 'Read'])
+  assert.deepEqual(await titles.allTextContents(), ['Overview', 'Reading', 'Saving', 'Inspection'])
   const settings = await titles.first().boundingBox()
   const child = await titles.nth(1).boundingBox()
   assert.ok(child.x > settings.x)
   assert.equal((await titles.nth(2).boundingBox()).x, child.x)
   assert.equal(await panel.getByText('Settings', { exact: true }).count(), 1)
   await panel.getByText('Other', { exact: true }).waitFor()
-  await panel.getByRole('button', { name: /Settings Read/ }).click()
-  await page.locator('article button[aria-pressed=true][aria-label*="Settings / Read"]').waitFor()
+  await panel.getByRole('button', { name: /Reading/ }).click()
+  await page.locator('article button[aria-pressed=true][aria-label*="Settings / Reading"]').waitFor()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
   assert.ok(await cards.last().evaluate(el => el === document.activeElement))
   await page.keyboard.press('Enter')
-  await page.locator('article button[aria-pressed=true][aria-label*="Other / Read"]').waitFor()
+  await page.locator('article button[aria-pressed=true][aria-label*="Other / Inspection"]').waitFor()
   assert.equal(await panel.locator('button[tabindex="0"]').count(), 1)
   await page.keyboard.press('ArrowUp')
   assert.ok(await cards.nth(2).evaluate(el => el === document.activeElement))
@@ -51,7 +51,7 @@ test('nested notes share a heading and keep keyboard navigation across branches'
 test('Shadow Docs margin follows source blocks both ways, pauses for drafts and adapts to a phone', async () => {
   const { page, cwd, url } = await workspace()
   const file = 'notes.md'
-  const original = '# A\n## Repeat\n\nFirst\n\n# B\n## Repeat\n\nSecond\n\n'
+  const original = '# A\n## Repeat\n\nFirst\n\n# B\n\n## Repeat B\n\nSecond\n\n'
   await writeFixture(join(cwd, file), original)
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["notes.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
@@ -61,9 +61,9 @@ test('Shadow Docs margin follows source blocks both ways, pauses for drafts and 
     revision,
     hints: [
       { section: '', text: 'File note' },
-      { section: 'A → Repeat', text: 'First note' },
-      { section: 'B → Repeat', text: 'Second note' },
-      { section: 'Excerpt', text: 'Passage note', lines: '9' },
+      { section: 'First part', lines: '2-4', text: 'First note' },
+      { section: 'Second part', lines: '8-9', text: 'Second note' },
+      { section: 'Excerpt', text: 'Passage note', lines: '10' },
     ],
   })
   await page.goto(url)
@@ -177,8 +177,8 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
     action: 'shadow-annotate',
     revision,
     hints: [
-      { section: 'Start', text: summary },
-      { section: 'Old', text: 'Check this' },
+      { section: 'Opening', lines: '1-3', text: summary },
+      { section: 'Historical', lines: '7', text: 'Check this' },
     ],
   })
   await writeFixture(join(cwd, file), source.replace('Was here', 'Updated'))
@@ -197,18 +197,18 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
   const preview = notes.getByText(summary)
   await preview.waitFor()
   assert.ok(await preview.evaluate(el => el.scrollWidth > el.clientWidth))
-  assert.ok(await cards.nth(1).isDisabled())
-  assert.match(await cards.last().innerText(), /Закреплено/)
+  assert.ok(await cards.last().isDisabled())
+  assert.match(await cards.nth(1).innerText(), /Закреплено/)
   await stops()
   await markers.first().press('Enter')
   await notes.locator('[aria-pressed=true]:focus').waitFor()
   assert.ok(await preview.evaluate(el => el.scrollWidth === el.clientWidth && el.offsetHeight > 40))
   await page.keyboard.press('ArrowDown')
   assert.ok(await focused(cards.nth(1)))
-  await page.keyboard.press('Enter')
-  assert.equal(await markers.first().getAttribute('aria-pressed'), 'true')
   await page.keyboard.press('ArrowDown')
   assert.ok(await focused(cards.last()))
+  await page.keyboard.press('Enter')
+  assert.equal(await markers.first().getAttribute('aria-pressed'), 'true')
   await page.keyboard.press('Escape')
   await notes.waitFor({ state: 'hidden' })
   assert.ok(await focused(markers.first()))
@@ -237,7 +237,7 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
   await markers.last().press('Enter')
   await notes.locator('[data-pin]:focus').waitFor()
   const sheet = await notes.boundingBox()
-  const last = await cards.last().boundingBox()
+  const last = await cards.nth(1).boundingBox()
   // The focused card must stay above the sheet's bottom fade.
   assert.ok(Math.round(sheet.y + sheet.height - last.y - last.height) >= 24)
   const mark = await markers.last().boundingBox()
@@ -255,7 +255,7 @@ test('Escape and reopening a note keep the focused marker and long paragraphs in
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file, prepare: true })).prepared
-  await archiveCall(db, { action: 'shadow-write', file, revision, section: 'Middle', text: 'Check the passage' })
+  await archiveCall(db, { action: 'shadow-write', file, revision, section: 'Middle passage', lines: '3', text: 'Check the passage' })
   await page.setViewportSize({ width: 1190, height: 640 })
   await page.goto(url)
   await page.locator('[data-page=map]').click()
@@ -284,10 +284,14 @@ test('Escape and reopening a note keep the focused marker and long paragraphs in
 test('a long margin follows the reading position and both kinds of table scroll on a phone', async () => {
   const { page, cwd, url } = await workspace()
   const file = 'guide.md'
-  const hints = Array.from({ length: 40 }, (_, i) => ({ section: 'Part ' + i, text: 'Advice ' + i }))
+  const hints = Array.from({ length: 40 }, (_, i) => ({ section: 'Note ' + i, lines: String(4 * i + 1), text: 'Advice ' + i }))
   const table = '| Action | Source | Consumer | Test |\n|---|---|---|---|\n| Change | Code | Reader | Check |'
   const source =
-    hints.map(item => '## ' + item.section + '\n\nText').join('\n\n') + '\n\n' + table + '\n\n' + table.replace('Code', '<kbd>Code</kbd>')
+    hints.map(item => '## Part ' + item.lines + '\n\nText').join('\n\n') +
+    '\n\n' +
+    table +
+    '\n\n' +
+    table.replace('Code', '<kbd>Code</kbd>')
   await writeFixture(join(cwd, file), source)
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })

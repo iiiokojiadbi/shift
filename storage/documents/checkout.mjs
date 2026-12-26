@@ -121,15 +121,12 @@ export function retireMissing(history, root, store, request) {
     const record = annotation(store, path)
     if (!revision || record.revision !== revision || !localAdvice(record, tree)) continue
     const versions = record.versions.filter(row => row.tree === tree)
-    const selection = record.selection?.tree === tree ? record.selection : undefined
-    if (versions.some(row => row.checkout !== checkout) || (selection && selection.checkout !== checkout)) continue
-    if (!versions.length && !selection) continue
+    if (!versions.length || versions.some(row => row.checkout !== checkout)) continue
     if (path.split('/').some(part => /^\.shift$/i.test(part)) || !absentAddress(history, store, path)) continue
     const updated = { ...record, revision: randomUUID(), versions: record.versions.filter(row => row.tree !== tree) }
-    if (selection) delete updated.selection
     if (record.managed) updated.managed = record.managed.filter(key => key !== tree)
     if (record.markers) delete updated.markers[tree]
-    updated.retired = [...(record.retired ?? []), { versions, selection }]
+    updated.retired = [...(record.retired ?? []), { versions }]
     if (documentCheckout(root, path, request.checkout) !== checkout || !absentAddress(history, store, path)) continue
     store.setProof(shadowKey(path), updated)
     retired++

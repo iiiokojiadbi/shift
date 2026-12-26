@@ -15,11 +15,11 @@ function annotation(input: unknown): HintEdit {
   if (
     typeof replacement !== 'string' ||
     /[\r\n\0]|<!--\s*\/?shift:docs/.test(replacement) ||
-    (section !== undefined && (typeof section !== 'string' || !section.trim() || /[\r\n\0]/.test(section))) ||
+    (section !== undefined && (!lines || typeof section !== 'string' || !section.trim() || /[\r\n\0]/.test(section))) ||
     (lines !== undefined &&
       (!section || typeof lines !== 'string' || !/^(?:remove|[1-9]\d*(?:-[1-9]\d*)?)$/.test(lines) || (lines === 'remove' && replacement)))
   )
-    throw Error('Each hint needs a one-line replacement and optional section and lines.')
+    throw Error('Use a one-line description, or give a passage both a title and lines.')
   if (lines && lines !== 'remove') span(lines)
   return { section, lines, replacement }
 }

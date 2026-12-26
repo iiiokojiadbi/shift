@@ -111,6 +111,7 @@ export function orderMap(text: string, extra: Awaited<ReturnType<typeof mapSuppl
   emit('## Always')
   emit('## Knowledge')
   emit('## Annotations', extra.annotations)
+  emit('## Pinned')
   emit(describedHeading, extra.paths && '### Manual entries (labels only)\n\n' + extra.paths)
   emit('## Assets with descriptions', extra.described)
   emit(unsignedHeading)

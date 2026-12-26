@@ -60,46 +60,8 @@ function measure(before, after) {
   return result
 }
 
-// Only call on top-level children of the complete parsed document. Escapes,
-// entities, hard breaks and significant indentation are not soft wrapping.
-export function plainProse(text, node) {
-  if (node.type !== 'paragraph' || node.children.length !== 1 || node.children[0].type !== 'text') return
-  const { start, end } = node.position
-  const raw = text.slice(start.offset, end.offset).replaceAll('\r\n', '\n')
-  if (start.column !== 1 || /^ | $|[^\S \n]/m.test(raw) || raw !== node.children[0].value.replaceAll('\r\n', '\n')) return
-  return raw.replaceAll('\n', ' ')
-}
-
-// Explicit confirmation additionally requires exactly one such paragraph
-// below a real heading and byte-identical surroundings.
-function paragraph(text, offset) {
-  const { markdownSource } = require('../../workspace/markdown-source.ts')
-  const blocks = markdownSource.parse(text).children
-  const at = blocks.findIndex(node => node.position.start.offset <= offset && offset < node.position.end.offset)
-  if (at < 1) return
-  const heading = blocks[at - 1]
-  const node = blocks[at]
-  if (heading.type !== 'heading' || text[heading.position.start.offset] !== '#') return
-  const prose = plainProse(text, node)
-  if (prose === undefined) return
-  const { end } = node.position
-  return { first: heading.position.start.line - 1, after: end.line, end: end.offset, prose }
-}
-
-// Only one paragraph can contain every change. Check its raw surroundings,
-// including line endings outside the paragraph, before allowing a write.
-function reflow(before, text) {
-  let offset = 0
-  while (offset < before.length && before[offset] === text[offset]) offset++
-  const old = paragraph(before, offset)
-  if (!old) return
-  const next = paragraph(text, offset)
-  if (next?.first !== old.first || old.prose !== next.prose || before.slice(old.end) !== text.slice(next.end)) return
-  return { first: old.first, oldEnd: old.after, newEnd: next.after }
-}
-
-export function comparePassages(before, { text, rows, mode, dependencies, maxLines }) {
-  let oldRows, wrap
+export function comparePassages(before, { text, rows, dependencies }) {
+  let oldRows
   let remaining = 1024 * 1024
   return (row, current) => {
     const prior = row?.anchor
@@ -117,26 +79,7 @@ export function comparePassages(before, { text, rows, mode, dependencies, maxLin
     const result = measure(a, b)
     if (row) {
       result.dependenciesChanged = prior.dependencies !== dependencies(current.first, current.after)
-      if (row.virtual) result.candidateOnly = true
-      else if (
-        mode === true &&
-        current.after - current.first <= maxLines &&
-        !row.pending &&
-        row.summary &&
-        result.textChanged &&
-        !result.dependenciesChanged &&
-        a.replaceAll('\n', ' ') === b.replaceAll('\n', ' ')
-      ) {
-        wrap ??= reflow(before, text) ?? false
-        if (
-          wrap &&
-          wrap.first === prior.first &&
-          wrap.first === current.first &&
-          wrap.oldEnd === prior.after &&
-          wrap.newEnd === current.after
-        )
-          result.reflow = true
-      }
+      result.candidateOnly = true
     }
     return result
   }

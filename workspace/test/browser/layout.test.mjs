@@ -13,7 +13,7 @@ test('case views, decisions and document editors align their toolbars and conten
   await writeFixture(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(70))
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md', prepare: true })).prepared
-  await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Guide', text: 'Note' })
+  await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Introduction', lines: '1', text: 'Note' })
   await page.setViewportSize({ width: 1440, height: 800 })
   await page.goto(url)
   const top = async selector => (await page.locator(selector).first().boundingBox()).y

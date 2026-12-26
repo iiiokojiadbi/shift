@@ -35,9 +35,8 @@ export function binding(row) {
 export function navigation(root, record, source, inspection) {
   const tree = contentID(root)
   const base = source.current ?? record.versions.find(row => row.tree === tree)
-  const saved = base?.hints ?? { description: '', sections: [] }
+  const saved = { description: '', ...base?.hints, sections: base?.hints.sections.filter(row => row.virtual) ?? [] }
   const hints = { description: source.current?.hints.description ?? '', sections: [] }
-  if (record.selection?.tree === tree) hints.selection = record.selection.names
   if (record.managed?.includes(tree)) hints.managed = true
   const positions = []
   // A review pointer carries no previous advice. An edit to another hint
@@ -46,24 +45,12 @@ export function navigation(root, record, source, inspection) {
   if ((!source.current && saved.description) || saved.descriptionPending) reviews.push({ title: '', reason: 'file changed' })
   let index
   const anchors = () => (index ??= anchorIndex(source.text, shadowMode(record.path)))
-  const explanations = []
-  let targets
-  if (inspection?.sections) {
-    const savedTitles = new Set(saved.sections.map(row => row.title))
-    targets = new Set(inspection.sections.map(title => (savedTitles.has(title) ? title : (anchors().address(title) ?? title))))
-  }
+  const targets = inspection?.sections && new Set(inspection.sections)
   const query = inspection?.query
-  const exact = inspection?.section
   const requested = (title, summary) =>
-    (!exact || title === exact) &&
-    (!targets || targets.has(title)) &&
-    (!query || title.toLowerCase().includes(query) || summary?.toLowerCase().includes(query))
+    (!targets || targets.has(title)) && (!query || title.toLowerCase().includes(query) || summary?.toLowerCase().includes(query))
   for (const row of saved.sections) {
     const { title, summary, virtual } = row
-    if (!row.anchor && source.current && !row.pending) {
-      hints.sections.push({ title, summary })
-      continue
-    }
     const { verified: located, ...match } =
       row.anchor && row.source === source.digest
         ? { verified: true, location: 'exact', first: row.anchor.first, after: row.anchor.after }
@@ -73,28 +60,33 @@ export function navigation(root, record, source, inspection) {
     if (row.pin) match.pin = true
     const position = { title, virtual, state, ...match, ...(!verified && summary ? { unverified: summary } : {}) }
     positions.push(position)
-    if (!verified && inspection && requested(title, summary)) explanations.push({ row, match: position })
+    if (!verified && inspection && (requested(title, summary) || (inspection.prepare && match.first !== undefined)))
+      position.checks = anchors().explain(row, position)
     if (!verified) {
       const candidate = match.candidate ?? (match.first === undefined ? undefined : { first: match.first, after: match.after })
       const reason = match.location === 'exact' || match.location === 'moved' ? 'context or dependencies changed' : match.location
-      reviews.push({ title, virtual, ...(virtual ? { binding: binding(row) } : {}), reason, ...(candidate ? { candidate } : {}) })
+      reviews.push({ title, virtual, binding: binding(row), reason, ...(candidate ? { candidate } : {}) })
     }
     if (verified)
       hints.sections.push({
         title,
         summary,
         ...(row.pin ? { pin: true } : {}),
-        ...(virtual ? { binding: binding(row), first: match.first, after: match.after } : {}),
+        binding: binding(row),
+        first: match.first,
+        after: match.after,
       })
   }
-  if (explanations.length) anchors().explainAll(explanations)
   if (reviews.length) hints.reviews = reviews
   const descriptionSource = saved.descriptionPending ? saved.descriptionSource : base?.digest
   return { tree, saved, hints, positions, anchors, descriptionSource, requested }
 }
 
 export function previousHints({ hints }) {
-  return { description: hints.description, sections: hints.sections.map(({ title, summary }) => ({ title, summary })) }
+  return {
+    description: hints.description,
+    sections: hints.sections.filter(row => row.virtual).map(({ title, summary }) => ({ title, summary })),
+  }
 }
 
 // Hold the history snapshot only while collecting authored annotations.
@@ -105,7 +97,7 @@ export function shadowRecords(store, paths, missing) {
     for (const key of store.shadowKeys()) {
       if (included.has(key)) continue
       const record = store.proof(key)
-      if (record.versions.length || record.selection) missing.push(record)
+      if (record.versions.length) missing.push(record)
     }
   }
   return paths.map(path => annotation(store, path))
@@ -141,7 +133,7 @@ export function prepareHints(snapshot, { hints, anchors, positions }, { sections
     if (problem)
       return {
         oversized: true,
-        error: `Section at line ${target.first + 1} has ${problem}. Choose smaller sections with doc_outline. Use allowLarge=true only to read the full parent for nested hints or pins.`,
+        error: `Section at line ${target.first + 1} has ${problem}. Choose smaller sections with doc_outline. Use allowLarge=true only to read the full parent for a passage or pin.`,
       }
     selected.push(target)
   }
@@ -168,14 +160,9 @@ export function checkedScope(snapshot, revision) {
   return { ranges: ranges.length ? ranges.map(range => range.split('-').map(Number)) : undefined }
 }
 
-// Legacy hints without anchors are verified only on their original text.
-// Saving a sibling must not make the new digest proof of a match.
+// A sibling save keeps the evidence for each untouched passage.
 export function retainedHints(saved, hints) {
-  const pending = new Set(hints.reviews?.map(row => row.title))
-  return {
-    description: hints.description,
-    sections: saved.sections.map(row => (!row.anchor && pending.has(row.title) ? { ...row, pending: true } : row)),
-  }
+  return { description: hints.description, sections: [...saved.sections] }
 }
 
 export function pendingDescription(saved, descriptionSource) {
@@ -211,18 +198,16 @@ export function confirmHints(selection, { hints, saved, anchors, descriptionSour
     pending.delete(title)
     const index = next.sections.findIndex(row => row.title === title)
     const old = next.sections[index]
-    if (old.virtual ? typeof item.lines !== 'string' || !item.lines : item.lines !== undefined)
-      throw Error('Supply current lines only for a virtual section.')
-    if (!old.virtual && !anchors().unique(title)) throw Error('The full heading path changed. Inspect and annotate the current section.')
-    const anchor = anchors().captureHint(title, item.lines)
+    if (typeof item.lines !== 'string' || !item.lines) throw Error('Supply current lines for the passage.')
+    const anchor = anchors().capture(title, item.lines)
     const summary = checked(item.summary)
-    if (!summary && !old.pin && !old.virtual) throw Error('Supply a summary for the section.')
     next.sections[index] = {
       title,
       summary,
       anchor,
       source: digest,
-      ...(old.virtual ? { virtual: true, binding: randomUUID() } : {}),
+      virtual: true,
+      binding: randomUUID(),
       ...(old.pin ? { pin: true } : {}),
     }
   }
@@ -230,5 +215,5 @@ export function confirmHints(selection, { hints, saved, anchors, descriptionSour
 }
 
 export function localAdvice(record, tree) {
-  return record.versions.some(row => row.tree === tree) || record.selection?.tree === tree || record.managed?.includes(tree)
+  return record.versions.some(row => row.tree === tree) || record.managed?.includes(tree)
 }

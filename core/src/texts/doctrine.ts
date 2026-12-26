@@ -21,28 +21,23 @@ import { builtInRules } from './user'
 export const DECISIONS_FORMAT = `Quote wording that determines a rule. Keep built-in rules and Shift defaults out. Group "- <rule>" bullets under ## headings. On the next line write Permanent, Permanent main, Permanent worker or Until <observable outcome>. Optionally prefix that line with [tasks ID, ID] · to link cases. Case closure expires a rule only if its condition names that closure. Preserve recipients on edit. No dates. Write "none" when empty.`
 const NEXT_CONTENT = 'the current result, the next concrete action and how to tell when it is complete'
 
-const SHADOW_START = `${SHADOW_READING}### Leave a better route when the heading is not enough
+const SHADOW_START = `${SHADOW_READING}### Help the next reader choose a file
 
-Ask yourself what words you searched for that were missing from the map. A private hint gives the reader those words and a reason to open the passage. If the answer changed tomorrow, would the hint still lead you to the right place?
+Keep one private description per document. Say what the file covers and when to open it. Ask yourself what words you searched for that were missing from the map. Keep useful search terms from the previous description. If the answer changed tomorrow, would the description still point to the right file? Leave the answer and the details inside the document. Shift derives the outline from its headings.
 
-A file description says what the file covers and when to open it. For a section, give a missing search term and what to check there. Keep each hint useful on its own. Leave the answer in the source. If two passages are easy to find but their connection is easy to miss, consider a shared annotation even if you changed no files.
-
-- Skip hints when the headings already give a clear route. Keep helpful words from an existing hint. Never edit the generated map or add Shift markup to project files.
-- Example: check the passage and its prior hint with ${RECORD_TOOL}(action="prepare", path="docs/example.md", sections=["Checks"]). Include related headings together, including nested ones. Use path alone for a description without the source. Add full=true for the entire file.
-- Save with action="annotate", the same path, section="Checks" in this example, the returned h- revision and your hint as replacement. To update the description alongside section hints, include a hint without a section in the same targets entry. Ordinary reads and save receipts do not authorize a new hint.
-- After editing a mapped file, inspect pending hints or prepare known targets directly. Keep useful terms from prior hints. Prepare again after a conflict. Shift checks for changes regardless of how you read a file. If a hint is flagged, compare it with the current source before relying on it. A notice calls for judgment, not a mandatory rewrite.
-
-A hint points to a passage. If every task needs the exact wording of a rule, action="pin" can put the passage itself on the map. For a long log, action="selective" can limit the headings shown at startup. Before either action, creating virtual sections or reviewing ambiguous matches, open ${GUIDE_TOOL}(section="docs"). Use line edits for MDX and plain text.`
+- Use the path alone for a description. Example: use ${RECORD_TOOL}(action="prepare", path="docs/example.md") to see the description and its h- revision. Read the document with any suitable tool if needed. Use action="annotate" with the same path, revision and a one-line replacement. Example: "Check retry limits, timeout handling and recovery after a failed upload."
+- After editing a file, check the description against the current source. Inspect pending passages or prepare the description directly. Prepare again on conflict. Never edit the generated map or add Shift markup to project files.
+- For a passage without a useful heading, you can give a range of lines a private name. Reserve action="pin" for exact words every task needs at startup. See ${GUIDE_TOOL}(section="docs") before naming a range, pinning or reviewing an ambiguous match. Use line edits for MDX and plain text.`
 
 const SHARED_MARKS = `### Shared marks
 
-Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}], replacement="Check the retry limit."). Check the preview. Repeat the exact fields, including text, with action="annotate" and its n- revision. After a lost creation reply retry that exact save. A fresh preparation creates a separate mark even for identical input. Omit places for text alone. Use annotation="#42" to edit. Give each place a knowledge name, name="glossary" or file path, optionally with lines, full section path, symbol or JSON pointer. Binary files take no selector.
+Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{name:"runbook:example",section:"Checks"},{path:"src/retry.ts",symbol:"retry"}], replacement="Compare the retry policy with the fallback used when configuration is missing."). Check the preview. Repeat the exact fields, including text, with action="annotate" and its n- revision. After a lost creation reply retry that exact save. A fresh preparation creates a separate mark even for identical input. Omit places for text alone. Use annotation="#42" to edit. Give each place a knowledge name, name="glossary" or file path, optionally with lines, full section path, symbol or JSON pointer. Binary files take no selector.
 
 Caption edits retain evidence. Recheck changed relationships. To replace a place, prepare with its one-based number in detach, new places and the revision from ${READ_TOOL}(annotation="#42"). Omit places for removal. Save with the same ID and preview revision. Delete a mark with action="delete", annotation and its read revision.`
 
 const SHADOW_DOCS = `## Advanced Shadow Docs operations
 
-Shift checks files during use without a background watcher. Use ${OUTLINE_TOOL} to locate headings hidden by the startup budget.
+Shift checks files during use without a background watcher. Use ${OUTLINE_TOOL} to locate a heading in a file.
 
 Use ${READ_TOOL}(reads=[{id:"125b"},{name:"board"},{path:"docs/auth.md",numbered:true}]) to mix addresses, records and paths. With ids or reads, set partial=true to keep successful reads if another fails.
 
@@ -50,29 +45,21 @@ Use ${READ_TOOL}(reads=[{id:"125b"},{name:"board"},{path:"docs/auth.md",numbered
 
 With the workspace CLI, run sft docs check for local links, heading paths and fences. Check stale contents lists against the current headings. Use sft docs review --json to find pending hints. Leave sft docs confirm to manual review. Never use it to bypass a failed preparation.
 
-### Prepare nested hints, virtual sections and pins
+### Name a passage or pin a rule
 
-For related hints, name every target in one ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users", "Users → Refresh"]). A parent covers its children but need not show their hints. Listing both returns the shared text once and reports both hints. Section preparation also shows the file description. If you know the file, save its description alongside a named section hint in the same targets entry. For the file description alone omit sections. Check previousDescription if present.
+Use ${RECORD_TOOL}(action="prepare", path="docs/auth.md") for the description alone. Add full=true to receive the numbered source, or sections=["Users → Refresh"] to receive just the selected passages. Choose smaller headings with ${OUTLINE_TOOL} for an oversized result. Explicit allowLarge returns the parent without raising the write limit.
 
-Before replacing a hint, check its current wording or unverified text against the source. Keep search terms that still help. If a later target is fully covered by the current preparation and only its hint details are missing, use ${RECORD_TOOL}(action="inspect", path="docs/auth.md", sections=["Users → Refresh"]). Save related hints together with the original h-, not the inspection revision. Prepare again after a save, change or conflict, or if the source or necessary context is missing. Ordinary reads and save receipts do not authorize new hints.
-
-Do not read a large file just because it folded. Skip low-value hints. For oversized sections choose smaller headings with ${OUTLINE_TOOL}. Use allowLarge=true only if you need the full parent to check nested hints or pins. It does not raise write limits.
-
-- Use ${RECORD_TOOL}(action="prepare", path="docs/auth.md") for the description alone. If you already know the file, avoid rereading it unless its purpose may have changed. For planned work prepare before reading. Add full=true to get the numbered file and prepare all hints. Save with ${RECORD_TOOL}(action="annotate", path="docs/auth.md", revision=…, replacement="Check token expiry and session renewal before changing sign-in.").
-- For a heading, add section="Users → Refresh" and a specific replacement such as "Session ends on retry? Check token renewal and reuse."
-- For an unheaded passage, prepare with full=true. Use annotate with a unique section="Retry rules", lines="7-12" and a short replacement. This creates a virtual section without changing the file. Plain text has no automatic headings. Use line edits for plain text and MDX.
-- For a changelog with many identical headings, choose a few unique paths or virtual titles with ${RECORD_TOOL}(action="selective", path="docs/changes.md", revision=…, sections=["Upgrade steps"]). Inspect that file first. The startup map reports how many sections are hidden. Use action="automatic" with path and revision to reset.
-- For a rule needed on every task, prepare the relevant section or use full=true, then use ${RECORD_TOOL}(action="pin", path="docs/auth.md", revision=…, section="Token safety", lines="7-8"). Choose a unique title and current lines. Shift quotes the verified source. Pins survive selection but the startup budget still applies.
-
-Use inspect with sections to see those hints and the total review count. For several files pass targets=[{path,sections},…]. Omit sections for all pending hints. A single inspect with details=true includes earlier versions. For several documents, use ${RECORD_TOOL}(action="prepare", targets=[{path:"docs/auth.md",full:true},…]). Save hints together with action="annotate", targets=[{path,revision,hints:[{replacement:"…"},{section:"Users → Refresh",replacement:"…"}]},…]. Each file saves once. Check every result and prepare again on conflict.
+- For an unheaded passage use action="annotate", a unique section="Retry rules", lines="7-12" and replacement="" with the h- revision that covered these lines. A title that duplicates a real heading cannot identify a passage.
+- For a rule needed on every task use action="pin" with its own title, lines and prepared revision. Shift quotes the verified passage separately on the startup map. A task-specific caveat belongs with its source. Keep a virtual title without its pin by preparing the current text and using annotate with that title and range.
+- Use action="inspect" for pending descriptions and ranges. Add details=true for earlier navigation. For several files prepare targets=[{path:"docs/auth.md"},…] and save with action="annotate", targets=[{path,revision,hints:[{replacement:"…"}]},…]. Each file saves once. Check each result. To update a description with a named range in one save, prepare the full file.
 
 ### Check changes
 
-After editing the source, check pending hints with inspect or directly in prepare if you already know what to update. A file description needs review when the file changes. A section or virtual passage can stay verified when it moves and its text and context still match. If a hint needs review, open ${OUTLINE_TOOL} and compare any candidate with the current numbered source. Never assume a similar passage is the same one. An unverified virtual section cannot be read by name.
+After editing the source, check pending hints with inspect or directly in prepare if you already know what to update. A file description needs review when the file changes. A named passage can stay verified when it moves and its text and context still match. If a hint needs review, open ${OUTLINE_TOOL} and compare any candidate with the current numbered source. Never assume a similar passage is the same one. An unverified virtual section cannot be read by name.
 
 If text matches but dependencies changed, check the surrounding structure and any referenced definitions. For example, [steps] can point to ci.md instead of local.md without changing the paragraph. A returned definition is context, not permission to edit that range. If you cannot verify the destination, do not repeat the old claim.
 
-Prepare the current source to annotate or pin it again. An inspection revision suffices to clear a description or summary with an empty replacement. For a removed heading, use its exact title from review. To delete a virtual section, use annotate with its title, lines="remove" and an empty replacement. For source edits use the revision from ${READ_TOOL}(path, numbered=true). ${LINE_ADVICE}`
+Prepare the current source to annotate or pin it again. An inspection revision suffices to clear a file description. To delete a virtual section, use annotate with its title, lines="remove" and an empty replacement. For source edits use the revision from ${READ_TOOL}(path, numbered=true). ${LINE_ADVICE}`
 
 const NO_SOURCES =
   'No automatic document sources. Follow project conventions. Update shared docs with code. Keep them usable without Shift.'
@@ -94,7 +81,7 @@ Update shared documentation when you change behavior. Keep it useful in a fresh 
 
 const CHOOSE_KNOWLEDGE = `## When you learn something worth keeping
 
-A shared annotation can start as a note or highlight. Connect places under one #ID when readers could miss why they matter together. If useful, add one line saying what to notice or compare. Keep different reasons separate even if they share a passage. Use one mark per question. Three to five places often suffice. When adding more, check what the next reader would lose without them. Keep independent checks together when they support one conclusion. Use ${GUIDE_TOOL}(section="docs") before editing marks.
+Use a shared annotation when the file alone would leave out a reason to compare or check something. Skip obvious highlights. Connect a knowledge entry to the relevant document, project note or code under one #ID. Give the reader a question or explain the consequence they might miss. For example, connect a runbook check with the test fixture that can silently skip it. Keep different reasons separate even if they share a passage. Use one mark per question. Three to five places often suffice. When adding more, check what the next reader would lose without them. Keep independent checks together when they support one conclusion. Use ${GUIDE_TOOL}(section="docs") before editing marks.
 
 Ask yourself: “If I came back tomorrow without this conversation, what would I have to work out again?” Save that, not a transcript of what you tried. Keep a fact in one place. Follow project conventions. When documenting behavior, give the conditions, action and observable result. Put exceptions beside the rule. Correct the source if it is wrong; a hint pointing at a wrong answer is not a fix.
 
@@ -126,7 +113,7 @@ To edit one note, use action="label" with the claim, source ID in source and rep
 
 For an existing check, inspect the saved record. Example: ${RECORD_TOOL}(action="inspect", name="mechanism:example"). Compare the full explanation with the current sources and perform its check. Only if it holds, confirm with action="confirm", the same name and the exact revision from that inspection. Keep its prefix: the token differs for a mechanism with bound sources. If the evidence changed, inspect and verify again.
 
-Check unresolved ↳ links affected by your edits or advice you plan to use. Inspect with sft links --review, then sft links --review PATH, or shift_setup() without the CLI. Read the topic and check why each link belongs there. Correct stale advice separately. Repair the route or remove only an obsolete link by ID. A branch switch or lost access can hide a valid target. If blocked, record the reason and what would let you check again.
+Check unresolved knowledge links affected by your edits or advice you plan to use. Inspect with sft links --review, then sft links --review PATH, or shift_setup() without the CLI. Read the topic and check why each link belongs there. Correct stale advice separately. Repair the route or remove only an obsolete link by ID. A branch switch or lost access can hide a valid target. If blocked, record the reason and what would let you check again.
 
 With the optional CLI, use sft link --help for topic links. sft sources PATH shows claims tied to a changed source. Use sft source --help to bind an explanation to code. Preview saved selections with sft source --recheck PATH [SECTION]. Verify the claim before repeating with --revision REV. Reserve "focus":true for up to three precise starting points. Give each a short note explaining when to choose it. A changed binding asks for a review; it does not mean the explanation is false. An unchanged binding does not prove it is still true.`
 

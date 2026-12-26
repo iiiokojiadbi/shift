@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER } from '../../../core/test/data'
-import { writeFixture } from '../../../core/test/project-fixture'
+import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
 import shift from '../omp'
 import type { CompactOptions, Entry, OmpPort } from '../omp/port'
 import { nodeStore, toolPath } from '../store'
@@ -86,6 +86,7 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main', sendUser
 
 test('OMP exposes memory only, follows the active project and restores the block after host compaction', async () => {
   const h = host(await project('FirstMarker'))
+  await describeFixture(h.ctx.cwd, 'docs/example.md', 'First guide.')
   await h.emit('session_start')
   expect(h.active()).toContain('another_plugin')
   expect(h.active()).toContain('shift_record')
@@ -96,21 +97,27 @@ test('OMP exposes memory only, follows the active project and restores the block
   expect(first).toContain('before the host replaces history')
   expect(first).toContain('Main secret')
   expect(first).not.toContain('Worker rule')
-  expect(first).toContain('FirstMarker')
+  expect(first).toContain('`example.md` — First guide.')
+  expect(first).not.toContain('FirstMarker')
   expect(JSON.stringify(await h.execute('shift_status'))).toContain('Shift level 1')
   await writeFixture(join(h.ctx.cwd, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ChangedMarker\n')
   expect(await h.prompt()).toBe(first)
   expect(await h.note()).toContain('ChangedMarker')
+  await describeFixture(h.ctx.cwd, 'docs/example.md', 'Revised guide.')
+  expect(await h.prompt()).toBe(first)
   await h.emit('session_compact')
   expect(await h.note()).toContain('without your shift')
   expect(await h.note()).toContain('without your shift')
   await h.emit('context', { messages: [] })
   expect(await h.note()).not.toContain('without your shift')
-  expect(await h.prompt()).toContain('ChangedMarker')
+  const restored = await h.prompt()
+  expect(restored).toContain('`example.md` — Revised guide.')
+  expect(restored).not.toContain('ChangedMarker')
   h.ctx.cwd = await project('OtherProject')
+  await describeFixture(h.ctx.cwd, 'docs/example.md', 'Other guide.')
   const moved = await h.prompt()
-  expect(moved).toContain('OtherProject')
-  expect(moved).not.toContain('ChangedMarker')
+  expect(moved).toContain('`example.md` — Other guide.')
+  expect(moved).not.toContain('Revised guide.')
 })
 
 test('OMP keeps native tasks and rewound worker sessions restricted', async () => {

@@ -35,7 +35,7 @@ function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
 // Neither the full projection nor the index belongs in the persisted session.
 export type ShadowPresentation = { source: string; full: string; plan: StartupMap }
 
-type Projection = { issued?: (text: string) => Promise<string>; session: boolean; linkTag?: string; contextOnly?: boolean }
+type Projection = { issued?: (text: string) => Promise<string>; session: boolean; contextOnly?: boolean }
 type MapView = {
   text: string
   observed?: string
@@ -92,7 +92,7 @@ async function projectDocuments(
   entries: Map<string, string>,
   sources: Map<string, AddressSource>,
   files: Map<string, FileAddresses>,
-  { session, linkTag, contextOnly }: Projection,
+  { session, contextOnly }: Projection,
 ): Promise<MapView> {
   const lines = source.split('\n')
   const { start, end } = mapBounds(lines)
@@ -102,14 +102,12 @@ async function projectDocuments(
   const knowledge = mapHeading(lines, '## Knowledge', first, end)
   const after = knowledge >= 0 ? knowledge : end
   const formatted = new Map<string, string>()
-  const selected = new Map<string, string>()
   const items: MapItem[] = []
   let pending = false
   for (const [path, original] of entries) {
     const file = files.get(path)
     const info = sources.get(path)
-    const chosen = session && info?.hints?.selection ? addressedEntry(path, original, info, file, true, contextOnly) : undefined
-    const whole = file && info ? addressedEntry(path, original, info, file, false) : original
+    const whole = file && info ? addressedEntry(path, original, info, file) : original
     // A new history may have lost the original change notice. Keep a
     // route to the live outline without replaying the unverified advice.
     const row = snapshot[path]
@@ -119,17 +117,15 @@ async function projectDocuments(
       count ? entry.replace(/^[^\n]+/, line => line + ` · Hints to review: ${count}${contextOnly ? '' : ' · doc_outline'}`) : entry
     const fullEntry = mark(whole)
     formatted.set(path, fullEntry)
-    const entry = chosen ? mark(chosen) : fullEntry
-    selected.set(path, entry)
     if (!row) continue
+    const entry = whole.split('\n', 1)[0]!
     items.push({
       path,
       entry: file ? entry.replace('`' + basename(path) + '`', () => '`' + path + '`') : entry,
       ...(file ? { id: file.id } : {}),
-      headings: row.shape?.boundaries.filter(([title]) => title).length ?? 0,
-      virtual: row.hints?.sections.filter(h => h.first !== undefined).length ?? 0,
+      review: count > 0,
+      pins: [...(row.shape?.pins ?? []), ...(row.hints?.pins ?? [])],
       description: row.hints?.description ? 'current' : row.hints?.reviews?.some(h => !h.title) ? 'review' : 'missing',
-      sizes: row.sizes,
     })
   }
   function projectRows(from: number, to: number, rows: Map<string, string>) {
@@ -150,16 +146,12 @@ async function projectDocuments(
   const tail = projectRows(after, end, formatted)
   const joined = (body: string) => [...lines.slice(0, first), body, '', ...(tail ? [tail, ''] : []), ...lines.slice(end)].join('\n')
   if (!session) return { text: joined(full) }
-  const startup = documents(selected)
   const budget = {
-    full: startup,
-    byDescription: true,
-    ...(full !== startup ? { complete: full } : {}),
+    full,
     items,
     limit: project.settings.docs.startupTokens,
     pending,
     contextOnly,
-    linkTag,
   }
   let plan = await archiveCall<StartupMap>(project, { action: 'startup-map', budget }).catch(() => null)
   if (!plan || typeof plan.text !== 'string') {
@@ -236,7 +228,7 @@ export async function presentedMap(
   let linkTag: string | undefined
   if (links) {
     linkTag = '↳'
-    while (text.includes('↳ ' + linkTag)) linkTag += linkTag
+    while (text.includes('↳ ' + linkTag) || text.includes('← ' + linkTag)) linkTag += linkTag
   }
   const display = linked?.(session || agent, links ? row => `${linkTag}${links.push(row) - 1}:` : undefined) ?? text
   let presentation: ShadowPresentation | undefined
@@ -245,7 +237,6 @@ export async function presentedMap(
     const source = session && linked ? linked(false) : display
     const view = await startupDocuments(project, { source, display, worker }, snapshot, knowledgeFiles, {
       session,
-      linkTag,
       contextOnly,
       issued,
     })
@@ -259,7 +250,7 @@ export async function presentedMap(
       if (mapBounds(result.split('\n')).end < 0) result = withMap(result || null, renderMap([], project.settings.docs, []))
       const lines = result.split('\n')
       const { start } = mapBounds(lines)
-      lines.splice(start + 1, 0, '', '## Always', '', ...files.map(file => '* \x60' + file + '\x60'))
+      lines.splice(start + 1, 0, '', '## Always', '', ...files.map(file => '* `' + file + '`'))
       result = lines.join('\n')
     }
   }
@@ -291,7 +282,7 @@ export async function presentedMap(
     }
   const lines = result.split('\n')
   for (const [i, line] of lines.entries()) {
-    if (/^ +↳ /.test(line)) lines[i] = visibleMapText(line, linkTag, id => arrow(i, links[id]!))
+    if (/^ +[↳←] /.test(line)) lines[i] = visibleMapText(line, linkTag, id => arrow(i, links[id]!))
   }
   return { text: lines.join('\n'), presentation }
 }

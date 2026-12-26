@@ -86,7 +86,8 @@ export function routes({ catalog, port, origin, archive }) {
       const editable = section === 'document' || section === 'decisions'
       const address = section === 'document' && url.searchParams.get('address')
       const topic = section === 'document' && url.searchParams.get('topic')
-      const selection = address || topic ? { address, topic } : undefined
+      const link = section === 'document' && url.searchParams.get('link')
+      const selection = link ? { link, heading: url.searchParams.get('heading') ?? '' } : address || topic ? { address, topic } : undefined
       async function documentView(change) {
         const saved = await editRecord(current, section, id, change, true, change ? undefined : selection)
         if (section === 'document' && id && !saved.sourceFile) {

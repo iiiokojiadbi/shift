@@ -140,7 +140,9 @@ An existing `## Entry points` list still supplies whole-file checks when there i
 
 ## Review a knowledge link
 
-When a ↳ link stops resolving, check the advice and the reason for the link separately. An ordinary `shift_read` of the affected knowledge topic or its children includes a warning with link IDs. Use the ID from the warning, for example `shift_read(link="k-12")`, to see both ends and the current resolution in one call. Use `link` alone. Helpers can inspect a link only when both ends are visible. A numbered read preserves the original lines. Each observer receives a short notice when a link breaks or resolves again. Helpers report visible issues to main. A returning path can contain different advice.
+The map shows a document link under the knowledge topic as `← docs/example.md → Setup · k-12`. It tells you where the topic applies. A runbook can also point to related experience with `↳`. An ordinary `shift_read` of a linked document shows the related topics, limited to the selected passage when reading a section. Up to three appear together. The full map lists the rest. Other file readers see the source alone.
+
+When a link stops resolving, check the advice and the reason for the link separately. An ordinary `shift_read` of the affected knowledge topic or its children includes a warning with link IDs. Use the ID from the warning, for example `shift_read(link="k-12")`, to see both ends and the current resolution in one call. Use `link` alone. Helpers can inspect a link only when both ends are visible. A numbered read preserves the original lines. Each observer receives a short notice when a link breaks or resolves again. Helpers report visible issues to main. A returning path can contain different advice.
 
 Shift preparation counts all unresolved links and groups them by knowledge record. When the startup snapshot is available, the new count includes current issues whose IDs were outside the unresolved set at the start of this stretch. Refreshing the map or reading a warning leaves that baseline intact. A new stretch starts a new comparison. Preparation never requires fixing links to shift.
 

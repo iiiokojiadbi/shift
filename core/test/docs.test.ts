@@ -139,7 +139,7 @@ test('documentation depth applies to walks, edits and mapped reads, including ex
 test('private knowledge hints are projected only after both map entries pass the worker filter', async () => {
   const file = '.shift/knowledge/experience-edits.md'
   const document = 'docs/guide.md'
-  const hint = '↳ experience:edits → Verify'
+  const hint = '← docs/guide.md → A → One · k-1'
   const store = memoryStore(
     started({
       [SETTINGS]: 'schema_version = 4\n[docs]\nsources = ["docs"]',
@@ -155,7 +155,7 @@ test('private knowledge hints are projected only after both map entries pass the
       : (archive?.(root, stdin) ?? '')
   const p = await at(store)
   const main = await sessionFiles(p)
-  expect(main.find(item => item.path === '.shift/map')?.text).toContain(`One\n    ${hint}`)
+  expect(main.find(item => item.path === '.shift/map')?.text).toContain(`Verify\n    ${hint}`)
   const raw = store.files.get(`${R}/map`) ?? ''
   expect(raw).not.toContain(hint)
   expect(await readMapped(p, document)).toBe(DOC)

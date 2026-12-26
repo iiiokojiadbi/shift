@@ -19,7 +19,7 @@ function cacheForMap(history) {
 const tick = 2000
 
 // Includes file and outline sizes measured with o200k_base. Bump when either representation changes.
-const indexVersion = 13
+const indexVersion = 14
 
 // Keep large outlines off SQLite overflow pages as far as possible. A scan
 // looks up adjacent keys repeatedly, even when none of the Markdown changed.
@@ -73,7 +73,7 @@ function projectedEntry(db, updates, root, source, record) {
   const snapshot = sourceAt(root, source, record)
   const { digest } = snapshot
   if (previous?.digest !== digest) {
-    const hints = record.versions.length || record.managed || record.selection ? navigation(root, record, snapshot).hints : undefined
+    const hints = record.versions.length || record.managed ? navigation(root, record, snapshot).hints : undefined
     const shape = shadowShape(snapshot.text, hints?.managed, shadowMode(record.path))
     data = { shape, ...(hints ? { hints } : {}) }
     try {

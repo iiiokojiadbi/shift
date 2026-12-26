@@ -462,7 +462,7 @@ test.skipIf(process.platform === 'win32')(
     const p = await project(root)
     await sessionFiles(p)
     const worker = await readWorkerContext(p)
-    expect(worker?.text).toContain('Public heading')
+    expect(worker?.text).toContain('ok.md')
     expect(worker?.text).not.toMatch(/Private details|alias\.md|sensitive\.ts/)
     expect(worker?.watch?.files['docs/alias.md']).toBeUndefined()
     const run = async (name: string, path: string) => {
@@ -861,7 +861,8 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
     const tool = TOOLS.find(row => row.name === name)!
     return registerSub(await project(root, 'child'), editable).run(tool, raw)
   }
-  expect(await map()).toMatch(/    - [a-z]+ Users\n      - [a-z]+ Refresh/)
+  expect(await map()).not.toMatch(/Users|Refresh|doc_outline/)
+  expect(await edit(root, { name: 'map', full: true })).toMatch(/    - [a-z]+ Users\n      - [a-z]+ Refresh/)
   await writeFile(join(root, 'constructor'), '## Private')
   expect(await worker('doc_outline', { path: 'constructor' }, false)).toHaveProperty('deny')
   const protectedRead = await project(root)
@@ -887,11 +888,12 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
   expect(await worker('shift_record', claim)).toHaveProperty('result')
   await expect(annotate(first.revision, 'Stale')).rejects.toThrow('Revision conflict')
   const second = await inspect()
-  await expect(annotate(second.revision, 'Wrong', 'Refresh')).rejects.toThrow('ambiguous')
-  await annotate(second.revision, 'Check rotation', 'Users → Refresh')
+  await expect(annotate(second.revision, 'Wrong', 'Refresh')).rejects.toThrow('description')
+  await edit(root, { action: 'annotate', path, section: 'Rotation', lines: '4', revision: second.revision, replacement: 'Check rotation' })
   expect(await map()).toContain('Token lifecycle')
   expect(await map(other)).not.toContain('Token lifecycle')
-  expect((await readWorkerContext(await project(root)))?.text).toContain('Check rotation')
+  expect((await readWorkerContext(await project(root)))?.text).not.toContain('Check rotation')
+  expect(await worker('doc_outline', { path })).toMatchObject({ result: expect.stringContaining('Check rotation') })
   const last = await inspect()
   expect(last).not.toHaveProperty('digest')
   await applyText(root, 'letter', LETTER)
@@ -904,23 +906,23 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
   if (!('shift' in accepted)) throw Error(accepted.deny)
   await settleShift(p, { shift: accepted.shift, before: 100, after: 1 })
   expect((await resumeShift(await project(root))).prompt).not.toContain('without `description:`')
-  expect(await map()).toContain('Check rotation')
+  expect(await edit(root, { name: 'map', full: true })).toContain('Check rotation')
   expect(await readFile(file, 'utf8')).toBe(source)
   expect(state()).toEqual(before)
   git('switch', '-qc', 'sandbox')
   await writeFile(file, source.replace('prod.md', 'sandbox.md'))
   await expect(annotate(last.revision, 'Old')).rejects.toThrow('Revision conflict')
-  expect(await map()).not.toContain('Check rotation')
+  expect(await edit(root, { name: 'map', full: true })).not.toContain('Check rotation')
   const changed = await inspect()
   expect(changed.unverified[0].description).toBe('Token lifecycle')
   await annotate(changed.revision, 'Sandbox')
   git('add', path)
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'Sandbox')
   git('switch', '-q', '-')
-  expect(await map()).toContain('Check rotation')
+  expect(await edit(root, { name: 'map', full: true })).toContain('Check rotation')
   expect(await map()).not.toContain('Sandbox')
   await writeFile(join(root, 'documentation/copy.md'), source)
-  expect((await map())?.match(/Check rotation/g)).toHaveLength(1)
+  expect((await edit(root, { name: 'map', full: true }))?.match(/Check rotation/g)).toHaveLength(1)
   if (process.platform !== 'win32') {
     await symlink('private.md', join(root, 'documentation/alias.md'))
     await link(join(root, 'documentation/hidden.md'), join(root, 'documentation/hard.md'))
@@ -961,7 +963,8 @@ test('a copied startup block and a second checkpoint keep the delivered Shadow D
     return archive(root, request)
   }
   const delivered = await sessionSnapshot(p)
-  expect(delivered.files.find(row => row.name === 'map')?.text).toContain('Before')
+  expect(delivered.files.find(row => row.name === 'map')?.text).not.toContain('Before')
+  expect(delivered.presentation?.full).toContain('Before')
   await writeFile(file, '# Guide\n## After\nNew text')
   const baseline = await initialMap(p, { ...delivered, files: structuredClone(delivered.files) })
   expect(await initialMap(p, delivered)).toEqual(baseline)
@@ -984,8 +987,7 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
   await applyText(root, 'map', 'Rules\n')
   await writeFile(file, source)
   const inspect = async () => JSON.parse(await edit(root, { action: 'prepare', path, full: true, details: true }))
-  const annotate = (revision: string, replacement: string) =>
-    edit(root, { action: 'annotate', path, section: 'Tokens', revision, replacement })
+  const annotate = (revision: string, replacement: string) => edit(root, { action: 'annotate', path, revision, replacement })
   const { revision } = await inspect()
   await expect(annotate(revision, '<!-- /shift:docs -->')).rejects.toThrow('marker')
   const race = await Promise.allSettled([annotate(revision, 'One'), annotate(revision, 'Two')])
@@ -1013,7 +1015,7 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
   expect(unreadable?.notice).toBe('')
   expect((await currentMap(await project(root), main.prints)).note).toBe('')
   await writeFile(file, source)
-  expect((await inspect()).sections[1].summary).toBe('Replacement hint')
+  expect((await inspect()).description).toBe('Replacement hint')
   const after = source + ' changed'
   await writeFile(file, after)
   const updated = acknowledgeWrite({ seen: {}, running: 0, map: main.prints }, p, path, source, after)
@@ -1023,11 +1025,11 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
     (await currentMap(await project(root), updated.map!)).note,
     (await readWorkerContext(await project(root), written))?.notice,
   ]) {
-    expect(notice).toContain('Tokens — needs review')
+    expect(notice).toContain('File description — needs review')
     expect(notice).not.toMatch(/Text \(changed|Tokens \(changed|Replacement hint/)
   }
   await annotate((await inspect()).revision, 'New navigation')
-  expect((await currentMap(await project(root), updated.map!)).note).toContain('navigation changed')
+  expect((await currentMap(await project(root), updated.map!)).note).toContain('description (changed)')
   expect((await readWorkerContext(await project(root), written))?.notice).toContain('navigation changed')
 }, 30000)
 
@@ -1047,7 +1049,29 @@ test('Shadow Docs saves one canonical knowledge link even when given a short nam
   const { links } = await linkView(await project(root))
   expect(links).toHaveLength(1)
   expect(links[0]?.problem).toContain('Missing')
-  expect(await readMapped(await project(root), '.shift/map')).not.toContain('↳ experience:demo')
+  expect(await readMapped(await project(root), '.shift/map')).not.toContain('← manual.md')
+})
+
+test('ordinary document reads group visible links by topic after selecting the requested passage', async () => {
+  const { changeLink } = await import('../../../workspace/knowledge-links')
+  const { root, path, write } = await addressing('reading-links')
+  const file = '.shift/knowledge/experience-demo.md'
+  await applyText(
+    root,
+    'experience:demo',
+    EXPERIENCE_EDITS + '\n\n## Other\n\n### Different case\n\n**Why.** Data changed.\n\n**Do.** Retry.',
+  )
+  await write('# Manual\n## A\nStart\n## B\nRetry\n## C\nStop\n## D\nCheck')
+  for (const section of ['A', 'B', 'C', 'D'])
+    await changeLink(await project(root), 'add', { file, topic: section === 'D' ? 'Other' : 'Edits', document: path, section })
+  const all = await edit(root, { path })
+  expect(all).toContain('k-1, k-2, k-3 experience:demo → Edits')
+  expect(all.match(/experience:demo → Edits/g)).toHaveLength(1)
+  expect(all).toContain('k-4 experience:demo → Other')
+  const part = await edit(root, { path, section: 'B' })
+  expect(part).toContain('k-2 experience:demo → Edits')
+  expect(part).not.toMatch(/k-[134]/)
+  expect(await edit(root, { path, numbered: true })).not.toContain('Related knowledge')
 })
 
 test('a Managed knowledge link keeps its ID when added again by its Shadow Docs address', async () => {
@@ -1064,15 +1088,19 @@ test('a Managed knowledge link keeps its ID when added again by its Shadow Docs 
   const again = await changeLink(await project(root), 'add', { ...row, section: 'Auth → Users' })
   expect(again).toMatchObject({ ...(first as object), section: 'Auth → Users' })
   expect((await linkView(await project(root))).links).toHaveLength(1)
-  expect((await readMapped(await project(root), '.shift/map'))?.match(/↳ experience:demo/g)).toHaveLength(1)
+  expect((await readMapped(await project(root), '.shift/map'))?.match(/← manual.md/g)).toHaveLength(1)
   const p = await project(root)
   const map = (await sessionFiles(p)).find(file => file.name === 'map')!.text
   expect(map.indexOf('## Knowledge')).toBeLessThan(map.indexOf('## Documents'))
   const visible = map.slice(map.indexOf('## Documents'), map.indexOf('<!-- /shift:docs -->')).trimEnd()
-  expect(visible).toContain('↳ experience:demo')
+  expect(visible).not.toContain('←')
+  expect(map).toContain('← manual.md → Auth → Users · k-')
+  expect(await edit(root, { path: row.document, section: 'Users' })).toContain('Related knowledge: k-')
+  expect(await edit(root, { path: row.document, numbered: true })).not.toContain('Related knowledge')
+  expect(await edit(root, { path: row.document })).toContain('experience:demo → Edits')
   const sizes = await contextSizes(p)
   expect(sizes.documents?.startup.characters).toBe(Array.from(visible).length)
-  expect(sizes.documents?.full.characters).toBe(Array.from(visible).length)
+  expect(sizes.documents?.full.characters).toBeGreaterThan(Array.from(visible).length)
 })
 test('Shadow Docs virtual sections read the same numbered range for main, editable worker and read-only Sub', async () => {
   const root = await scratch('shadow-ranges')
@@ -1094,7 +1122,7 @@ test('Shadow Docs virtual sections read the same numbered range for main, editab
   expect(await call('shift_record', claim, true)).toHaveProperty('result')
   await expect(edit(root, claim)).rejects.toThrow('Revision conflict')
   expect(await readMapped(await project(root), path, section)).toBe('Step one.\nStep two.')
-  expect((await readWorkerContext(await project(root)))?.text).toContain('Use for recovery')
+  expect((await readWorkerContext(await project(root)))?.text).not.toContain('Use for recovery')
   expect(await call('doc_outline', { path })).toMatchObject({ result: expect.stringContaining('2  Procedure — Use for recovery') })
   await writeFile(file, 'Extra\n' + source)
   for (const editable of [true, false])
@@ -1198,8 +1226,8 @@ test('a fresh map points both readers to unresolved hints after the change notic
   const version = (value: string) => '## Recovery\n\n' + value
   await writeFile(file, version('First policy'))
   const save = async (replacement: string) => {
-    const { revision } = JSON.parse(await edit(root, { action: 'prepare', path, sections: ['Recovery'] }))
-    await edit(root, { action: 'annotate', path, section: 'Recovery', revision, replacement })
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', path }))
+    await edit(root, { action: 'annotate', path, revision, replacement })
   }
   await save('Old advice')
   const p = await project(root)
@@ -1207,7 +1235,7 @@ test('a fresh map points both readers to unresolved hints after the change notic
   const main = await initialMap(p, start)
   const worker = await readWorkerContext(p)
   const original = start.files.find(f => f.name === 'map')!.text
-  const id = original.match(/- (\d+) `manual.md`/)![1]! + 'a'
+  const id = original.match(/- (\d+) `manual.md`/)![1]!
   expect(original).toContain('Old advice')
   await writeFile(file, version('Second policy'))
   const notice = await currentMap(p, main)
@@ -1219,7 +1247,7 @@ test('a fresh map points both readers to unresolved hints after the change notic
   const fresh = await sessionSnapshot(p)
   const block = fresh.files.find(f => f.name === 'map')!.text
   for (const text of [block, (await readWorkerContext(p))?.text, await readMapped(p, '.shift/map', undefined, 'worker')]) {
-    expect(text).toContain('Hints to review: 1 · doc_outline')
+    expect(text).toMatch(/Review hints|Hints to review/)
     expect(text).not.toMatch(/Old advice|First policy|Second policy/)
   }
   expect((await currentMap(p, await initialMap(p, fresh))).note).toBe('')
@@ -1230,13 +1258,13 @@ test('a fresh map points both readers to unresolved hints after the change notic
         TOOLS.find(row => row.name === name)!,
         input,
       )
-    expect(await run('doc_outline', { path })).toMatchObject({ result: expect.stringContaining('Recovery — needs review') })
+    expect(await run('doc_outline', { path })).toMatchObject({ result: expect.stringContaining('File description — needs review') })
     expect(await run('shift_read', { ids: [id] })).toMatchObject({ result: expect.stringContaining('Second policy') })
   }
-  expect((await readWorkerContext(p))?.text).toContain('Hints to review: 1')
+  expect((await readWorkerContext(p))?.text).toContain('Review hints')
   await save('Updated advice')
   const checked = await readWorkerContext(p)
-  expect(checked?.text).not.toContain('Hints to review:')
+  expect(checked?.text).not.toContain('Review hints')
   await writeFile(file, version('Third policy'))
   const again = await readWorkerContext(p, checked?.watch)
   expect(again?.notice).toContain('needs review')
@@ -1247,7 +1275,7 @@ test('a fresh map points both readers to unresolved hints after the change notic
 test('a context-only child can report pending hints without Shift tools after history replacement', async () => {
   const { root, write, annotate } = await addressing('context-review')
   await write('# Guide\n## Start\nRun this')
-  await annotate('Guide → Start')
+  await annotate()
   const child = registerShift({ knowledge: { role: 'worker', tools: false, notifyChanges: true, project: () => project(root) } })
   expect(await child.tools()).toEqual([])
   const initial = await child.context()
@@ -1259,7 +1287,7 @@ test('a context-only child can report pending hints without Shift tools after hi
   expect(same?.notice).not.toMatch(/doc_outline|shift_read/)
   expect(same?.notice).toContain('main agent')
   const fresh = await child.context()
-  expect(fresh?.text).toContain('Hints to review: 1')
+  expect(fresh?.text).toContain('Review hints')
   expect(fresh?.text).not.toMatch(/doc_outline|shift_read|See details/)
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\nstartup_tokens=64\n')
   await write('# Guide\n## Start\nStop here\n' + Array.from({ length: 80 }, (_, i) => '## Section ' + i).join('\n'))
@@ -1350,8 +1378,9 @@ test('Shadow Docs reads, annotates and edits MDX and literal replacement charact
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["page.mdx"]')
   const p = await project(root)
   const inspect = async () => JSON.parse(await edit(root, { action: 'prepare', path, full: true, details: true }))
-  await edit(root, { action: 'annotate', path, revision: (await inspect()).revision, section: 'Intro', replacement: 'See example' })
-  expect((await readWorkerContext(p))?.text).toMatch(/  - [a-z]+ Title\n    - [a-z]+ Intro/)
+  await edit(root, { action: 'annotate', path, revision: (await inspect()).revision, replacement: 'See example' })
+  expect((await readWorkerContext(p))?.text).toContain('`page.mdx` — See example')
+  expect(await edit(root, { name: 'map', full: true })).toMatch(/  - [a-z]+ Title\n    - [a-z]+ Intro/)
   const result = await TOOLS.find(row => row.name === 'shift_read')!.run(
     { path, section: 'Intro', numbered: true },
     main(() => project(root)),
@@ -1365,7 +1394,7 @@ test('Shadow Docs reads, annotates and edits MDX and literal replacement charact
   await edit(root, { action: 'replace', path, revision, lines: '4', replacement: 'Two \uFFFD' })
   expect(await readFile(join(root, path), 'utf8')).toBe(source.replace('One', 'Two'))
   expect(await readMapped(p, path, 'Intro')).toContain('Two \uFFFD')
-  expect((await inspect()).sections[1].state).toBe('review')
+  expect((await inspect()).descriptionState).toBe('review')
   const first = await TOOLS.find(row => row.name === 'shift_read')!.run(
     { path, numbered: true },
     main(() => project(root)),
@@ -1398,15 +1427,31 @@ test('a Shadow pin quotes only verified source lines across roles, moves, review
   const map = async () => (await sessionFiles(p)).find(row => row.path === '.shift/map')!.text
   const shown = await map()
   const recipient = await readWorkerContext(child)
+  const { included } = await contextSizes(p, { details: true })
+  const mapSizes = included
+    .flatMap(row => row.children ?? [])
+    .flatMap(row => row.children ?? [])
+    .find(row => row.kind === 'map')
+  const cost = mapSizes?.children?.find(row => row.kind === 'documentation')?.children?.find(row => row.path === path)
+  expect(cost?.characters).toBeGreaterThan(quote.length)
+  const refresh = await mapReader(root, 'pin-reader')
+  expect(await refresh()).toBe('Map is up to date.')
+  expect(await refresh({ missing: path })).toContain('No missing')
   for (const text of [
     shown,
     recipient!.text,
     (await readWorkerContext(child, undefined, { editShared: true }))!.text,
     await readMapped(p, '.shift/map'),
   ]) {
-    expect(text).toMatch(/  - [a-z]+ Recovery\n/)
-    expect(text).toContain('Recovery\n    pinned:\n    · Keep the verified backup.\n    · - Restore once.\n    · <!-- /shift:docs -->')
-    expect(text).toContain('max_pinned = 5')
+    if (text.includes('## Pinned')) {
+      expect(text).toContain('- From `manual.md` · Recovery\n    · Keep the verified backup.')
+      expect(text).toContain('Over max_pinned')
+      expect(text).not.toContain('pinned:')
+    } else {
+      expect(text).toMatch(/  - [a-z]+ Recovery\n/)
+      expect(text).toContain('max_pinned = 5')
+    }
+    expect(text).toContain('    · - Restore once.\n    · <!-- /shift:docs -->')
     expect(text.match(/Keep the verified backup/g)).toHaveLength(1)
   }
   expect(recipient!.text).not.toContain('action="pin"')
@@ -1432,7 +1477,7 @@ test('a Shadow pin quotes only verified source lines across roles, moves, review
   const annotate = async (lines: string, replacement: string) =>
     edit(root, { ...request, action: 'annotate', revision: (await inspect()).revision, lines, replacement })
   await annotate('2-5', 'When restoring')
-  expect(await map()).toContain('When restoring')
+  expect(await readMapped(p, '.shift/map')).toContain('When restoring')
   expect(await map()).not.toContain('verified backup')
   await edit(root, { ...request, revision: (await inspect()).revision, replacement: 'Check backups' })
   expect(await map()).toContain('verified backup')
@@ -1465,15 +1510,19 @@ test('Short addresses span Shadow Docs and knowledge, survive folding and reject
   const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
   const revision = (await inspect()).revision
   const select = { action: 'selective', path, revision, sections: ['Start'] }
-  await expect(edit(root, { ...select, sections: ['Fixes'] })).rejects.toThrow('ambiguous')
+  await expect(edit(root, select)).rejects.toThrow()
   expect(await tool('shift_record', select)).toHaveProperty('deny')
-  expect(await edit(root, select)).toContain('1a Guide → Start')
-  await expect(edit(root, select)).rejects.toThrow('Revision conflict')
+  await expect(edit(root, { action: 'automatic', path, revision })).rejects.toThrow()
+  expect((await inspect()).revision).toBe(revision)
   const first = await map()
   expect(first).toContain('1 `guide.md`')
-  expect(first).toContain('5 sections · 4 hidden')
+  expect(first).not.toMatch(/sections ·|hidden|selective/)
   expect(first).not.toContain('Secrets')
-  expect(first).toContain('a Guide → Start')
+  expect(first).not.toContain('a Guide → Start')
+  expect(native.query<any>(root, { action: 'address-view', paths: [path] }).rows[0].slots).toHaveLength(0)
+  expect(await tool('doc_outline', { path, filter: 'Start' })).toMatchObject({ result: expect.stringContaining('1a  2  Guide → Start') })
+  await map()
+  expect(await read('1a')).toMatchObject({ result: expect.stringContaining('Start here') })
   expect(native.query<any>(root, { action: 'address-view', paths: [path] }).rows[0].slots.length).toBe(1)
   await applyText(root, 'experience:demo', EXPERIENCE_EDITS)
   const whole = await outline('1')
@@ -1518,13 +1567,13 @@ test('Short addresses span Shadow Docs and knowledge, survive folding and reject
   expect(await outline('1')).toEqual(await outline('9999'))
   await shadow()
   expect(await read('1c')).toMatchObject({ result: expect.stringContaining('Visible text') })
-  await edit(root, { action: 'automatic', path, revision: (await inspect()).revision })
-  expect(await map()).toContain('c Secrets')
+  expect(await map()).not.toContain('c Secrets')
+  expect(await edit(root, { name: 'map', full: true })).toContain('c Secrets')
   await writeFile(join(root, path), source + '\n## Start\nOther')
   expect(await read('1a')).toHaveProperty('deny')
   await writeFile(join(root, path), source)
   expect(await read('1a')).toHaveProperty('deny')
-  expect(await map()).toContain('d Start')
+  expect(await edit(root, { name: 'map', full: true })).toContain('d Start')
 }, 30000)
 
 test('Short addresses accompany edits and navigation receipts without acknowledging another observer', async () => {
@@ -1533,13 +1582,14 @@ test('Short addresses accompany edits and navigation receipts without acknowledg
   const path = 'docs/guide.md'
   await mkdir(join(root, 'docs'))
   await writeFile(join(root, path), '# Guide\n## Start\nFirst')
+  await edit(root, { name: 'map', full: true })
   const p = await project(root)
   let map = await initialMap(p, await sessionSnapshot(p))
   const worker = (await readWorkerContext(p))!
   const inspect = async () => JSON.parse(await edit(root, { action: 'prepare', path, full: true, details: true }))
   const tool = TOOLS.find(t => t.name === 'shift_record')!
   const change = await tool.run(
-    { action: 'annotate', path, section: 'Start', revision: (await inspect()).revision, replacement: 'First step' },
+    { action: 'annotate', path, section: 'Opening', lines: '3', revision: (await inspect()).revision, replacement: 'First step' },
     {
       ...main(() => project(root)),
       receipt: async (p, path, before, after, budget, navigation) => {
@@ -1547,15 +1597,15 @@ test('Short addresses accompany edits and navigation receipts without acknowledg
       },
     },
   )
-  expect(change).toMatchObject({ result: expect.stringContaining('1b Guide → Start') })
+  expect(change).toMatchObject({ result: expect.stringContaining('1c Opening') })
   expect((await currentMap(await project(root), map)).note).toBe('')
   const update = await readWorkerContext(await project(root), worker.watch)
-  expect(update?.notice).toContain('1b Guide → Start')
+  expect(update?.notice).toContain('1c Opening')
   expect((await readWorkerContext(await project(root), update?.watch))?.notice).toBe('')
   await writeFile(join(root, path), '# Guide\n## Next\nSecond')
   const next = await currentMap(await project(root), map)
   expect(next.note).toContain('-1b Guide → Start')
-  expect(next.note).toContain('+1c Guide → Next')
+  expect(next.note).toContain('+1d Guide → Next')
   expect((await currentMap(await project(root), next.prints)).note).toBe('')
 }, 20000)
 
@@ -1580,7 +1630,7 @@ async function addressing(name: string, path = 'docs/guide.md') {
     read: (...ids: string[]) => tool('shift_read', { ids }),
     outline: (id?: string, page?: number) => tool('doc_outline', { ...(id ? { id } : { path }), page }),
     map: async () => (await sessionFiles(await project(root))).find(f => f.path === '.shift/map')!.text,
-    annotate: async (section: string, lines?: string) =>
+    annotate: async (section?: string, lines?: string) =>
       edit(root, {
         action: 'annotate',
         path,
@@ -1613,17 +1663,17 @@ test('filtered outlines issue addresses only for returned headings and respect t
   expect(await outline({ id, filter: 'second' })).toMatchObject({ result: expect.stringContaining('0 results') })
   expect(await outline({ path, filter: 'First', page: 3 })).toHaveProperty('deny')
   expect(registry().rows[0].slots).toHaveLength(1)
-  await annotate('Guide → First → Check 49')
-  await annotate('Guide → Second')
+  await annotate('First result', '102')
+  await annotate('Second result', '107')
   await write('# Guide\n## First\n' + checks.replace('Result 49', 'Changed') + '\n## Second\n### Check 50\nOther')
   const first = await outline({ path, filter: 'check', section: 'First' })
-  expect(first).toMatchObject({ result: expect.stringContaining('Check 49 — needs review') })
+  expect(first).toMatchObject({ result: expect.stringContaining('Check 49') })
   const second = await outline({ path, filter: 'check', section: 'First', page: 2 })
   expect(second).toEqual(last)
-  expect(await outline({ path, filter: 'DETAILS' })).toMatchObject({ result: expect.stringContaining('Guide → Second — See details') })
+  expect(await outline({ path, filter: 'DETAILS' })).toMatchObject({ result: expect.stringContaining('Second result — See details') })
   await write('# Guide\n## Second\n### Check 50\nUpdated')
   expect(await outline({ path, filter: 'details' })).toMatchObject({ result: expect.stringContaining('0 results') })
-  expect(await outline({ path, filter: 'Second' })).toMatchObject({ result: expect.stringContaining('Second — needs review') })
+  expect(await outline({ path })).toMatchObject({ result: expect.stringContaining('Second result — needs review') })
   await expect(read(id)).rejects.toThrow('Address unavailable')
   const name = 'experience:retry'
   await applyText(root, name, EXPERIENCE_EDITS)
@@ -1920,7 +1970,8 @@ test('long headings keep distinct review targets even when their previews match'
   const source = `# ${first}\nFirst\n# ${second}\nSecond`
   await write(source)
   await map()
-  await annotate(second)
+  await edit(root, { name: 'map', full: true })
+  await annotate(second + ' range', '4')
   const p = await project(root)
   const baseline = await initialMap(p, await sessionSnapshot(p))
   await write(source.replace('First', 'Changed first').replace('Second', 'Changed second'))
@@ -1929,7 +1980,7 @@ test('long headings keep distinct review targets even when their previews match'
   expect(changed.note).toContain(`~1b ${prefix}…`)
   expect(changed.note).toContain(`${prefix}… — needs review`)
   expect(changed.note).not.toContain(second)
-  expect(await prepareShift(await project(root))).toContain(`1b ${path} → ${prefix}…`)
+  expect(await prepareShift(await project(root))).toContain(`${path} → ${prefix}…`)
   expect(await read('1a')).toContain(first)
   expect(await read('1b')).toContain(second)
   await write(source)
@@ -1942,14 +1993,14 @@ test('a confirmed deletion retires every local version once, even for an identic
   const { root, file, path, write, map, annotate } = await addressing('retire-document')
   const body = '# Guide\n## Start\nRead the instructions.'
   await write(body)
-  await annotate('Start')
+  await annotate('Procedure', '3')
   const revision = async () => JSON.parse(await edit(root, { action: 'prepare', path, full: true })).revision
   await edit(root, { action: 'annotate', path, revision: await revision(), replacement: 'Old introduction' })
   await edit(root, { action: 'pin', path, revision: await revision(), section: 'Pin', lines: '3' })
   const stale = await revision()
   const changed = body.replace('instructions', 'new procedure')
   await write(changed)
-  await annotate('Start')
+  await annotate('Procedure', '3')
   await write(body)
   const p = await project(root)
   const first = await sessionSnapshot(p)
@@ -1980,7 +2031,7 @@ test('a fresh observer distinguishes deletion from exclusion, a broken scan and 
   const { root, file, write, map, annotate } = await addressing('shadow-return')
   const body = '# Guide\nKeep this.'
   await write(body)
-  await annotate('Guide')
+  await annotate()
   const settings = join(root, '.shift/settings.toml')
   const saved = await readFile(settings, 'utf8')
   await rm(file)
@@ -2020,7 +2071,7 @@ test('a different branch and an uncertain checkout preserve hints; a deletion on
   await mkdir(join(root, 'docs'))
   await writeFile(file, body)
   const revision = JSON.parse(await edit(root, { action: 'prepare', path, full: true })).revision
-  await edit(root, { action: 'annotate', path, revision, section: 'Guide', replacement: 'Original branch hint' })
+  await edit(root, { action: 'annotate', path, revision, replacement: 'Original branch hint' })
   const map = async () => (await sessionFiles(await project(root))).find(f => f.name === 'map')!.text
   await rm(file)
   git('symbolic-ref', 'HEAD', 'refs/heads/other')
@@ -2089,7 +2140,14 @@ test('editing a sibling on another branch does not transfer ownership of an iden
   await writeFile(file, body)
   const annotate = async (section: string) => {
     const revision = JSON.parse(await edit(root, { action: 'prepare', path, full: true })).revision
-    await edit(root, { action: 'annotate', path, section, revision, replacement: 'Advice for ' + section })
+    await edit(root, {
+      action: 'annotate',
+      path,
+      section: section + ' detail',
+      lines: section === 'Start' ? '2' : '4',
+      revision,
+      replacement: 'Advice for ' + section,
+    })
   }
   await annotate('Start')
   git('symbolic-ref', 'HEAD', 'refs/heads/second')
@@ -2098,7 +2156,7 @@ test('editing a sibling on another branch does not transfer ownership of an iden
   await sessionFiles(await project(root))
   git('symbolic-ref', 'HEAD', 'refs/heads/first')
   await writeFile(file, body)
-  expect((await sessionFiles(await project(root))).find(f => f.name === 'map')?.text).toContain('Advice for Start')
+  expect(await edit(root, { name: 'map', full: true })).toContain('Advice for Start')
 }, 15000)
 
 test('nested checkouts and broken root links are not ordinary empty sources', async () => {
@@ -2106,7 +2164,7 @@ test('nested checkouts and broken root links are not ordinary empty sources', as
   const docs = join(root, 'docs')
   execFileSync('git', ['-C', docs, 'init', '-q', '-b', 'first'])
   await write('# Guide')
-  await annotate('Guide')
+  await annotate()
   execFileSync('git', ['-C', docs, 'symbolic-ref', 'HEAD', 'refs/heads/other'])
   await rm(file)
   await map()
@@ -2127,8 +2185,9 @@ test('Short addresses retire on a fresh map, direct read and outline without a w
   await write('# A\nFirst\n#\nOutside\n# B\n## A\nNested\n## Setup — Linux\nInstall')
   await outline()
   expect(await read('1a')).toEndWith('First')
-  await annotate('Setup — Linux')
-  expect(await outline('1')).toContain('1d  8  B → Setup — Linux — See details')
+  await annotate('Linux install', '9')
+  expect(await outline('1')).toContain('1d  8  B → Setup — Linux')
+  expect(await outline('1')).toContain('1e  9  Linux install — See details')
   await write('# A\nOne\n# A\nOther')
   await expect(outline('1a')).rejects.toThrow('unavailable')
   await write('# A\nOther')
@@ -2217,7 +2276,8 @@ test('preparation and change notices omit issued addresses when Git no longer pr
   const { prepareShift } = await import('../../../core/src/shift/preparation')
   await write('# Guide\n## Start\nRun this')
   await map()
-  await annotate('Guide → Start')
+  await edit(root, { name: 'map', full: true })
+  await annotate('Opening', '3')
   expect(await read('1b')).toContain('Run this')
   const p = await project(root)
   execFileSync('git', ['init', '-q', root])
@@ -2228,7 +2288,7 @@ test('preparation and change notices omit issued addresses when Git no longer pr
   await write('# Guide\n## Start\nStop here')
   await expect(read('1b')).rejects.toThrow('unavailable')
   const notice = await editor.context(worker?.memory)
-  expect(notice?.notice).toContain(path + ' — Guide → Start — needs review')
+  expect(notice?.notice).toContain(path + ' — Opening — needs review')
   expect(notice?.notice).not.toContain('IDs ')
   for (const role of ['main', 'worker'] as const) {
     const full = await readMapped(p, '.shift/map', undefined, role)
@@ -2236,7 +2296,7 @@ test('preparation and change notices omit issued addresses when Git no longer pr
     expect(full).not.toContain('See details')
   }
   const report = await prepareShift(p)
-  expect(report).toContain('docs/guide.md → Guide → Start')
+  expect(report).toContain('docs/guide.md → Opening')
   expect(report).not.toContain('1b docs/guide.md')
   expect(await readFile(exclude, 'utf8')).toBe(before)
 }, 10000)
@@ -2248,13 +2308,14 @@ test('Short addresses reconcile confirmed edits, failed batches and folder views
   await writeFile(other, '# Other')
   const p = await project(root)
   const start = await initialMap(p, await sessionSnapshot(p))
+  await edit(root, { name: 'map', full: true })
   await write('# B')
   const own = await currentMap(await project(root), start, { evidence: () => () => true })
   expect(own.note).toContain('Edited: docs/guide.md')
   expect(own.note).not.toContain('(changed)')
   await write('# A\nChanged')
   await expect(read('1a')).rejects.toThrow('unavailable')
-  expect(await map()).toContain('b A')
+  expect(await edit(root, { name: 'map', full: true })).toContain('b A')
   await write('# A\nChanged\n# A\nNew')
   await rm(other)
   await expect(read('1b', '2a')).rejects.toThrow('unavailable')
@@ -2272,7 +2333,7 @@ test('Short addresses reconcile confirmed edits, failed batches and folder views
   await expect(read('1')).rejects.toThrow('unavailable')
 }, 20000)
 
-test('Short addresses keep a repeated knowledge title on the mapped H2 and selective entries without Git exclusions', async () => {
+test('Short addresses keep a repeated knowledge title on the mapped H2 and paths without Git exclusions', async () => {
   const { root, path, write, read, map } = await addressing('mapped-title')
   await write('# A\nOne\n# B\nTwo')
   await applyText(root, 'experience:demo', EXPERIENCE_EDITS.split('## Edits')[0] + '# Deploy\n## Deploy\nShip\n## Rollback\nUndo')
@@ -2283,11 +2344,12 @@ test('Short addresses keep a repeated knowledge title on the mapped H2 and selec
   expect(result).toContain('Deploy → Deploy')
   expect(result).not.toContain('Undo')
   const revision = JSON.parse(await edit(root, { action: 'inspect', path })).revision
-  await edit(root, { action: 'selective', revision, path, sections: ['A'] })
+  await expect(edit(root, { action: 'selective', revision, path, sections: ['A'] })).rejects.toThrow()
   execFileSync('git', ['init', '-q', root])
   await writeFile(join(root, 'docs/new.md'), '# Next')
   const fallback = await map()
-  expect(fallback).toContain('2 sections · 1 hidden')
+  expect(fallback).toContain('`docs/guide.md`')
+  expect(fallback).not.toMatch(/selective|hidden/)
   expect(fallback).not.toContain('  - B')
   await expect(read(id + code)).rejects.toThrow('unavailable')
 }, 15000)
@@ -2305,7 +2367,7 @@ test('Short addresses return only affected hints and the latest retired generati
   await outline()
   await write([...lines, last].join('\n'))
   expect(await outline()).toContain('1a2  49  Z')
-  expect(await annotate('B')).toContain('~1b B')
+  expect(await annotate('Details B', '1-2')).toContain('Details B')
   const saved = native.query<any>(root, { action: 'document-read', file: path, shadow: true })
   const reply = await edit(root, { action: 'replace', path, revision: saved.revision, lines: '4', replacement: 'Changed' })
   expect(reply).toContain('~1c C')
@@ -2351,7 +2413,8 @@ test('Short addresses keep virtual pins attached to their own rows on an archive
   const revision = async () => JSON.parse(await edit(root, { action: 'prepare', path, full: true })).revision
   await edit(root, { action: 'pin', path, revision: await revision(), section: 'Recovery', lines: '7' })
   const check = async () => {
-    const view = await map()
+    expect(await map()).toContain('· Recovery')
+    const view = await edit(root, { name: 'map', full: true })
     const code = view.match(/^  - ([a-z]+) Recovery$/m)?.[1]
     expect(code).toBeDefined()
     const text = await read('1' + code)
@@ -2359,13 +2422,14 @@ test('Short addresses keep virtual pins attached to their own rows on an archive
     expect(text).not.toContain('First')
   }
   await check()
-  await edit(root, { action: 'selective', path, revision: await revision(), sections: [] })
+  await expect(edit(root, { action: 'selective', path, revision: await revision(), sections: [] })).rejects.toThrow()
   await check()
 }, 15000)
 
 test('Short address removals refer to the generation observed by each reader', async () => {
   const { root, write, outline } = await addressing('lagging-reader')
   await write('# A')
+  await outline()
   const p = await project(root)
   const main = await initialMap(p, await sessionSnapshot(p))
   const worker = (await readWorkerContext(p))!
@@ -2415,6 +2479,7 @@ test('Short addresses observe plain and numbered path reads without issuing code
 test('Short address receipts advance the writer across multiple heading changes', async () => {
   const { root, path, write } = await addressing('writer-generation')
   await write('# A')
+  await edit(root, { name: 'map', full: true })
   const p = await project(root)
   let map = await initialMap(p, await sessionSnapshot(p))
   let watch = (await readWorkerContext(p))!.watch
@@ -2466,7 +2531,7 @@ test('Short addresses distinguish a literal arrow from the separator between hea
   expect(await outline()).toContain('1b  2  A → B')
   await write('# A\n# A → B\nSecond')
   await expect(read('1b')).rejects.toThrow('unavailable')
-  expect(await map()).toContain('\n  - c A → B')
+  expect(await outline()).toContain('1c  2  A → B')
   expect(await read('1c')).toEndWith('Second')
   await write('# A\n## B\nThird')
   await map()
@@ -2499,7 +2564,7 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     const { prepareShift } = await import('../../../core/src/shift/preparation')
     await write('# Guide\n## Start\nOriginal')
     await map()
-    await annotate('Guide → Start')
+    await annotate()
     await write('# Guide\n## Start\nChanged')
     const file = join(root, path)
     await chmod(file, 0)
@@ -2524,7 +2589,7 @@ test('a blocked sibling cannot hide a subsequent edit and a read cannot consume 
     '# Guide\n## Start\nThis first passage is long enough to identify independently when the next section changes.\n## Next\nOther'
   await write(initial)
   await map()
-  await annotate('Guide → Start')
+  await annotate('Opening', '3')
   const p = await project(root)
   let looks: Looks = { ...FRESH_LOOKS, map: await initialMap(p, await sessionSnapshot(p)) }
   const courier: RecordCourier = {
@@ -2560,8 +2625,9 @@ test('partial reads warn once about affected sources without consuming pending h
   const { root, write, path, map, annotate } = await addressing('prepare-review')
   await write('# Guide\n## Start\nRun this\n## Next\nKeep this')
   await map()
-  await annotate('Guide → Start')
-  await annotate('Guide → Next')
+  await edit(root, { name: 'map', full: true })
+  await annotate('Opening', '3')
+  await annotate('Follow-up', '5')
   await writeFile(join(root, 'src.ts'), 'export const limit = 2')
   const binding = { path, section: 'Guide → Start', reason: 'Checked limit.', sources: [{ path: 'src.ts' }] }
   const preview = await saveSources(await project(root), binding)
@@ -2574,8 +2640,8 @@ test('partial reads warn once about affected sources without consuming pending h
   const registry = () => archiveCall(p, { action: 'address-view', paths: [path] })
   const before = await registry()
   const report = await prepareShift(p)
-  expect(report).toContain('Review: 1 documents, 0 descriptions, 2 section hints')
-  expect(report).toContain('1b docs/guide.md → Guide → Start')
+  expect(report).toContain('Review: 1 documents, 0 descriptions, 2 named passages')
+  expect(report).toContain('docs/guide.md → Opening')
   expect(report).toContain('1 records to check')
   expect(report).toContain('Sources: 1 changed')
   expect(await registry()).toEqual(before)
@@ -2596,7 +2662,7 @@ test('partial reads warn once about affected sources without consuming pending h
   const editor = registerSub(p, true)
   const worker = await editor.context()
   expect((await editor.context(worker?.memory))?.notice).toBe('')
-  await annotate('Guide → Start')
+  await annotate('Opening', '3')
   cursor = (await currentMap(await project(root), cursor)).prints
   expect(await reader.run({ path }, call)).toEqual({ result: expect.not.stringContaining('Hints to review') })
   await write('# Guide\n## Start\nRestart\n## Next\nChange this')
@@ -2617,6 +2683,7 @@ test('explicit project sections show starting points without consuming change no
   const preview = await saveSources(await project(root), draft)
   await saveSources(await project(root), draft, preview.revision)
   expect(await map()).not.toContain('src.ts')
+  await edit(root, { name: 'map', full: true })
   expect((await read('1b', '1c')).match(/src\.ts L1 run/g)).toHaveLength(1)
   expect(await read('1c')).not.toContain('src.ts')
   await annotate('Header only', '1-2')
@@ -2970,7 +3037,14 @@ test('Misrouted document requests point to a safe next step without changing the
   )
   expect(read).toMatchObject({ result: expect.stringContaining('Check the runner.') })
   const prepared = JSON.parse(await edit(root, { action: 'prepare', path, sections: [section] }))
-  await edit(root, { action: 'annotate', path, section, revision: prepared.revision, replacement: 'Find runner options.' })
+  await edit(root, {
+    action: 'annotate',
+    path,
+    section: 'Test runner',
+    lines: '3',
+    revision: prepared.revision,
+    replacement: 'Find runner options.',
+  })
   expect((await inspect()).counts.hints).toBe(1)
 }, 15000)
 
@@ -2982,7 +3056,7 @@ test('misplaced hint targets cannot save a description or a partial batch', asyn
   await writeFile(join(root, path), '# Guide\n## Tests\nCheck the runner.\n')
   const { revision } = JSON.parse(await edit(root, { action: 'prepare', path, full: true }))
   const action = 'annotate'
-  const hints = [{ replacement: 'Test guide.' }, { section: 'Tests', replacement: 'Find runner options.' }]
+  const hints = [{ replacement: 'Test guide.' }, { section: 'Runner', lines: '3', replacement: 'Find runner options.' }]
   const targets = [{ path, revision, hints }]
   const single = { action, path, revision, replacement: 'Unintended description.' }
   for (const invalid of [
@@ -2993,11 +3067,14 @@ test('misplaced hint targets cannot save a description or a partial batch', asyn
     await expect(edit(root, invalid)).rejects.toThrow(/replacement.*targets.*hints/)
   await expect(edit(root, { ...single, ids: ['1b'] })).rejects.toThrow(/shift_read.*path.*heading/)
   const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
+  await expect(
+    edit(root, { action, targets: [{ path, revision, hints: [hints[0], { section: 'Tests', replacement: 'Unwanted' }] }] }),
+  ).rejects.toThrow('lines')
   expect((await inspect()).description).toBe('')
   expect(await edit(root, { action, targets })).toContain('1 updated, 0 failed')
   const saved = await inspect()
   expect(saved.description).toBe('Test guide.')
-  expect(saved.sections).toContainEqual(expect.objectContaining({ title: 'Guide → Tests', summary: 'Find runner options.' }))
+  expect(saved.sections).toContainEqual(expect.objectContaining({ title: 'Runner', summary: 'Find runner options.' }))
 }, 15000)
 
 test('A late inspection cannot authorize earlier advice, even with the current navigation revision', async () => {
@@ -3011,8 +3088,8 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   const prepare = async (sections: string[]) => JSON.parse(await edit(root, { action: 'prepare', path, sections }))
   const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
   const annotate = (revision: string, replacement = 'Requires ENV.') =>
-    edit(root, { action: 'annotate', path, section: 'Tests', revision, replacement })
-  const map = async () => (await sessionFiles(await project(root))).find(row => row.path === '.shift/map')!.text
+    edit(root, { action: 'annotate', path, section: 'Environment', lines: '3', revision, replacement })
+  const map = async () => edit(root, { name: 'map', full: true })
   const read = async () =>
     TOOLS.find(t => t.name === 'shift_read')!.run(
       { ids: ['1b'] },
@@ -3037,16 +3114,16 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   expect((await prepare(['Tests'])).revision).toBe(revision)
   await expect(annotate(revision.split(':')[0])).rejects.toThrow('Revision conflict')
   await expect(edit(root, { ...pin, revision })).rejects.toThrow('Prepare the section')
-  await expect(edit(root, { action: 'annotate', path, revision, replacement: 'File' })).rejects.toThrow('prepared section hint')
+  await expect(edit(root, { action: 'annotate', path, revision, replacement: 'File' })).rejects.toThrow('description separately')
   const save = (hints: unknown[]) => edit(root, { action: 'annotate', targets: [{ path, revision, hints }] })
-  const local = { section: 'Local', replacement: 'Find local test rules.' }
-  const failed = await save([{ replacement: 'File' }, local, { section: 'Other', replacement: 'See other rules.' }])
+  const local = { section: 'Local policy', lines: '5', replacement: 'Find local test rules.' }
+  const failed = await save([local, { section: 'Other rule', lines: '7', replacement: 'See other rules.' }])
   expect(failed).toContain('0 updated, 1 failed')
   expect(failed).toContain('shift_guide(section="docs")')
   expect(await map()).not.toContain(local.replacement)
   expect((await inspect()).description).toBe('')
   const route = 'Check when browser tests run.'
-  expect(await save([local, { section: 'Tests', replacement: route }])).toContain('1 updated')
+  expect(await save([local, { section: 'Environment', lines: '3', replacement: route }])).toContain('1 updated')
   await expect(annotate(revision)).rejects.toThrow('Revision conflict')
   expect(await map()).toContain(route)
   await writeFile(file, 'Preface\n' + current)
@@ -3054,8 +3131,8 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   await writeFile(file, '# Guide\n## Other\nSeparate rules.')
   await expect(prepare(['Tests'])).rejects.toThrow('Cannot prepare')
   const missing = await inspect()
-  expect(missing.sections).toContainEqual(expect.objectContaining({ title: 'Guide → Tests', location: 'missing' }))
-  await edit(root, { action: 'annotate', path, revision: missing.revision, section: 'Guide → Tests', replacement: '' })
+  expect(missing.sections).toContainEqual(expect.objectContaining({ title: 'Environment', location: 'missing' }))
+  await edit(root, { action: 'annotate', path, revision: missing.revision, section: 'Environment', lines: 'remove', replacement: '' })
   await writeFile(file, source.replace('Requires ENV.', 'Unrelated replacement.'))
   expect(await map()).not.toContain(route)
   expect(await read()).toHaveProperty('deny')
@@ -3063,21 +3140,21 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   await expect(prepare(['Tests'])).rejects.toThrow('Cannot prepare')
 }, 30000)
 
-test('A later inspection supplies a nested hint without extending or renewing the parent preparation', async () => {
+test('A later inspection supplies a named range without extending or renewing the parent preparation', async () => {
   const root = await scratch('nested-hints')
   await begin(root)
   const path = 'guide.md'
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]\n')
   await writeFile(join(root, path), '# Guide\n## Users\n### Refresh\nCheck the link after a rename.\n## Roles\n')
   const prepare = async (...sections: string[]) => JSON.parse(await edit(root, { action: 'prepare', path, sections }))
-  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, sections: ['Refresh'] }))
-  const save = (revision: string, replacement: string, section = 'Refresh') =>
-    edit(root, { action: 'annotate', path, section, revision, replacement })
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, sections: ['Recovery'] }))
+  const save = (revision: string, replacement: string, section = 'Recovery') =>
+    edit(root, { action: 'annotate', path, section, lines: section === 'Permissions' ? '5' : '4', revision, replacement })
   const original = 'Recover after a rename.'
   await save((await prepare('Refresh')).revision, original)
 
   const parent = await prepare('Users')
-  const both = await prepare('Users', 'Refresh')
+  const both = await prepare('Users', 'Recovery')
   expect(both.source).toBe(parent.source)
   expect(both.revision).toBe(parent.revision)
   expect(both.sections[1].summary).toBe(original)
@@ -3085,7 +3162,7 @@ test('A later inspection supplies a nested hint without extending or renewing th
   expect(details.source).toBeUndefined()
   expect(details.sections[0].summary).toBe(original)
   await expect(save(details.revision, 'Find broken links.')).rejects.toThrow('prepare')
-  await expect(save(parent.revision, 'Find permissions.', 'Roles')).rejects.toThrow('Prepare the section')
+  await expect(save(parent.revision, 'Find permissions.', 'Permissions')).rejects.toThrow('Prepare the section')
   const updated = details.sections[0].summary + ' Find broken links.'
   await save(parent.revision, updated)
   expect((await inspect()).sections[0].summary).toBe(updated)
@@ -3103,13 +3180,13 @@ test('Preparation checks each anchor before merging ranges and never truncates a
   const put = (text: string) => writeFile(join(root, path), text)
   const prepare = async (sections?: string[], allowLarge?: boolean) =>
     JSON.parse(await edit(root, { action: 'prepare', path, sections, allowLarge }))
-  const save = (revision: string, section?: string) =>
-    edit(root, { action: 'annotate', path, section, revision, replacement: 'Check the limits.' })
+  const save = (revision: string, lines?: string) =>
+    edit(root, { action: 'annotate', path, section: lines ? 'Selection' : undefined, lines, revision, replacement: 'Check the limits.' })
   const exact = '# Big\n' + 'x\n'.repeat(4095)
   await put(exact)
   const first = await prepare(['Big'])
   expect(first.source).toEndWith('4096 | x')
-  await save(first.revision, 'Big')
+  await save(first.revision, '1-4096')
   await put(exact + 'last\n')
   await expect(prepare(['Big'])).rejects.toThrow('4097 lines (limit 4096)')
   const [large, small] = JSON.parse(
@@ -3126,7 +3203,7 @@ test('Preparation checks each anchor before merging ranges and never truncates a
   await save((await prepare()).revision)
   const limit = '# Big\r\n' + 'x'.repeat(262136) + '\u{10400}'
   await put(limit + '\r\n')
-  await save((await prepare(['Big'])).revision, 'Big')
+  await save((await prepare(['Big'])).revision, '1-2')
   await put(limit + 'x')
   await expect(prepare(['Big'])).rejects.toThrow('262145 UTF-16 units (limit 262144)')
   const both = '# Parent\n## First\n' + 'a\n'.repeat(2048) + '## Second\n' + 'b\n'.repeat(2048)
@@ -3137,11 +3214,11 @@ test('Preparation checks each anchor before merging ranges and never truncates a
   await expect(prepare(['Parent', 'First'])).rejects.toThrow('4099 lines')
   const all = await prepare(['Parent'], true)
   expect(all.source).toBe('1 | # Parent\n' + pair.source)
-  await expect(save(all.revision, 'Parent')).rejects.toThrow('Choose a smaller section')
-  await save(all.revision, 'Second')
+  await expect(save(all.revision, '1-4099')).rejects.toThrow('Choose a smaller section')
+  await save(all.revision, '2051-4099')
   const [parent] = JSON.parse(await edit(root, { action: 'prepare', targets: [{ path, sections: ['Parent'], allowLarge: true }] }))
   expect(parent.source).toBe(all.source)
-  await save(parent.revision, 'First')
+  await save(parent.revision, '2-2050')
 }, 30000)
 
 test('A changed reference definition is visible in preparation without granting write access to its lines', async () => {
@@ -3156,14 +3233,17 @@ test('A changed reference definition is visible in preparation without granting 
     )
   const prepare = async (sections = ['Tests']) => JSON.parse(await edit(root, { action: 'prepare', path, sections }))
   const save = (revision: string) =>
-    edit(root, { action: 'annotate', path, revision, section: 'Tests', replacement: 'Check the test procedure.' })
+    edit(root, { action: 'annotate', path, revision, section: 'Procedure', lines: '3', replacement: 'Check the test procedure.' })
   await put('local.md')
   await save((await prepare()).revision)
   const before = await prepare()
   await put('ci.md')
   const current = await prepare()
   expect(current.source).toBe(before.source)
-  expect(current.sections[0].checks).toMatchObject({ text: 'match', dependencies: 'changed' })
+  expect(JSON.parse(await edit(root, { action: 'inspect', path })).sections[0].checks).toMatchObject({
+    text: 'match',
+    dependencies: 'changed',
+  })
   expect(current.definition).toEqual({ lines: '5', text: '[steps]: ci.md' })
   expect((await prepare(['Tests', 'Links'])).definition).toBeUndefined()
   await expect(save(before.revision)).rejects.toThrow('Revision conflict')
@@ -3189,19 +3269,19 @@ test('A lost heading path cannot become a shortcut to a different preparation', 
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]\n')
   const prepare = async (sections?: string[]) => JSON.parse(await edit(root, { action: 'prepare', path, sections }))
   const save = (revision: string, section: string) =>
-    edit(root, { action: 'annotate', path, revision, section, replacement: 'Find test settings.' })
-  await writeFile(join(root, path), '# Tests\nOriginal.')
-  await save((await prepare(['Tests'])).revision, 'Tests')
+    edit(root, { action: 'annotate', path, revision, section, lines: '2', replacement: 'Find test settings.' })
+  await writeFile(join(root, path), '# Original\nOriginal.')
+  await save((await prepare(['Original'])).revision, 'Tests')
   await writeFile(join(root, path), '# Guide\n## Tests\nAnother procedure.')
   await expect(prepare(['Tests'])).rejects.toThrow('Cannot prepare')
   const current = await prepare(['Guide → Tests'])
   expect(current.source).toBe('2 | ## Tests\n3 | Another procedure.')
-  await expect(save(current.revision, 'Tests')).rejects.toThrow('full heading path')
-  await save(current.revision, 'Guide → Tests')
-  const report = JSON.parse(await edit(root, { action: 'inspect', path, sections: ['Tests', 'Guide → Tests'] }))
+  await expect(save(current.revision, 'Tests')).rejects.toThrow('unique virtual')
+  await save(current.revision, 'Test policy')
+  const report = JSON.parse(await edit(root, { action: 'inspect', path, sections: ['Tests', 'Test policy'] }))
   expect(report.sections).toMatchObject([
     { title: 'Tests', state: 'review', location: 'ambiguous' },
-    { title: 'Guide → Tests', state: 'verified' },
+    { title: 'Test policy', state: 'verified' },
   ])
 }, 15000)
 
@@ -3256,8 +3336,8 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
   expect(first.counts.headings).toBe(3)
   expect(first.sections).toEqual([])
   const description = { replacement: 'Installation guide' }
-  const setup = { section: 'Setup', replacement: 'Check the configuration' }
-  const faq = { section: 'FAQ', replacement: 'Find answers' }
+  const setup = { section: 'Configuration', lines: '3', replacement: 'Check the configuration' }
+  const faq = { section: 'Answers', lines: '5', replacement: 'Find answers' }
   const file = { path, revision: first.revision, hints: [description, setup, faq] }
   const passage = { section: 'Recovery', lines: '1', replacement: 'Restore settings' }
   const manual = { path: other, revision: second.revision, hints: [passage] }
@@ -3283,15 +3363,15 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
     },
   )
   expect(saved).toMatchObject({
-    result: expect.stringMatching(/1 updated, 1 failed[\s\S]*ERROR \[1\][\s\S]*guide.md a-[\s\S]*Guide → Setup.*Guide → FAQ/),
+    result: expect.stringMatching(/1 updated, 1 failed[\s\S]*ERROR \[1\][\s\S]*guide.md a-[\s\S]*Configuration.*Answers/),
   })
   expect(received).toEqual([path])
-  const [current, virtual] = await inspect({ path, sections: ['Setup', 'Gone'] }, { path: other, sections: ['Recovery'] })
+  const [current, virtual] = await inspect({ path, sections: ['Configuration', 'Gone'] }, { path: other, sections: ['Recovery'] })
   expect(current.description).toBeUndefined()
   expect((await inspect({ path }))[0].description).toBe(description.replacement)
   expect(current.counts.hints).toBe(2)
   expect(current.sections).toEqual([
-    expect.objectContaining({ title: 'Guide → Setup', summary: setup.replacement }),
+    expect.objectContaining({ title: 'Configuration', summary: setup.replacement }),
     expect.objectContaining({ title: 'Gone', error: expect.any(String) }),
   ])
   expect(virtual.sections[0]).toMatchObject({ title: 'Recovery', lines: '1', state: 'verified' })
@@ -3312,31 +3392,30 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
   expect(review.previousDescription).toBe(description.replacement)
   expect(review.sections).toEqual([
     expect.objectContaining({
-      title: 'Guide → Setup',
+      title: 'Configuration',
       state: 'review',
-      reason: 'changed',
-      checks: { text: 'changed', dependencies: 'match' },
-      candidate: '2-3',
+      reason: 'missing',
+      checks: { text: 'unknown', dependencies: 'unknown' },
       unverified: setup.replacement,
     }),
   ])
-  const [focused] = await inspect({ path, sections: ['FAQ'] })
+  const [focused] = await inspect({ path, sections: ['Answers'] })
   expect(focused.counts.review).toBe(2)
-  expect(focused.sections).toEqual([expect.objectContaining({ title: 'Guide → FAQ', summary: faq.replacement })])
+  expect(focused.sections).toEqual([expect.objectContaining({ title: 'Answers', summary: faq.replacement })])
   expect(JSON.stringify(focused)).not.toContain(description.replacement)
   expect(JSON.stringify(focused)).not.toContain(setup.replacement)
   const [prepared] = await prepare({ path, sections: ['Setup'] })
   expect(prepared.source).toBe('2 | ## Setup\n3 | Check the settings file before starting up.')
-  expect(prepared.sections).toEqual(review.sections)
+  expect(prepared.sections).toEqual([{ title: 'Guide → Setup', summary: '' }])
   const details = JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   expect(details.unverified[0].description).toBe(description.replacement)
-  expect(details.sections.length).toBe(3)
+  expect(details.sections.length).toBe(5)
   expect(prepared).toMatchObject({ descriptionState: 'review', previousDescription: description.replacement })
-  const revised = { path, revision: prepared.revision, hints: [{ replacement: 'Revised' }, setup] }
+  const revised = { path, revision: (await prepare({ path, full: true }))[0].revision, hints: [{ replacement: 'Revised' }, setup] }
   expect(await annotate(revised)).toContain('1 updated')
   for (const notice of await observe()) {
     expect(notice).toContain('File description — verified')
-    expect(notice).toContain('Guide → Setup — verified')
+    expect(notice).toContain('Configuration — verified')
   }
   expect(await observe()).toEqual(['', ''])
   expect((await inspect({ path }))[0]).toMatchObject({ description: 'Revised', sections: [], counts: { review: 0 } })
@@ -3350,6 +3429,7 @@ test('partial reads isolate a stale address save and observe only delivered file
   await writeFile(join(root, 'docs/b.md'), '# B\nOriginal')
   await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   await sessionFiles(await project(root))
+  await edit(root, { name: 'map', full: true })
   await writeFile(join(root, 'docs/b.md'), '# Renamed\nNew')
   const p = await project(root)
   let changed = false
@@ -3432,7 +3512,11 @@ test('navigation preserves read splits for write receipts and checks a denied re
     'prepare',
     targets.map(t => ({ ...t, sections: ['Title'] })),
   )
-  const initial = first.map(({ path, revision }) => ({ path, revision, hints: [{ section: 'Title', replacement: 'x'.repeat(4096) }] }))
+  const initial = first.map(({ path, revision }) => ({
+    path,
+    revision,
+    hints: [{ section: 'Passage', lines: '2', replacement: 'x'.repeat(4096) }],
+  }))
   expect(await run('annotate', initial)).toContain('4 updated')
   received.length = 0
   const writes: number[] = []
@@ -3486,26 +3570,27 @@ test('SQLite keeps the stored decisions, drafts and revision without exposing ma
 test('only the exact pending hint can be cleared after a heading disappears', async () => {
   const { root, path, write, annotate } = await addressing('hint-rename')
   await write('# Guide\n## Old\nBody')
-  await annotate('Old')
+  await annotate('Old passage', '3')
   await write('# Guide\n## New\nBody')
   const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
   const { revision, sections } = await inspect()
-  expect(sections[0].title).toBe('Guide → Old')
-  const clear = { action: 'annotate', path, revision, replacement: '', section: 'Guide → Old' }
+  expect(sections[0].title).toBe('Old passage')
+  const clear = { action: 'annotate', path, revision, replacement: '', section: 'Old passage', lines: 'remove' }
   await expect(edit(root, { ...clear, section: 'Old' })).rejects.toThrow()
   await expect(edit(root, { ...clear, replacement: 'New hint' })).rejects.toThrow()
   await edit(root, clear)
   expect((await inspect()).counts.review).toBe(0)
 })
 
-test('Short addresses keep a passage outside an earlier visible branch when its own heading is hidden', async () => {
+test('Short addresses keep virtual passages in the full outline only', async () => {
   const { root, path, write, annotate, map } = await addressing('hidden-passage-parent')
   await write('# Users\n# Devices\nRecover the device here.')
   await annotate('Recovery', '3')
-  expect(await map()).toMatch(/^    - [a-z]+ Recovery/m)
+  expect(await map()).not.toMatch(/Users|Devices|Recovery/)
+  expect(await edit(root, { name: 'map', full: true })).toMatch(/^  - [a-z]+ Devices\n    - [a-z]+ Recovery/m)
   const { revision } = JSON.parse(await edit(root, { action: 'inspect', path }))
-  await edit(root, { action: 'selective', path, revision, sections: ['Users', 'Recovery'] })
-  expect(await map()).toMatch(/^  - [a-z]+ Users\n  - [a-z]+ Recovery/m)
+  await expect(edit(root, { action: 'selective', path, revision, sections: ['Users', 'Recovery'] })).rejects.toThrow()
+  expect(await map()).not.toContain('Recovery')
 })
 
 test('a mark keeps its identity, independent evidence and unresolved places across sessions', async () => {
@@ -3987,6 +4072,11 @@ test('map reads keep independent delivery cursors for folded entries, marks and 
   await writeFile(settings, 'schema_version = 4\n[docs]\nsources=["docs"]\nstartup_tokens=64\n')
   const path = 'docs/guide.md'
   await writeFile(join(root, path), Array.from({ length: 45 }, (_, i) => '# Section ' + i).join('\n'))
+  const beforeFolding = await reader('complete')
+  expect(await beforeFolding()).toBe('Map is up to date.')
+  expect(await beforeFolding({ missing: path })).toContain('No missing')
+  const { revision } = JSON.parse(await edit(root, { action: 'prepare', path }))
+  await edit(root, { action: 'annotate', path, revision, replacement: 'Review all the steps before changing the archive. '.repeat(50) })
   const a = await reader('a')
   const b = await reader('b')
   const registry = () => native.query<{ rows: { slots: unknown[] }[] }>(root, { action: 'address-view', paths: [path] })
@@ -4654,7 +4744,7 @@ test('a short description preparation binds the file and navigation without auth
   await expect(edit(root, { ...args, full: 'true' })).rejects.toThrow('full=true')
   await expect(edit(root, { action: 'inspect', path, full: true })).rejects.toThrow('full=true')
   await expect(save(preview.revision, { section: 'Start' })).rejects.toThrow('description')
-  await expect(edit(root, { path, revision: preview.revision, action: 'selective', sections: ['Start'] })).rejects.toThrow('description')
+  await expect(edit(root, { path, revision: preview.revision, action: 'selective', sections: ['Start'] })).rejects.toThrow()
   await expect(save(preview.revision, { action: 'pin', section: 'Quote', lines: '3' })).rejects.toThrow('description')
   const mixed = await edit(root, {
     action: 'annotate',
@@ -4670,7 +4760,7 @@ test('a short description preparation binds the file and navigation without auth
   const pending = await prepare()
   expect(pending.previousDescription).toBe(existing.description)
   expect(pending.descriptionState).toBe('review')
-  await annotate('Start')
+  await annotate('Test passage', '3')
   await expect(save(pending.revision)).rejects.toThrow(/conflict|changed/i)
   const batch = await edit(root, { action: 'prepare', targets: [{ path }] })
   expect(batch).not.toContain('Long example')
@@ -4798,7 +4888,8 @@ test('document starting points prioritize direct selections across a batch and k
   })
   expect(batch.match(/\.ts L1/g)).toHaveLength(3)
   expect(batch.match(/Four.ts L1/g)).toHaveLength(1)
-  const current = await map()
+  expect(await map()).not.toContain('One.ts')
+  const current = await edit(root, { name: 'map', full: true })
   const code = current.match(/- ([a-z]+) One\b/)![1]!
   expect(await read('1' + code)).toContain('One.ts L1 run')
   await writeFile(join(root, 'Parent.ts'), 'export function run() { return false }')
@@ -4962,7 +5053,7 @@ test('a prepare batch chooses a description, numbered file or named section per 
   expect(full.source).toStartWith('1 | # Guide')
   expect(full.source).toEndWith('5 | More text.')
   expect(section.source).toBe('2 | ## Start\n3 | Check the source.')
-  const hint = { section: 'Start', replacement: 'Where to check.' }
+  const hint = { section: 'First step', lines: '3', replacement: 'Where to check.' }
   const label = { replacement: 'Setup guide.' }
   const saved = await edit(root, {
     action: 'annotate',

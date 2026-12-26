@@ -69,7 +69,13 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
   const freshCursor = () =>
     reuseFiles || profile === 'context'
       ? undefined
-      : deliveredMap(shared.find(file => file.name === 'map')?.text ?? '', presentation?.full, supplement, assetRoots)
+      : deliveredMap(
+          shared.find(file => file.name === 'map')?.text ?? '',
+          presentation?.full,
+          supplement,
+          assetRoots,
+          presentation?.plan.folded,
+        )
   if (changes.watch && !reuseFiles && (!previous || previous.replaced || previous.root !== project.root) && profile !== 'context')
     changes.watch.cursor = freshCursor()
   return { ...workerContext(project.settings, shared, profile), ...changes, freshCursor }

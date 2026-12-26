@@ -37,7 +37,7 @@ export default {
   sizeOverflow: 'Сверх бюджета',
   sizeFolded: 'Свернуты',
   sizeDescribed: 'С описанием',
-  sizeSummarized: 'С подсказками',
+  sizeSummarized: 'С подписями диапазонов',
   sizeReview: 'На проверке',
   sizeEmpty: 'Без навигации',
   sizeNone: 'Нет подходящих документов',

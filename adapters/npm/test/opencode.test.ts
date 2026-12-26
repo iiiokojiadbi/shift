@@ -297,7 +297,7 @@ async function cancelledReview(host: Awaited<ReturnType<typeof setup>>, root: st
   await writeFixture(join(root, path), original)
   const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
   const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
-  await record({ action: 'annotate', path, revision, section: 'Restore → Start', replacement: 'Check the first step.' })
+  await record({ action: 'annotate', path, revision, lines: '3', section: 'Restore passage → Start', replacement: 'Check the first step.' })
   await host.context(sessionID)
   await writeFixture(join(root, path), '# Restore\n## Start\nStop here')
   const prompt = { text: 'go' }
@@ -335,7 +335,14 @@ async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: str
   const annotate = async (section: string) => {
     const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID: 'other-writer' })
     const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
-    await record({ action: 'annotate', path, revision, section, replacement: 'Check this step.' })
+    await record({
+      action: 'annotate',
+      path,
+      revision,
+      section,
+      lines: section.endsWith('Start') ? '3' : section.endsWith('Finish') ? '5' : '7',
+      replacement: 'Check this step.',
+    })
   }
   const queue = async (messageID: string) => {
     const prompt = { text: 'go' }
@@ -351,9 +358,9 @@ async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: str
     return JSON.stringify(done.result.content)
   }
   await write(first, second)
-  await annotate('Guide → Start')
-  await annotate('Guide → Finish')
-  await annotate('Guide → Cleanup')
+  await annotate('Guide passage → Start')
+  await annotate('Guide passage → Finish')
+  await annotate('Guide passage → Cleanup')
   await host.context(sessionID)
   await write('Stop here.', second)
   const start = await queue('start')
@@ -363,10 +370,10 @@ async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: str
   expect(await read()).toContain('Finish — needs review')
   await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'start' })
   const retry = await host.prompt(sessionID)
-  expect(retry).toContain('Guide → Start')
-  expect(retry).not.toContain('Guide → Finish')
+  expect(retry).toContain('Guide passage → Start')
+  expect(retry).not.toContain('Guide passage → Finish')
   expect(await read()).not.toMatch(/Hints to review|needs review/)
-  await annotate('Guide → Start')
+  await annotate('Guide passage → Start')
   expect(await queue('verified')).toContain('verified')
   await write('Start the service.', 'Do not upload.')
   expect(await read()).toContain('Start — needs review')
@@ -382,9 +389,9 @@ async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: str
   await write('Pause here.', 'Store locally.')
   await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'earlier' })
   const both = await read()
-  expect(both).toContain('Guide → Start')
+  expect(both).toContain('Guide passage → Start')
   expect(both).toContain('Finish — needs review')
-  expect(both).not.toContain('sections.md → Guide → Finish')
+  expect(both).not.toContain('sections.md → Guide passage → Finish')
   expect(await read()).not.toMatch(/Hints to review|needs review/)
 
   await write(first, second)
@@ -396,13 +403,13 @@ async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: str
   await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'pending' })
   await write('Review the plan.', 'No deployment.', 'Wait for a backup.')
   const merged = await read()
-  expect(merged.match(/sections\.md → Guide → Start/g)).toHaveLength(1)
+  expect(merged.match(/sections\.md → Guide passage → Start/g)).toHaveLength(1)
   expect(merged.match(/Cleanup — needs review/g)).toHaveLength(1)
-  expect(merged).not.toMatch(/Finish — needs review|sections\.md → Guide → Finish/)
+  expect(merged).not.toMatch(/Finish — needs review|sections\.md → Guide passage → Finish/)
   expect(await read()).not.toMatch(/Hints to review|needs review/)
 
   await write(first, second)
-  await annotate('Guide → Start')
+  await annotate('Guide passage → Start')
   await host.prompt(sessionID)
   await write('Wait for approval.', second)
   expect(await queue('cancel-first')).toContain('Start — needs review')
@@ -413,8 +420,8 @@ async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: str
   history.set(sessionID, [ownerMessage('accept-second', accepted)])
   await host.context(sessionID)
   const recovered = await host.prompt(sessionID)
-  expect(recovered).toContain('Guide → Start')
-  expect(recovered).not.toContain('Guide → Finish')
+  expect(recovered).toContain('Guide passage → Start')
+  expect(recovered).not.toContain('Guide passage → Finish')
   expect(await read()).not.toMatch(/Hints to review|needs review/)
 }
 
@@ -482,7 +489,7 @@ async function queuedDocuments(
   await writeFixture(join(root, path), '# Guide\n## Start\nRun this')
   const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
   const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
-  await record({ action: 'annotate', path, revision, section: 'Guide → Start', replacement: 'Check the first step.' })
+  await record({ action: 'annotate', path, revision, lines: '3', section: 'Guide passage → Start', replacement: 'Check the first step.' })
   await host.prompt(sessionID)
   await host.notify('session.execution.started', sessionID)
   await writeFixture(join(root, 'docs/held.md'), '# Held')
@@ -581,7 +588,14 @@ async function compactQueuedDocuments(root: string, sessionID: string, serverArg
     await writeFixture(join(root, path), '# Deploy\n## Check\nStart here')
     const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
     const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
-    await record({ action: 'annotate', path, revision, section: 'Deploy → Check', replacement: 'Verify the deployment.' })
+    await record({
+      action: 'annotate',
+      path,
+      revision,
+      lines: '3',
+      section: 'Deploy passage → Check',
+      replacement: 'Verify the deployment.',
+    })
     await host.prompt(sessionID)
     await writeFixture(join(root, path), '# Deploy\n## Check\nStop here')
     const prompt = { text: 'go' }
@@ -594,7 +608,7 @@ async function compactQueuedDocuments(root: string, sessionID: string, serverArg
     await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'review' })
     await host.context(sessionID)
     const retry = await host.prompt(sessionID)
-    expect(retry).toContain('docs/compact-review.md → Deploy → Check')
+    expect(retry).toContain('docs/compact-review.md → Deploy passage → Check')
     expect(retry).toContain('Compare the flagged hints')
     const call = { sessionID, tool: 'read', id: 'recheck', input: { filePath: path } }
     await host.send('execute.before', call)
@@ -723,7 +737,8 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   const docs = await original.tools.get('shift_guide')?.execute({ section: 'docs' }, { sessionID: 'reader' })
   expect(docs?.content).toContain('Advanced Shadow Docs')
   expect(docs?.content).not.toContain('## What goes where')
-  expect(first).toMatch(/Slots\n.*Stable/)
+  expect(first).toContain('guide.md')
+  expect(first).not.toMatch(/Slots\n.*Stable/)
   const map = await original.tools.get('shift_read')?.execute({ name: 'map' }, { sessionID: 'reader' })
   expect(map?.content).toBe('Map is up to date.')
   expect(await original.context('writer')).toBe(first)
@@ -748,7 +763,9 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   expect(await refresh()).toBe('Map is up to date.')
   expect(await restarted.prompt('reader')).not.toContain('Slots (changed)')
   await restarted.notify('session.compaction.ended', 'reader')
-  expect(await restarted.context('reader')).toMatch(/Slots\n.*Revised/)
+  const restoredBlock = await restarted.context('reader')
+  expect(restoredBlock).toContain('guide.md')
+  expect(restoredBlock).not.toMatch(/Slots\n.*Revised/)
   await restarted.close()
 
   const cache = storage.get('context:reader') as { version?: number; block: { files: string }; checkpoint: { mapNotes: string[] } }

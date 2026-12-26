@@ -45,7 +45,7 @@ async function documents(p: Project, inventorySnapshot?: Awaited<ReturnType<type
     `Documents: ${count}${unavailable ? ` (${unavailable} unavailable). Counts below cover readable documents only` : ''}.`,
     unavailable && unavailable === count
       ? 'Descriptions and review counts unavailable.'
-      : `${missingDescriptions(missing)}\nReview: ${pending.length} documents, ${descriptions} descriptions, ${sections} section hints.`,
+      : `${missingDescriptions(missing)}\nReview: ${pending.length} documents, ${descriptions} descriptions, ${sections} named passages.`,
     assets.length && `Assets: ${assets.length} · ${inventory.individual} individual · ${inventory.covered} covered by folder.`,
     `Assets without descriptions: ${inventory.unsigned} in ${inventory.unsignedFolders} ${inventory.unsignedFolders === 1 ? 'folder' : 'folders'}.`,
     targets && `${targets}\nUse doc_outline for details. Check the current passage before keeping advice.`,

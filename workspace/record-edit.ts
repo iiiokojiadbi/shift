@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { alwaysPath, readingPath } from '../core/src/documents/access'
 import { addressTargets, knowledgePath, unavailableID } from '../core/src/documents/addresses'
 import { currentHints, DOCUMENT_CONFLICT, documentVersion } from '../core/src/documents/edits'
+import { reviewLinks } from '../core/src/documents/link-review'
 import { addressedReads, archivedKnowledge, readMapped } from '../core/src/documents/read'
 import { DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../core/src/layout'
-import { headings } from '../core/src/markdown'
+import { headings, sectionRange, shadowMode } from '../core/src/markdown'
 import { basename, dirname, documentFile, isInside } from '../core/src/paths'
 import { archiveCall } from '../core/src/project/archive'
 import type { Project } from '../core/src/project/load'
@@ -37,10 +38,20 @@ async function destination(project: Project, section: string, id?: string) {
 
 // The session map shows a local title. Resolve the full heading against the
 // same live, role-filtered source for the preview and the editor.
-type MapTarget = { address: string | null; topic: string | null }
-export async function mapAddress(project: Project, path: string, { address, topic }: MapTarget, role: 'main' | 'worker') {
+type MapTarget = { address: string | null; topic: string | null } | { link: string; heading: string }
+export async function mapAddress(project: Project, path: string, selected: MapTarget, role: 'main' | 'worker') {
   if (!path) throw Error(unavailableID)
   const knowledge = knowledgePath(path)
+  if ('link' in selected) {
+    const { links } = await reviewLinks(project, { worker: role === 'worker', select: row => row.id === selected.link })
+    const row = links[0]
+    if (knowledge || !row || row.problem || row.document !== path || row.section !== selected.heading) throw Error(unavailableID)
+    const fullText = await readMapped(project, path, undefined, role)
+    if (!row.section) return { fullText, text: fullText }
+    const range = sectionRange(fullText, row.section, shadowMode(path))
+    return { fullText, range, text: fullText.split('\n').slice(range.first, range.after).join('\n').trimEnd() }
+  }
+  const { address, topic } = selected
   if (!knowledge && (!address || topic)) throw Error(unavailableID)
   let fullText: string
   if (address) {

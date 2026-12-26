@@ -31,3 +31,12 @@ export async function readFixture(path: string) {
   if (!current) return readFile(path, 'utf8')
   return current.entry?.text as string | undefined
 }
+
+// A startup map gets its document labels from the private archive.
+export async function describeFixture(root: string, file: string, description: string) {
+  const runtime = '../../storage/archive.mjs'
+  const { archiveCall } = await import(runtime)
+  const history = join(root, '.shift/history.db')
+  const { prepared } = await archiveCall(history, { action: 'shadow-inspect', file, prepare: true, descriptionOnly: true })
+  await archiveCall(history, { action: 'shadow-annotate', file, revision: prepared.revision, hints: [{ section: '', text: description }] })
+}

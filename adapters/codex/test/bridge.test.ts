@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { appendFile, mkdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { LETTER } from '../../../core/test/data'
-import { writeFixture } from '../../../core/test/project-fixture'
+import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
 import { nodeStore } from '../../npm/store'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
@@ -201,8 +201,10 @@ for (const worker of [false, true]) {
           Array.from({ length: 72 }, (_, i) => '## ' + prefix + ' topic ' + i + ' — ' + 'Heading '.repeat(10)).join('\n')
         await writeFixture(manual, topics('Original'))
         await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
+        await describeFixture(root, 'docs/manual.md', 'Original manual.')
         const initial = await turn('thread/start', 'disconnect')
-        expect(initial).toContain('Original topic 71')
+        expect(initial).toContain('Original manual.')
+        expect(initial).not.toContain('Original topic 71')
         expect(await turn()).toBe('')
         await writeFixture(manual, topics('Revised'))
         expect(await turn('thread/resume', 'disconnect')).toContain('Revised topic 71')

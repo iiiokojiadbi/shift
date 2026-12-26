@@ -236,7 +236,7 @@ test('Shadow Docs backup retains authored hints without the source and requires 
   run(root, 'backup', 'enable')
   const inspect = { action: 'shadow-inspect', file }
   const { revision } = await prepareHint(call(root), file)
-  await call(root)({ action: 'shadow-write', file, revision, section: 'Documentation → Topic', text: 'Check this topic' })
+  await call(root)({ action: 'shadow-write', file, revision, text: 'Check this topic' })
   await call(root)({
     action: 'shadow-write',
     file,
@@ -245,21 +245,20 @@ test('Shadow Docs backup retains authored hints without the source and requires 
     lines: '3',
     text: 'Range hint',
   })
-  const selection = ['Documentation → Topic']
-  const selected = await call(root)({ action: 'shadow-select', file, revision: (await call(root)(inspect)).revision, selection })
+  const selected = await call(root)(inspect)
   const row = {
     path: file,
     number: 42,
     epoch: 3,
     structure: 123,
-    slots: [{ title: selection[0], virtual: false, generation: 2, since: 3 }],
+    slots: [{ title: 'Documentation → Topic', virtual: false, generation: 2, since: 3 }],
   }
   assert.equal(await call(root)({ action: 'address-save', revision: 0, rows: [{ ...row, stamp: selected.stamp }] }), 'saved')
   run(root, 'backup', 'sync')
   const { repository } = info(dir)
   const changes = git(repository, 'log', '-p')
   assert.match(changes, /Range hint/)
-  assert.match(changes, /"selection"/)
+  assert.doesNotMatch(changes, /"selection"/)
   assert.match(changes, /Check this topic/)
   assert.doesNotMatch(changes, /Private fixture body/)
   const target = join(parent, 'two')
@@ -271,10 +270,8 @@ test('Shadow Docs backup retains authored hints without the source and requires 
   const recovered = await call(target)(inspect)
   assert.equal(recovered.hints.selection, undefined)
   assert.deepEqual(recovered.hints.sections, [])
-  assert.deepEqual(recovered.previous[0].sections, [
-    { title: 'Documentation → Topic', summary: 'Check this topic' },
-    { title: 'Virtual', summary: 'Range hint' },
-  ])
+  assert.equal(recovered.previous[0].description, 'Check this topic')
+  assert.deepEqual(recovered.previous[0].sections, [{ title: 'Virtual', summary: 'Range hint' }])
   assert.deepEqual(recovered.positions, [])
 })
 
@@ -291,7 +288,7 @@ test('a previously imported page keeps public pins, private hints and archive fl
     writeFileSync(join(root, path), archived ? '---\narchived: true\n---\n' + body : body)
     const { revision } = await prepareHint(request, path)
     const hints = [{ section: '', text: 'Use this guide' }]
-    if (!archived) hints.push({ section: 'Guide → Topic', text: 'Start here' })
+    if (!archived) hints.push({ section: 'Read me', lines: '5', text: 'Start here' })
     await request({ action: 'shadow-annotate', file: path, revision, hints })
   }
   const db = openStore(join(dir, 'history.db'))
@@ -311,7 +308,7 @@ test('a previously imported page keeps public pins, private hints and archive fl
   assert.match(map, /\[archived\] Use this guide/)
   assert.doesNotMatch(map, /excluded.md/)
   const { revision } = await prepareHint(request, file)
-  await request({ action: 'shadow-write', file, revision, section: 'Guide → Topic', text: 'Newer advice' })
+  await request({ action: 'shadow-write', file, revision, section: 'Read me', lines: '5', text: 'Newer advice' })
   assert.match(run(root, 'map'), /Newer advice/)
   assert.equal(readFileSync(join(root, file), 'utf8'), body)
   assert.equal(readFileSync(join(dir, 'settings.toml'), 'utf8'), settings)
@@ -360,7 +357,7 @@ test('Shadow Docs audits links, fragments and ambiguous paths only in visible so
   assert.equal(existsSync(join(dir, 'documents.db')), false)
 })
 
-test('CLI reflow confirms only the selected paragraph against its prior document and the reviewed revision', async () => {
+test('CLI compares against the prior document without allowing implicit confirmation', async () => {
   const { root, dir, parent, run } = await setup()
   const request = call(root)
   const file = 'docs/a.md'
@@ -371,12 +368,13 @@ test('CLI reflow confirms only the selected paragraph against its prior document
   writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
   writeFileSync(join(root, file), before)
   const inspect = () => request({ action: 'shadow-inspect', file })
-  const title = 'Guide → Setup'
+  const title = 'Procedure'
   for (const section of ['', title])
     await request({
       action: 'shadow-write',
       file,
       section,
+      ...(section ? { lines: '3' } : {}),
       text: 'Check the procedure.',
       revision: (await prepareHint(request, file)).revision,
     })
@@ -386,7 +384,7 @@ test('CLI reflow confirms only the selected paragraph against its prior document
   writeFileSync(previous, before.replace('full', 'wrong'))
   const mismatch = review()
   assert.equal(mismatch.pending[1].change.unavailable, 'baseline mismatch')
-  assert.throws(() => apply(mismatch.revision), /Cannot verify/)
+  assert.throws(() => apply(mismatch.revision), /reflow/)
   writeFileSync(previous, before)
   const preview = review()
   assert.equal(preview.pending[0].change.reflow, undefined)
@@ -398,51 +396,17 @@ test('CLI reflow confirms only the selected paragraph against its prior document
   assert.equal(preview.pending[0].change.tokenChangePercent, 0)
   const automatic = run(root, 'docs', 'review', file).documents[0]
   assert.equal(automatic.revision, preview.revision)
-  assert.equal(automatic.pending[1].checks.wrapping, 'equivalent')
+  assert.equal(automatic.pending[1].checks.text, 'unknown')
   assert.equal(automatic.pending[1].change, undefined)
   assert.throws(() => run(root, 'docs', 'review', '--from', previous), /--from/)
-  assert.throws(() => run(root, 'docs', 'confirm', file, '--from', previous, '--reflow', title), /--revision/)
-  assert.equal(preview.pending[1].change.reflow, true)
-  assert.equal(preview.pending[1].change.tokenEdits, 0)
-  assert.equal(preview.pending[1].previousLines, '2-3')
-  assert.equal(preview.pending[1].candidate, '2-4')
+  assert.equal(preview.pending[1].change.unavailable, 'no single range')
+  assert.equal(preview.pending[1].previousLines, '3-3')
   assert.equal(JSON.stringify(preview).includes('Read the full'), false)
   assert.equal((await inspect()).hints.sections.length, 0)
-  writeFileSync(join(root, file), after.replace('Read', 'Ignore'))
-  assert.throws(() => apply(preview.revision), /No matching revision/)
-  assert.throws(() => apply(review().revision), /Cannot verify/)
-  writeFileSync(join(root, file), after)
-  assert.equal(apply(review().revision).confirmed[0].remaining, 1)
-  assert.deepEqual(review().pending[0].change, preview.pending[0].change)
-  const { hints } = await inspect()
-  assert.equal(hints.sections[0].summary, 'Check the procedure.')
-  assert.equal(hints.reviews[0].title, '')
+  assert.throws(() => apply(preview.revision), /reflow/)
+  assert.equal((await inspect()).revision, preview.revision)
   assert.equal(readFileSync(join(root, file), 'utf8'), after)
   assert.throws(() => run(root, 'docs', 'review', 'before.md', '--from', previous), /visible Shadow Docs/)
-})
-
-test('A filtered reflow preview and confirmation spend the comparison budget on the same section', async () => {
-  const { root, dir, parent, run } = await setup()
-  const request = call(root)
-  const file = 'guide.md'
-  const title = 'Guide → Setup'
-  const previous = join(parent, 'previous.md')
-  const before = '# Guide\n## Setup\nRead ' + 'x'.repeat(200000) + ' before continuing.\n'
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
-  writeFileSync(previous, before)
-  writeFileSync(join(root, file), before)
-  const { revision } = await prepareHint(request, file)
-  await request({
-    action: 'shadow-annotate',
-    file,
-    revision,
-    hints: ['', 'Guide', title].map(section => ({ section, text: 'Check the procedure.' })),
-  })
-  writeFileSync(join(root, file), before.replace(' before', '\nbefore'))
-  const preview = run(root, 'docs', 'review', file, '--from', previous, '--search', 'Setup').documents[0]
-  assert.equal(preview.pending[0].change.reflow, true)
-  const result = run(root, 'docs', 'confirm', file, '--from', previous, '--reflow', title, '--revision', preview.revision)
-  assert.equal(result.confirmed[0].remaining, 2)
 })
 
 test('short address mentions separate incoming hints from target access and generation', async () => {
@@ -463,8 +427,8 @@ test('short address mentions separate incoming hints from target access and gene
     revision: (await prepareHint(request, owner)).revision,
     hints: [
       { section: '', text: 'See 27a2. Version 1.27.3 is unrelated.' },
-      { section: 'Checks', text: 'Open 27a before deleting the copy.' },
-      { section: 'Example', text: 'Error: “27a unavailable”.' },
+      { section: 'Policy', lines: '2', text: 'Open 27a before deleting the copy.' },
+      { section: 'Sample', lines: '4', text: 'Error: “27a unavailable”.' },
     ],
   })
   const bind = async generation => {
@@ -480,7 +444,7 @@ test('short address mentions separate incoming hints from target access and gene
   assert.throws(() => mentions('27.*'), /complete short address/)
   const first = mentions()
   assert.deepEqual(first.target, { path: file, section: 'Recovery', line: 1 })
-  assert.deepEqual(first.candidates.map(row => row.section).sort(), ['Checks', 'Example'])
+  assert.deepEqual(first.candidates.map(row => row.section).sort(), ['Policy', 'Sample'])
   assert.deepEqual(run(root, 'links', file), [])
   assert.deepEqual(run(root, 'docs', 'review').documents, [])
   writeTarget('Intro\n## Recovery\nDelete immediately.')
@@ -489,8 +453,8 @@ test('short address mentions separate incoming hints from target access and gene
   assert.deepEqual(changed.candidates, first.candidates)
   writeOwner('## Checks\nRead the policy.\n## Example\nRevised.')
   const mixed = mentions()
-  assert.equal(mixed.candidates.find(row => row.section === 'Checks').state, 'current')
-  assert.equal(mixed.candidates.find(row => row.section === 'Example').state, 'pending')
+  assert.equal(mixed.candidates.find(row => row.section === 'Policy').state, 'current')
+  assert.equal(mixed.candidates.find(row => row.section === 'Sample').state, 'pending')
   configure('[files]\nalways=["target.md"]')
   const hidden = mentions()
   assert.equal(hidden.target, null)
@@ -535,8 +499,8 @@ test('Pending advice can be found by a symptom, but not after removal or outside
     revision: (await prepareHint(request, file)).revision,
     hints: [
       { section: '', text: 'Archived procedures' },
-      { section: 'Retry', text },
-      { section: 'Other', text: 'An unrelated warning.' },
+      { section: 'Retry case', lines: '2', text },
+      { section: 'Additional', lines: '4', text: 'An unrelated warning.' },
     ],
   })
   assert.deepEqual(search('e[42]'), [])
@@ -547,7 +511,7 @@ test('Pending advice can be found by a symptom, but not after removal or outside
     row.pending.map(p => p.previous),
     [text],
   )
-  assert.equal(search('Retry')[0].pending[0].checks.text, 'changed')
+  assert.equal(search('Retry')[0].pending[0].checks.text, 'unknown')
   assert.equal(search('procedures')[0].pending[0].title, '')
   assert.deepEqual(search('New condition'), [])
   assert.throws(() => search(' '), /nonempty/)
@@ -556,7 +520,7 @@ test('Pending advice can be found by a symptom, but not after removal or outside
   assert.deepEqual(search('e[42]'), [])
   assert.throws(() => run(root, 'docs', 'review', file), /visible/)
   configure('')
-  await request({ action: 'shadow-write', file, section: 'Retry', text: '', revision: (await inspect()).revision })
+  await request({ action: 'shadow-write', file, section: 'Retry case', lines: 'remove', text: '', revision: (await inspect()).revision })
   assert.deepEqual(search('e[42]'), [])
 })
 
@@ -577,7 +541,14 @@ test('Shadow Docs review confirms selected pending entries per file with one nav
       revision: (await prepareHint(req, path)).revision,
     })
   }
-  await req({ action: 'shadow-write', file, section: 'Topic', text: 'Old section', revision: (await prepareHint(req, file)).revision })
+  await req({
+    action: 'shadow-write',
+    file,
+    section: 'Details',
+    lines: '1-2',
+    text: 'Old section',
+    revision: (await prepareHint(req, file)).revision,
+  })
   await req({ action: 'shadow-pin', file, section: 'Passage', lines: '2', text: '', revision: (await prepareHint(req, file)).revision })
   for (const path of [file, other]) writeFileSync(join(root, path), '## Topic\nNew text')
   const review = () => run(root, 'docs', 'review').documents
@@ -602,7 +573,7 @@ test('Shadow Docs review confirms selected pending entries per file with one nav
   assert.match(changed.conflicts[0].reason, /Settings changed/)
   assert.equal((await inspect()).revision, a.revision)
   writeFileSync(join(dir, 'settings.toml'), settings)
-  const section = { title: 'Topic', summary: 'Now current' }
+  const section = { title: 'Details', lines: '1-2', summary: 'Now current' }
   const pin = { title: 'Passage', summary: '' }
   assert.throws(() => apply([{ path: file, revision: a.revision, sections: [section, pin] }]))
   assert.equal((await inspect()).revision, a.revision)
@@ -643,7 +614,7 @@ test('batch confirmation keeps a concurrent edit pending across 98 files', async
       revision: (await prepareHint(request, file)).revision,
       hints: [
         { section: '', text: 'Read first' },
-        { section: 'Book → Start', text: 'Check setup' },
+        { section: 'Setup', lines: '3', text: 'Check setup' },
       ],
     })
   }
@@ -652,13 +623,13 @@ test('batch confirmation keeps a concurrent edit pending across 98 files', async
     const file = join(root, path)
     const text = readFileSync(file, 'utf8')
     assert.equal(text, source)
-    writeFileSync(file, text + 'More\n')
+    writeFileSync(file, text.replace('Text', 'More'))
   }
   const batch = run(root, 'docs', 'review').documents.map(({ path, revision }) => ({
     path,
     revision,
     description: 'Checked',
-    sections: [{ title: 'Book → Start', summary: 'Checked setup' }],
+    sections: [{ title: 'Setup', lines: '3', summary: 'Checked setup' }],
   }))
   assert.equal(batch.length, 98)
   writeFileSync(join(root, paths[12]), 'External change')

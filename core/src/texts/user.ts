@@ -2,7 +2,7 @@ const lookup =
   'Before starting from scratch, check the map for a relevant explanation or a known trap. Verify that it still applies to this task.'
 const author = `Keeping Shift records current is your responsibility. Within your role, decide what to update and when. Make routine updates without asking the user unless explicit approval is required.
 
-As soon as you verify a useful finding, improve the closest existing document or note. Say when it applies and how to check it. Leave a correct, easy-to-find answer alone. If the answer depends on several passages, check whether the next reader could tell that they apply together.`
+Give the next reader information when it helps them decide what to do next. As soon as you verify a useful finding, improve the closest existing document or note. Say when it applies and how to check it. Leave a correct, easy-to-find answer alone. If the answer depends on several passages, check whether the next reader could tell that they apply together.`
 const report = 'Tell the main agent what you found, where it applies, how to check it and what needs updating.'
 
 function rules(body: string) {

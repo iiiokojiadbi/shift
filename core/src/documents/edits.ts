@@ -84,7 +84,6 @@ export async function currentHints(project: Project, file: string, text: string)
 export type HintEdit = { section?: string; lines?: string; replacement: string }
 type NavigationChange = {
   revision: string
-  selection?: string[] | null
   pin?: boolean
   hints: HintEdit[]
 }
@@ -93,37 +92,26 @@ type InspectOptions = { sections?: string[]; details?: boolean; prepare?: boolea
 type ShadowTarget = { label: string; inspect?: InspectOptions; change?: NavigationChange }
 type Saved = { revision: string; previous: string; stamp: string; hints: ShadowHints }
 
-function navigationRequest(file: string, { text, revision, hints }: Inspection, change: NavigationChange) {
+function navigationRequest(file: string, { revision }: Inspection, change: NavigationChange) {
   const prepared = change.revision.startsWith('h-')
   if (!prepared && change.revision !== revision) throw Error(DOCUMENT_CONFLICT)
   if (!prepared && (change.pin || change.hints.some(h => h.replacement.trim() || (h.lines && h.lines !== 'remove'))))
     throw Error(
       'Use shift_record(action="prepare", path) for a description. Add sections for specific passages or full=true for the whole file.',
     )
-  const mode = shadowMode(file)
-  const outline = shadowHeadings(text, mode)
   const edits = change.hints.map(({ section, lines, replacement }) => {
-    if (section !== undefined && !section.trim()) throw Error('Name a section.')
-    // A removed or renamed heading no longer resolves, but its exact pending hint can still be cleared.
-    const pending = hints.reviews?.find(row => row.title === section)
-    const clear = !replacement.trim() && pending && !pending.virtual
-    const title = section === undefined ? '' : lines || clear ? section : shadowHeading(text, section, mode, outline).address
-    if (pending && !lines && !clear && (pending.virtual || title !== section))
-      throw Error('Use the current full heading path or specify the current lines for a virtual section.')
-    return { section: title, lines, text: replacement }
+    if (section !== undefined && (!section.trim() || !lines))
+      throw Error('Use a file description. To name a passage, include a unique title and lines.')
+    return { section: section ?? '', lines, text: replacement }
   })
-  const selection = change.selection?.map(name =>
-    hints.sections.some(row => row.first !== undefined && row.title === name) ? name : shadowHeading(text, name, mode, outline).address,
-  )
   const request = {
-    action: change.selection !== undefined ? 'shadow-select' : change.pin ? 'shadow-pin' : 'shadow-annotate',
-    selection: selection ? [...new Set(selection)] : null,
+    action: change.pin ? 'shadow-pin' : 'shadow-annotate',
     file,
     revision: change.revision,
-    ...(change.pin ? edits[0] : change.selection === undefined ? { hints: edits } : {}),
+    ...(change.pin ? edits[0] : { hints: edits }),
   }
 
-  return { request, focus: selection ?? edits.map(edit => edit.section).filter(Boolean) }
+  return { request, focus: edits.map(edit => edit.section).filter(Boolean) }
 }
 
 export async function shadowRecord(
@@ -361,7 +349,6 @@ function inspectionReport(
       pins: hints.sections.filter(row => row.pin).length,
       review: reviews.size,
     },
-    ...(!focused && hints.selection ? { selective: hints.selection } : {}),
     sections: [...Array.from(titles, report), ...missing],
     ...(!focused && options.details && previous?.length ? { unverified: previous } : {}),
   })

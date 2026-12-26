@@ -55,7 +55,7 @@ test('the sidebar toggle stays reachable while scrolling documents and ideas', a
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md', prepare: true })).prepared
-  await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Guide', text: 'Note' })
+  await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Introduction', lines: '1', text: 'Note' })
   await page.goto(url)
   await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: 'guide.md', exact: true }).click()

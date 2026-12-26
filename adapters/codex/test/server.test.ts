@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { BOARD, LETTER } from '../../../core/test/data'
-import { writeFixture } from '../../../core/test/project-fixture'
+import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { deferred, fields, type Packet, Requests, textInput } from '../protocol'
@@ -35,14 +35,16 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
         writeFixture(join(records, 'board'), BOARD),
         writeFixture(join(records, 'map'), '# Shift\n\nKeep lessons here.\n'),
         writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
-        writeFixture(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## First section\n'),
+        writeFixture(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## Original heading\n'),
       ])
+      await describeFixture(project, 'docs/guide.md', 'First section')
       const checkLongMap = scenario === 'continue'
       if (checkLongMap) {
         await writeFixture(join(records, 'workspace-id'), crypto.randomUUID())
         await writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
-        const topics = Array.from({ length: 350 }, (_, i) => '## Topic ' + i + ' — Unicode navigation 🗺️ for a long document')
-        await writeFixture(join(project, 'docs', 'manual.md'), ['# Reference', ...topics].join('\n'))
+        // Exercise a large delivered map with real file rows, including multibyte paths.
+        for (let i = 0; i < 350; i++)
+          await writeFixture(join(project, 'docs', 'Topic ' + i + ' — Unicode navigation 🗺️ for a long document.md'), '# Reference')
       }
       const inputs: string[] = []
       const received = deferred<void>()
@@ -145,7 +147,8 @@ trust_level = "trusted"
             throw new Error(`No shift: ${inputs.length} requests; ${messages.join('\n').slice(-1600)}; ${errors.join('').slice(-600)}`)
           }),
         ])
-        await writeFixture(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## Revised section\n')
+        await writeFixture(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## Revised heading\n')
+        await describeFixture(project, 'docs/guide.md', 'Revised section')
         const ownerInput = { threadId, input: [textInput('Owner follow-up.')] }
         let owner: ReturnType<typeof rpc.call> | undefined
         if (scenario === 'continue with steering')

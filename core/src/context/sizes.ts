@@ -1,6 +1,6 @@
 import { alwaysPath } from '../documents/access'
 import { shadowChecks } from '../documents/checks'
-import { mapBounds, mapParts } from '../documents/map-format'
+import { mapBounds, mapParts, startupPins } from '../documents/map-format'
 import { type ShadowPresentation } from '../documents/map-render'
 import { readMapped } from '../documents/read'
 import { type ShadowIndex } from '../documents/scan'
@@ -217,7 +217,12 @@ export async function contextSizes(
           available.push({ kind: 'file', path: name, target: 'document', size: row.sizes?.file, text: row.sizes ? undefined : row.text })
         else available.push({ kind: 'unavailable', path: name })
       }
-    for (const [name, entry] of mapParts(text).entries) {
+    const { entries } = mapParts(text)
+    for (const pin of startupPins(lines, start, end)) {
+      const entry = entries.get(pin.path)
+      entries.set(pin.path, entry ? entry + '\n' + pin.text : pin.text)
+    }
+    for (const [name, entry] of entries) {
       const hint: Source = { kind: 'file', path: name, text: entry }
       hints.push(hint)
       if (name === LETTER) continue

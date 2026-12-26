@@ -6,7 +6,6 @@ import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '.
 import { sessionSnapshot } from '../core/src/context/session'
 import { contextSizes } from '../core/src/context/sizes'
 import { workerAccess } from '../core/src/documents/access'
-import { addressTargets } from '../core/src/documents/addresses'
 import { presentedMap } from '../core/src/documents/map-render'
 import { archivedKnowledge } from '../core/src/documents/read'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
@@ -86,12 +85,7 @@ const disk = {
     return runArchive(process.execPath, bin, dirname(bin), root, request)
   },
 }
-export async function docsReview(
-  project: Project,
-  selection?: unknown,
-  document?: { path: string; text?: string; section?: string },
-  query?: string,
-) {
+export async function docsReview(project: Project, selection?: unknown, document?: { path: string; text?: string }, query?: string) {
   if (!project.settings.docs.sources.length) throw Error('Select Shadow Docs first.')
   const visible = await shadowIndex(project, undefined, 'stamps')
   if (document && !Object.hasOwn(visible, document.path)) throw Error('Choose a visible Shadow Docs path.')
@@ -105,7 +99,6 @@ export async function docsReview(
     paths,
     selection,
     query,
-    section: document?.section,
     files: document?.text !== undefined ? { [document.path]: document.text } : undefined,
     expected: { settings: project.settingsText ?? undefined },
   })
@@ -153,22 +146,22 @@ async function navigationMap(project: Project, text: string | null, role?: 'main
   const { snapshot, assets } = project.settings.docs.sources.length ? await shadowInventory(project) : {}
   const allowed = role === 'worker' ? workerAccess(project) : undefined
   const related: RelatedRows = {}
-  const linkOwners = new Map<number, string>()
-  const { text: map, presentation } = await presentedMap(project, text, {
+  const { text: map } = await presentedMap(project, text, {
     allowed,
     session: !!role,
     snapshot,
     assets,
     arrow(index, link) {
-      related[index] = { path: link.file, section: link.topic }
-      if (role && link.section) linkOwners.set(index, link.section)
+      related[index] = link.document.startsWith(KNOWLEDGE + '/')
+        ? { path: link.file, section: link.topic }
+        : { path: link.document, section: link.section, link: link.id }
     },
   })
   if (role && snapshot)
     return {
       map,
       related,
-      targets: await sessionTargets(map, snapshot, ids => addressTargets(project, ids, true), presentation?.plan.folded, linkOwners),
+      targets: sessionTargets(map, snapshot),
     }
   return { map, related, labels: snapshot ? mapLabels(map, snapshot, related) : undefined }
 }
@@ -206,7 +199,7 @@ export async function readableMap(project: Project, fullHeadings = false) {
   return mapLinks(map, fullHeadings ? {} : (labels ?? {}), related)
     .map((row, i) => {
       const target = related?.[i]
-      if (target) return row.line.replace(/↳ .*$/, () => '↳ ' + knowledgeLabel(target.path) + ' → ' + target.section)
+      if (target && !target.link) return row.line.replace(/↳ .*$/, () => '↳ ' + knowledgeLabel(target.path) + ' → ' + target.section)
       if (!row.knowledge || !row.path || row.section) return row.line
       return row.line.replace(row.path, () => knowledgeLabel(row.path!))
     })
