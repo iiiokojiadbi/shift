@@ -34,7 +34,7 @@
     "types:codex": "tsc -p adapters/codex",
     "shift:sizes": "bun scripts/shift-sizes.ts",
     "test:archive": "bun test --isolate --timeout 60000 storage/test/*.test.mjs",
-    "test:workspace": "bun run build:workspace && bun run suite:workspace",
+    "test:workspace": "bun run build:workspace && bun run test:links && bun run suite:workspace",
     "setup:types": "bun run build && bun scripts/host-types.ts",
     "suite:npm": "bun test --isolate adapters/npm/test",
     "suite:claude-code": "claude plugin test dist/plugin",

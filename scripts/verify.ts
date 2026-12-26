@@ -17,7 +17,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { command, covers, full, type Job, manifests, plan, suites, withoutVersion } from './check-plan'
+import { command, covers, full, inputGroup, type Job, manifests, plan, suites, withoutVersion } from './check-plan'
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 << 20 })
 const paths = (...args: string[]) =>
@@ -32,10 +32,13 @@ const extra = () =>
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 function changes(staged: boolean) {
-  const files = paths('diff', '--no-renames', '--name-only', '-z', ...(staged ? ['--cached'] : []), 'HEAD')
-  if (!staged) files.push(...extra())
-  return [...new Set(files)].map(path => {
-    if (!manifests.includes(path) && path !== 'core/src/texts/user.ts') return { path }
+  // With renames disabled, each status has one path and a move includes a deletion.
+  const diff = paths('diff', '--no-renames', '--name-status', '-z', ...(staged ? ['--cached'] : []), 'HEAD')
+  const files = new Map<string, string>()
+  for (let i = 0; i < diff.length; i += 2) files.set(diff[i + 1]!, diff[i]!)
+  if (!staged) for (const path of extra()) if (!files.has(path)) files.set(path, 'A')
+  return Array.from(files, ([path, status]) => {
+    if (!manifests.includes(path) && path !== 'core/src/texts/user.ts') return { path, removed: status === 'D' }
     const after = existsSync(path) ? readFileSync(path, 'utf8') : undefined
     const before = git('ls-tree', 'HEAD', '--', path) ? git('show', 'HEAD:' + path) : undefined
     return { path, before, after }
@@ -48,6 +51,7 @@ export function inputs(files: string[], versions: string[]) {
   const version = versions[0]!
   if (!version || !versions.every(v => v === version)) throw Error('Align all three release versions before verification.')
   const source = createHash('sha256')
+  const groups = new Map<Job, ReturnType<typeof createHash>>()
   const metadata: string[] = []
   for (const path of files.sort()) {
     const info = lstatSync(path, { throwIfNoEntry: false })
@@ -59,9 +63,18 @@ export function inputs(files: string[], versions: string[]) {
       if (path === 'CHANGELOG.md') continue
       bytes = Buffer.from(withoutVersion(bytes.toString(), version))
     }
-    source.update(JSON.stringify([path, info.mode & 0o100, bytes.length])).update(bytes)
+    // A new, removed or renamed file can change discovery or break a link.
+    // Keep the entire inventory shared, even for a suite-local test.
+    const group = inputGroup(path)
+    source.update(JSON.stringify([path, info.mode & 0o100, group]))
+    if (group) {
+      const hash = groups.get(group) ?? createHash('sha256')
+      hash.update(JSON.stringify([path, bytes.length])).update(bytes)
+      groups.set(group, hash)
+    } else source.update(JSON.stringify(bytes.length)).update(bytes)
   }
-  return { source: source.digest('hex'), metadata: digest(metadata) }
+  const scoped = Object.fromEntries(Array.from(groups, ([name, hash]) => [name, hash.digest('hex')]))
+  return { source: source.digest('hex'), metadata: digest(metadata), scoped }
 }
 
 function identity(file: string) {
@@ -121,10 +134,14 @@ function snapshot() {
 
 type Snapshot = ReturnType<typeof snapshot>
 export function key(job: Job, state: Snapshot) {
+  const group = job === 'wording' ? 'suite:core' : job === 'decisions' ? 'suite:workspace' : job
+  const local =
+    job === 'check' || job === 'typecheck' ? Object.entries(state.scoped).filter(([name]) => name !== 'test:links') : state.scoped[group]
   return digest([
     job,
     command(job),
     state.source,
+    local,
     state.runtime,
     state.dependencies,
     job === 'suite:workspace' || job === 'decisions' ? state.browser : null,
@@ -208,23 +225,14 @@ export async function verify(mode: 'changes' | 'staged' | 'full' | 'tests' | 're
     }
   }
   async function serialChecks() {
-    for (const job of [
-      'test:links',
-      'suite:core',
-      'test:archive',
-      'suite:claude-code',
-      'suite:npm',
-      'wording',
-      'documentation',
-      'decisions',
-    ] as const)
+    for (const job of ['test:links', 'suite:core', 'test:archive', 'suite:claude-code', 'suite:npm', 'wording', 'decisions'] as const)
       await execute(job)
   }
   try {
     await execute('check')
     await execute('typecheck')
     if (!pending.has('check') && [...pending].some(j => j !== 'typecheck')) {
-      const guideOnly = [...pending].every(j => j === 'test:links' || j === 'documentation' || j === 'wording')
+      const guideOnly = [...pending].every(j => j === 'test:links' || j === 'wording')
       await run(['run', guideOnly ? 'build:guide' : 'build'])
     }
     const runs = await Promise.allSettled([execute('suite:codex'), execute('suite:workspace'), serialChecks()])

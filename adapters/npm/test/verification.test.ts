@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { covers, full, manifests, plan } from '../../../scripts/check-plan'
+import { covers, full, inputGroup, manifests, plan } from '../../../scripts/check-plan'
 import { complete, key } from '../../../scripts/verify'
 import { cleanup, isolateGit, scratch } from './scratch'
 
@@ -18,7 +18,7 @@ test('a literal change is local, but changing a recipient or inserting a value c
   expect(select('const author = `Check ${name}.`\nconst main = author')).toEqual(full)
   expect(plan([{ path: 'adapters/codex/session.ts' }]).jobs).toEqual(['check', 'typecheck', 'suite:codex'])
   expect(plan([{ path: 'adapters/npm/omp.ts' }]).jobs).toEqual(['check', 'typecheck', 'suite:npm'])
-  expect(plan([{ path: 'docs/records.md' }]).jobs).toEqual(['test:links', 'documentation'])
+  expect(plan([{ path: 'docs/records.md' }]).jobs).toEqual(['test:links'])
   expect(plan([{ path: 'CHANGELOG.md' }]).jobs).toEqual(['check', 'validate:plugin', 'test:links'])
   expect(plan([{ path: 'docs/map.md' }, { path: 'workspace/web/ui.js' }]).jobs).toContain('test:links')
   for (const shared of [
@@ -35,7 +35,7 @@ test('a literal change is local, but changing a recipient or inserting a value c
 })
 
 test('test reuse requires a complete run and the right coverage, environment and dependencies', () => {
-  const state = { source: 'a', metadata: 'b', runtime: 'r', dependencies: 'd', browser: 'c' }
+  const state = { source: 'a', scoped: {}, metadata: 'b', runtime: 'r', dependencies: 'd', browser: 'c' }
   for (const field of ['source', 'runtime', 'dependencies', 'browser'])
     expect(key('suite:workspace', state)).not.toBe(key('suite:workspace', { ...state, [field]: 'new' }))
   expect(key('test:links', state)).not.toBe(key('test:links', { ...state, metadata: 'new' }))
@@ -157,3 +157,83 @@ test('a failed run keeps only completed checks for an unchanged snapshot', async
   setup(changed)
   expect(pending()).toEqual(full.map(name => 'Run ' + name))
 }, 30000)
+
+test('a corrected npm test and manual keep independent passes after a shared change', async () => {
+  const { run, write } = await fixture()
+  const check = (mode: string, ...args: string[]) => run(process.execPath, 'scripts/verify.ts', mode, ...args)
+  const pending = (report: string): string[] => report.match(/^Run [^ ]+/gm) ?? []
+  const testFile = 'adapters/npm/test/sample.test.ts'
+  const manual = 'docs/example.md'
+  write(
+    'scripts/job.ts',
+    `console.log('2 pass')
+    if (process.argv[2] === 'suite:npm' && (await Bun.file('${testFile}').text()) === 'wrong') process.exit(1)`,
+  )
+  write(testFile, 'wrong')
+  write(manual, '# First')
+  write('core/src/shared.ts', 'before')
+  run('git', 'add', '.')
+  run('git', '-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit', '-qm', 'base')
+  write('core/src/shared.ts', 'after')
+  run('git', 'add', '.')
+  expect(() => check('--full')).toThrow('Failed: bun run suite:npm')
+  expect(pending(check('--full', '--plan'))).toEqual(['Run suite:npm', 'Run validate:plugin'])
+  write(testFile, 'correct')
+  write(manual, '# Second')
+  run('git', 'add', '.')
+  const expected = ['Run check', 'Run typecheck', 'Run test:links', 'Run suite:npm', 'Run validate:plugin']
+  expect(pending(check('--staged', '--plan'))).toEqual(expected)
+  const releasePlan = () => run(process.execPath, '-e', 'import {verify} from "./scripts/verify"; await verify("release",true)')
+  expect(pending(releasePlan())).toEqual(expected)
+  expect(pending(check('--full'))).toEqual(expected)
+  expect(pending(releasePlan())).toEqual([])
+  write(manual, '# Third')
+  expect(pending(check('--full', '--plan'))).toEqual(['Run test:links'])
+  write(manual, '# Second')
+  write('adapters/npm/test/shared.ts', 'new fixture')
+  expect(pending(releasePlan())).toEqual(full.map(job => 'Run ' + job))
+  expect(pending(check('--staged', '--plan'))).toEqual([])
+}, 30000)
+
+test('renaming a test checks implementation map links in the staged plan', async () => {
+  const { run, write } = await fixture()
+  const original = 'workspace/test/browser/history.test.mjs'
+  write(original, '// referenced by the implementation map')
+  run('git', 'add', '.')
+  run('git', '-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit', '-qm', 'base')
+  const plan = () => run(process.execPath, 'scripts/verify.ts', '--staged', '--plan')
+  write(original, '// revised expectation')
+  run('git', 'add', '.')
+  expect(plan()).not.toContain('Run test:links')
+  run('git', 'mv', original, 'workspace/test/browser/session.test.mjs')
+  const renamed = plan()
+  expect(renamed).toContain('Run suite:workspace')
+  expect(renamed).toContain('Run test:links')
+})
+
+test('a test body invalidates its suite, focused checks and build checks while helper files stay shared', () => {
+  const state = { source: 'a', scoped: {}, metadata: 'b', runtime: 'r', dependencies: 'd', browser: 'c' }
+  const jobs = [...full, 'wording', 'decisions'] as const
+  for (const [path, suite, ...focused] of [
+    ['adapters/npm/test/working-records.test.ts', 'suite:npm'],
+    ['adapters/codex/test/native.test.ts', 'suite:codex'],
+    ['core/test/tools.test.ts', 'suite:core', 'wording'],
+    ['workspace/test/web.test.ts', 'suite:workspace', 'decisions'],
+    ['workspace/test/browser/decisions.test.mjs', 'suite:workspace', 'decisions'],
+    ['storage/test/archive.test.mjs', 'test:archive'],
+  ] as const) {
+    expect(inputGroup(path)).toBe(suite)
+    const changed = { ...state, scoped: { [suite]: 'new' } }
+    expect(jobs.filter(job => key(job, state) !== key(job, changed))).toEqual(['check', 'typecheck', suite, ...focused])
+  }
+  for (const path of [
+    'adapters/npm/test/native-history.ts',
+    'adapters/npm/test/scratch.ts',
+    'core/test/data.ts',
+    'workspace/test/browser/fixture.mjs',
+    'docs/upgrade.md',
+    'docs/knowledge.md',
+    'other/test/new.test.ts',
+  ])
+    expect(inputGroup(path)).toBeUndefined()
+})

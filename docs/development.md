@@ -91,6 +91,10 @@ Run `bun run verify --plan` to see which checks apply. Stage new documents befor
 
 Development, commit and release share local results under the Git common directory in `shift-checks/`. Linked worktrees can reuse them. An independent clone starts fresh. Each result covers a command, source and test inputs, dependency installation and runtime. The browser executable matters for browser tests. If a command fails, the next run reuses completed checks on matching inputs. Failed, interrupted, skipped and unstarted checks still need to pass. A changed input during verification invalidates all new results from that run. An explicit `bun run test` always runs fresh, and external tarball probes never supply source results.
 
+For example, after the npm suite fails, correcting an assertion in an existing npm test invalidates that suite, lint and build checks, and type checks. Editing an ordinary manual also reruns the documentation checks. Other successful suites can carry over. Use `bun run verify --full --plan` to see which results still apply.
+
+The [planner](../scripts/check-plan.ts) assigns ordinary manuals and standalone test files to their consumers. Keep fixtures shared across suites outside those file groups. When a test or build starts reading a manual as input, declare it shared alongside `docs/upgrade.md` and `docs/knowledge.md`. Shared code, helpers, new paths and removals invalidate the common input snapshot.
+
 When all suites are needed, the workspace and app server suites run alongside a third group that runs the core, archive, plugin and npm suites in sequence. Standalone `test:*` commands prepare their own inputs. Wait for the current checks to finish before replacing `dist/plugin/` with another build.
 
 ## Tests
@@ -101,7 +105,7 @@ A Git hook can point a temporary project's Git commands at the checkout being co
 
 The [link check](../scripts/document-links.test.mjs) runs as `bun run test:links`. It checks local Markdown links from the manuals, repository guide, READMEs and changelog against tracked pages and their headings. A change to release metadata invalidates that result independently of the browser tests.
 
-The [contents list check](../workspace/test/documentation.test.mjs) reads `AGENTS.md` and the working copies of Markdown files tracked by Git under `docs/`. Stage new documentation before running the check. Untracked notes stay out of assertion reports.
+The same command checks contents lists in `AGENTS.md` and tracked Markdown files under `docs/`, plus the implementation map's paths to code and tests. Deleting or moving a file selects this check even if the manuals have not changed. Stage new documentation before running the check. Untracked notes stay out of assertion reports. The standalone `bun run test:workspace` command also runs these checks.
 
 - **Workspace** — Set `SHIFT_TEST_BROWSER` to the path of a local Chromium executable and run `bun run test:workspace` for the CLI, HTTP, Markdown and browser checks. Without that variable the browser cases skip. The [browser tests](../workspace/test/browser/) share a fixture that starts a fresh Chromium process, project, catalog and loopback server for each test. Bun uses local durations in `.workspace-timings.json` to schedule slower files first. This keeps a stalled browser from blocking later cases. The drag test checks that filters and unrelated cards stay mounted through a move and an external edit.
 - **Core** — `core/test/*.test.ts` uses the in-memory store in `memory.ts` and records from `data.ts` and `fixtures.ts`. `archive-fixture.ts` stands in for the native archive. Test behavior through the module's interface. The [dependency check](../core/test/dependencies.test.ts) rejects runtime import cycles across shared code, host wiring and storage. The [planner](../scripts/check-plan.ts) selects suites and the [runner](../scripts/verify.ts) tracks reusable results.

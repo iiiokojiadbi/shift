@@ -17,12 +17,26 @@ export const suites = [
 ] as const
 export const full = ['check', 'typecheck', ...suites, 'validate:plugin'] as const
 const focused = {
-  documentation: ['workspace/test/documentation.test.mjs'],
   wording: ['core/test/tools.test.ts'],
   decisions: ['workspace/test/browser/decisions.test.mjs'],
 }
 export type Job = (typeof full)[number] | keyof typeof focused
-type Change = { path: string; before?: string; after?: string }
+type Change = { path: string; removed?: boolean; before?: string; after?: string }
+
+function manual(path: string) {
+  return path.startsWith('docs/') && path.endsWith('.md') && path !== 'docs/upgrade.md' && path !== 'docs/knowledge.md'
+}
+
+// Only the contents of standalone tests and ordinary manuals have a single
+// consumer. Helpers, packaged tests and executable examples remain shared.
+export function inputGroup(path: string): Job | undefined {
+  if (manual(path)) return 'test:links'
+  if (/^core\/test\/[^/]+\.test\.ts$/.test(path)) return 'suite:core'
+  if (/^adapters\/npm\/test\/[^/]+\.test\.ts$/.test(path)) return 'suite:npm'
+  if (/^adapters\/codex\/test\/[^/]+\.test\.ts$/.test(path)) return 'suite:codex'
+  if (/^storage\/test\/[^/]+\.test\.mjs$/.test(path)) return 'test:archive'
+  if (/^workspace\/test\/(browser\/)?[^/]+\.test\.mjs$/.test(path) || path === 'workspace/test/web.test.ts') return 'suite:workspace'
+}
 
 // Ignore just the synchronized top-level version line. Keep other fields and formatting as inputs.
 export function withoutVersion(text: string, version: string) {
@@ -59,11 +73,8 @@ export function plan(changes: Change[]) {
       }
       if (!before || !after || withoutVersion(before, JSON.parse(before).version) !== withoutVersion(after, JSON.parse(after).version))
         return { jobs: full, reason: path + ' changed beyond the version' }
-    } else if (
-      path === 'AGENTS.md' ||
-      (path.startsWith('docs/') && path.endsWith('.md') && path !== 'docs/upgrade.md' && path !== 'docs/knowledge.md')
-    ) {
-      add('test:links', 'documentation')
+    } else if (path === 'AGENTS.md' || manual(path)) {
+      add('test:links')
     } else if (
       path === 'core/test/tools.test.ts' ||
       (path === 'core/src/texts/user.ts' && before && after && wordingShape(before) === wordingShape(after))
@@ -88,20 +99,19 @@ export function plan(changes: Change[]) {
       return { jobs: full, reason: 'shared or unclassified input ' + path }
     }
   }
-  if (jobs.has('suite:workspace')) {
-    jobs.delete('documentation')
-    jobs.delete('decisions')
-  }
+  // Moving or deleting a source can break a link even when no manual changed.
+  if (changes.some(change => change.removed)) add('test:links')
+  if (jobs.has('suite:workspace')) jobs.delete('decisions')
   return { jobs: [...jobs], reason: changes.length ? 'changed paths ' + changes.map(c => c.path).join(', ') : 'no changes' }
 }
 
 export function command(job: Job) {
-  if (job === 'documentation' || job === 'wording' || job === 'decisions') return ['test', '--isolate', ...focused[job]]
+  if (job === 'wording' || job === 'decisions') return ['test', '--isolate', ...focused[job]]
   return ['run', job]
 }
 
 export function covers(job: Job, passed: Set<Job>) {
   if (passed.has(job)) return true
   if (job === 'wording') return passed.has('suite:core')
-  return (job === 'documentation' || job === 'decisions') && passed.has('suite:workspace')
+  return job === 'decisions' && passed.has('suite:workspace')
 }
