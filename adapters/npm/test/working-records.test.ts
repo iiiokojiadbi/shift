@@ -285,6 +285,87 @@ test('line edits use the observed revision, return a receipt and validate the co
   expect(await edit(root, read, 'other')).toContain('Record missing')
 }, 15000)
 
+test('short record revisions round-trip through reads, writes and batches without changing the archive', async () => {
+  const root = await scratch('short-revisions')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  let revision = ''
+  for (let i = 1; i <= 12; i++) {
+    const saved = native.query<{ board: { revision: string } }>(root, {
+      action: 'working-write',
+      changes: { board: { revision, text: BOARD.replace('none', 'Task ' + i) } },
+    })
+    revision = saved.board.revision
+  }
+  expect(revision).toBe('r-000000000000000c')
+  const letter = { name: 'letter', revision: 'new', lines: 'all', replacement: LETTER }
+  expect(await edit(root, { action: 'replace', ...letter })).toBe('letter r-d')
+  const board = { name: 'board', revision: 'r-c', lines: '4', replacement: 'Updated' }
+  expect(await edit(root, { action: 'list' })).toContain('board r-c\nletter r-d')
+  expect(await edit(root, { action: 'list', name: 'letter' })).toBe('letter r-d')
+  const reads = [
+    { name: 'board', numbered: true },
+    { name: 'letter', section: 'Next' },
+  ]
+  const before = await edit(root, { reads })
+  expect(before).toContain('r-c\n1 | ## Goal')
+  expect(before).toContain('r-d\n## Next')
+
+  const typo = { ...letter, revision: 'r-0000000000000000d', replacement: LETTER.replace('fixing tests', 'Changed') }
+  await expect(edit(root, { action: 'replace', ...typo })).rejects.toThrow(/Invalid record revision.*shift_read.*letter/)
+  await expect(edit(root, { action: 'replace', ...board, revision: 'r-0000000000000000c' })).rejects.toThrow('Invalid record revision')
+  expect(await edit(root, { reads })).toBe(before)
+  const result = await edit(root, { action: 'replace', targets: [typo, board] })
+  expect(result).toContain('1 updated, 1 failed')
+  expect(result).toMatch(/ERROR \[1\] letter: .*Invalid record revision/)
+  expect(result).toContain('board r-e')
+  expect(await edit(root, { name: 'letter' })).toBe('r-d\n' + LETTER)
+  for (const stale of ['r-c', revision]) {
+    await expect(edit(root, { action: 'replace', ...board, revision: stale })).rejects.toThrow('Record changed')
+  }
+  expect(await edit(root, { action: 'replace', ...typo, revision: 'r-000000000000000d' })).toBe('letter r-f')
+  const records = await (await project(root)).working!.all()
+  expect(records.board).toMatchObject({ revision: 'r-000000000000000e', text: BOARD.replace('none', 'Updated') })
+  expect(records.letter).toMatchObject({ revision: 'r-000000000000000f', text: typo.replacement })
+}, 15000)
+
+test('drafts keep their own base revision and original path across edits', async () => {
+  const root = await scratch('draft-revisions')
+  await begin(root)
+  const name = 'experience:edits'
+  const draft = async () => JSON.parse(await edit(root, { action: 'checkout', name }))
+  const list = async () => JSON.parse(await edit(root, { action: 'drafts', name }))
+  const first = await draft()
+  expect(await list()).toEqual({ new: first.path })
+  await writeFile(first.path, EXPERIENCE_EDITS)
+  await edit(root, { action: 'apply', name, revision: 'new' })
+  const old = await draft()
+  expect(old.revision).toMatch(/^r-[1-9a-f][0-9a-f]*$/)
+  await writeFile(old.path, EXPERIENCE_EDITS + '\n')
+  const saved = await edit(root, { action: 'replace', name, revision: old.revision, find: 'twice', replacement: 'again' })
+  const current = await draft()
+  expect(saved).toStartWith(name + ' ' + current.revision)
+  expect(await list()).toEqual({ [old.revision]: old.path, [current.revision]: current.path })
+  const recovery = old.path.replace(/\.md$/, '.recovery-' + crypto.randomUUID() + '.md')
+  await writeFile(recovery, 'Interrupted cleanup')
+  const listing = await list()
+  const key = Object.keys(listing).find(base => base.includes('.recovery-'))!
+  expect(listing[key]).toBe(recovery)
+  await expect(edit(root, { action: 'discard', name, revision: key })).rejects.toThrow('Invalid draft revision')
+  for (const action of ['apply', 'discard']) {
+    await expect(edit(root, { action, name, revision: 'r-0d' })).rejects.toThrow(/Invalid draft revision.*drafts/)
+  }
+  await expect(edit(root, { action: 'apply', name, revision: old.revision })).rejects.toThrow('changed')
+  await edit(root, { action: 'discard', name, revision: old.revision })
+  expect(await list()).toEqual({ [current.revision]: current.path, [key]: recovery })
+  await edit(root, { action: 'apply', name, revision: current.revision })
+  expect(await list()).toEqual({ [key]: recovery })
+  expect(await readFile(recovery, 'utf8')).toBe('Interrupted cleanup')
+  await expect(edit(root, { action: 'delete', name, revision: old.revision })).rejects.toThrow('changed')
+  await edit(root, { action: 'delete', name, revision: current.revision })
+  expect(await edit(root, { action: 'list', name })).toBe(name + ' new')
+}, 15000)
+
 test('a start keeps the private records out of git even when the settings file is already there', async () => {
   const root = await scratch('start-git')
   execFileSync('git', ['init', '-q', root])
@@ -792,7 +873,8 @@ test('standalone workers edit only shared records and mapped documents at their 
     return done.result
   }
   const revision = (await run(create)).split(/\s+/)[1]
-  expect(revision).toMatch(/^r-/)
+  expect(revision).toMatch(/^r-[1-9a-f][0-9a-f]*$/)
+  expect(await run({ name, numbered: true }, read)).toStartWith(revision + '\n')
   expect((await readWorkerContext(await worker(), watch))?.notice).toBe('')
   const seen = (await changedRecords(await project(root), null, 'other')).seen
   const update = { ...create, revision, lines: '2', replacement: 'Means: Updated' }
@@ -3888,12 +3970,15 @@ test('SQLite keeps the stored decisions, drafts and revision without exposing ma
     changes: { decisions: { revision: '', text } },
   })
   const revision = old['decisions']?.revision
-  expect(await edit(root, { action: 'list' })).toBe('decisions ' + revision)
-  expect(await edit(root, { name: 'decisions' })).toBe(revision + '\n' + text)
+  expect(revision).toBe('r-0000000000000001')
+  expect(await edit(root, { action: 'list' })).toBe('decisions r-1')
+  expect(await edit(root, { name: 'decisions' })).toBe('r-1\n' + text)
   const worker = (await readWorkerContext(await project(root)))?.text
   expect(worker).toContain('Shared')
   expect(worker).not.toContain('Personal')
   const draft = JSON.parse(await edit(root, { action: 'checkout', name: 'decisions' }))
+  expect(draft.revision).toBe('r-1')
+  expect(draft.path).toEndWith(revision + '.md')
   await writeFile(draft.path, 'none')
   await edit(root, { action: 'apply', name: 'decisions', revision })
   const stored = native.query<Record<string, { text: string }>>(root, { action: 'working-list' })
@@ -5710,9 +5795,12 @@ test('source extraction keeps the original proof and roles even when another sou
       await writeFile(other, 'changed')
     } else await edit(root, { name, action: 'confirm', revision: await inspect() })
     const before = (await sourceInventory(await project(root)))[0]!
-    const { preview } = await publishBinding(root, { name, action: 'extract' })
+    const { preview, result } = await publishBinding(root, { name, action: 'extract' })
     expect(preview.navigationOnly).toBe(true)
     expect(preview.extracted).toBe(1)
+    expect(result.revision).toMatch(/^r-[1-9a-f][0-9a-f]*$/)
+    expect(await edit(root, { name, action: 'list' })).toBe(name + ' ' + result.revision)
+    expect(await readMechanism(root, { numbered: true })).toStartWith(result.revision + '\n')
     const after = (await sourceInventory(await project(root)))[0]!
     expect(after.state).toBe(explicit ? 'review' : 'match')
     expect(after.at).toBe(before.at)

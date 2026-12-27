@@ -9,14 +9,15 @@ import { shadowMode } from '../markdown'
 import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
-import { recordHelp } from '../texts/tools'
+import { invalidRecordRevision, recordHelp } from '../texts/tools'
 import { field } from '../tools/input'
 import { checkNewKnowledge } from './authoring'
-import { inspectOptions, type PreparedRecord, recordBatch, RevisionConflict } from './batch'
+import { inspectOptions, type PreparedRecord, recordBatch, RevisionError } from './batch'
 import { budgetNotice, decisionSnapshot } from './decision-budget'
 import { verifyMechanism } from './mechanisms'
 import { agentName, recordFile } from './names'
 import { parseReplacement, type Replacement } from './replacement'
+import { agentRevision, draftRevisions, storedRevision } from './revisions'
 import { editSources } from './source-map'
 import { recordProblem } from './validation'
 
@@ -24,7 +25,7 @@ async function editDocument(p: Project, raw: Record<string, unknown>, replace: R
   const path = field(raw, 'path')
   const revision = field(raw, 'revision')
   const current = await documentVersion(p, path, undefined, hasAddresses(p))
-  if (current.revision !== revision) throw new RevisionConflict(DOCUMENT_CONFLICT)
+  if (current.revision !== revision) throw new RevisionError(DOCUMENT_CONFLICT)
   let text = replace(current.text, p.settings.docs.sources.length ? shadowMode(path) : false)
   if (raw.lines !== 'all' && current.text.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
   return async () => {
@@ -163,24 +164,25 @@ async function prepareRecord(
     return (
       Object.entries(all)
         .filter(([n]) => w.key(w.path(n)))
-        .map(([n, r]) => `${agentName(n)} ${r.revision}`)
+        .map(([n, r]) => `${agentName(n)} ${agentRevision(r.revision)}`)
         .join('\n') || (w.session ? 'No current records. Use checkout to create one.' : 'No current records.')
     )
   if (!file) throw Error('Supply a Shift record name.')
   const name = agentName(file)
   const r = all[name] ?? { revision: '', text: '' }
-  if (action === 'list') return `${label} ${r.revision || 'new'}`
+  const visible = agentRevision(r.revision) || 'new'
+  if (action === 'list') return `${label} ${visible}`
   const session = w.session
   if (!session) throw new Error('A session identity is required to edit records.')
   const draft = <T>(op: string, revision: string, text = '') =>
     archiveCall<T>(p, { action: `draft-${op}`, session, file: name, revision, text })
-  if (action === 'drafts') return JSON.stringify(await draft('list', ''))
+  if (action === 'drafts') return JSON.stringify(draftRevisions(await draft<Record<string, string>>('list', '')))
   if (action === 'checkout') {
     const path = await draft<string>('open', r.revision, r.text)
-    return JSON.stringify({ path, revision: r.revision || 'new' })
+    return JSON.stringify({ path, revision: visible })
   }
-  const version = field(raw, 'revision')
-  const revision = version === 'new' ? '' : version
+  const revision = storedRevision(field(raw, 'revision'))
+  if (revision === undefined) throw new RevisionError(invalidRecordRevision(action, name))
   if (action === 'delete') {
     if (!file.startsWith('knowledge/')) throw new Error('Only current knowledge records can be deleted.')
     await w.remove(name, revision)
@@ -200,8 +202,8 @@ async function prepareRecord(
     next = await draft<string>('read', revision)
   } else {
     if (!replace) throw new Error('Unknown record action.')
-    if (!version || revision !== r.revision)
-      throw new RevisionConflict('Record changed. Read the whole record, review the changes and reapply only the edits still needed.')
+    if (revision !== r.revision)
+      throw new RevisionError('Record changed. Read the whole record, review the changes and reapply only the edits still needed.')
     next = replace(r.text)
   }
   const bad = recordProblem(file, next)
@@ -218,7 +220,7 @@ async function prepareRecord(
     const warning =
       budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await decisionSnapshot(p, r.text), budget) : ''
     await receipt?.(p, w.path(name), r.revision ? r.text : null, saved.text, budget).catch(() => {})
-    const response = [`${label} ${saved.revision}`, warning, advice].filter(Boolean)
+    const response = [`${label} ${agentRevision(saved.revision)}`, warning, advice].filter(Boolean)
     const path = w.path(name)
     if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))
       await addAddresses(p, response, [

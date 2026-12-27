@@ -15,6 +15,7 @@ import { annotationPage, formatAnnotationPage, readAnnotations } from '../record
 import { readNotice, type ReadReports } from '../records/mechanisms'
 import { knowledgeFile, recordLabel, recordPath } from '../records/names'
 import { recordLines } from '../records/replacement'
+import { agentRevision } from '../records/revisions'
 import { readSourceMap } from '../records/source-map'
 import { renderSources } from '../records/sources'
 import { decisionsForSession } from '../records/validation'
@@ -167,7 +168,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
     const draft = key && !worker ? 'checkout or ' : ''
     return { path, text: `Record missing. Use ${draft}replace with revision="new", lines="all" and the complete text in replacement.` }
   }
-  const prefix = revision ? revision + '\n' : ''
+  const prefix = revision ? agentRevision(revision) + '\n' : ''
   const selection = readSelection(text, raw, knowledge)
   if (name === 'board' && !raw.numbered && raw.section === undefined && raw.sections === undefined) {
     const cases = await activeCases(p, call.checkRead)

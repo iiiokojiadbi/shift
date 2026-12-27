@@ -24,10 +24,29 @@ import {
   shiftHint,
 } from '../src/index'
 import { editBatch, replaceLines, replacePassage } from '../src/records/replacement'
+import { agentRevision, draftRevisions, storedRevision } from '../src/records/revisions'
 import { checkDecisions } from '../src/records/validation'
 import { BOARD, boardWith, check, DECISIONS, EXPERIENCE_EDITS, LETTER, WORK } from './fixtures'
 
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.
+
+test('working revisions accept only the emitted short form or the full archive counter', () => {
+  for (const digits of ['1', 'd', '70d', '100000000000000', '1000000000000001', 'ffffffffffffffff']) {
+    const full = 'r-' + digits.padStart(16, '0')
+    const short = 'r-' + digits
+    expect(agentRevision(full)).toBe(short)
+    expect(storedRevision(short)).toBe(full)
+    expect(storedRevision(full)).toBe(full)
+  }
+  expect(storedRevision('new')).toBe('')
+  for (const bad of ['', 'd', 'r-', 'r-0d', 'r-00000000000000d', 'r-0000000000000000d', 'r-D', ' r-d', 'r-d\n', 's-1', 'd-ab']) {
+    expect(storedRevision(bad)).toBeUndefined()
+  }
+  expect(draftRevisions({ 'r-000000000000000d': 'original', 'r-d': 'unrelated', new: 'initial' })).toEqual({
+    'r-d': 'original',
+    new: 'initial',
+  })
+})
 
 test('shift accepts only the current selectors', () => {
   const input = { after: 'wait', review: 'updated' } as const

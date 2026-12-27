@@ -122,7 +122,7 @@ Use [record labels](../workspace/web/record-labels.ts) for the sidebar, map, lin
 
 **Start with** [`core/src/records/editing.ts`](../core/src/records/editing.ts), [`records/replacement.ts`](../core/src/records/replacement.ts), [`documents/edits.ts`](../core/src/documents/edits.ts), [`context/map-observer.ts`](../core/src/context/map-observer.ts), [worker changes](../core/src/context/changes.ts), [record changes](../core/src/context/record-changes.ts).
 
-Tool and web edits, CLI writes, author receipts and a second reader after resume. Exercise a stale revision.
+Check tool and web edits, CLI writes, author receipts and a second reader after resume. For [named record revisions](../core/src/records/revisions.ts), try an invalid value and a valid but stale one. Verify that drafts keep their original paths.
 
 **Tests** — [`delivery.test.ts`](../core/test/delivery.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`decisions.test.mjs`](../workspace/test/browser/decisions.test.mjs).
 

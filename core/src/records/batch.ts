@@ -7,7 +7,7 @@ import { parseReplacement, type Replacement, span } from './replacement'
 
 type Args = Record<string, unknown>
 export type PreparedRecord = string | (() => Promise<string>)
-export class RevisionConflict extends Error {}
+export class RevisionError extends Error {}
 
 function annotation(input: unknown): HintEdit {
   fields(input, ['section', 'lines', 'replacement'])
@@ -112,7 +112,7 @@ export async function recordBatch(
         if (typeof save !== 'function') throw Error('Expected a replacement.')
         saves.push(save)
       } catch (error) {
-        if (!(error instanceof RevisionConflict)) throw error
+        if (!(error instanceof RevisionError)) throw error
         saves.push(async () => {
           throw error
         })

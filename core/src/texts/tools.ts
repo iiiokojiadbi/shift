@@ -32,6 +32,13 @@ export function guideHint(section: (typeof GUIDE_SECTIONS)[number]) {
 }
 
 // Only main can open guides. Keep ordinary corrections inline.
+export function invalidRecordRevision(action: string, name: string) {
+  const record = JSON.stringify(name)
+  if (action === 'apply' || action === 'discard')
+    return `Invalid draft revision. Copy the exact base revision from checkout or ${RECORD_TOOL}(action="drafts", name=${record}).`
+  return `Invalid record revision. Copy the exact r- value from ${READ_TOOL}(name=${record}) or ${RECORD_TOOL}(action="list", name=${record}).`
+}
+
 export function recordHelp(raw: Record<string, unknown>) {
   const action = raw.action
   if (

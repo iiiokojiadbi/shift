@@ -27,7 +27,8 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
       state.working ??= {}
       for (const [key, change] of Object.entries(query.changes as Record<string, { revision: string; text: string }>)) {
         if ((state.working[key]?.revision ?? '') !== change.revision) throw new Error('Working record changed.')
-        state.working[key] = { revision: String(Number(change.revision) + 1), text: change.text }
+        const next = (change.revision ? BigInt('0x' + change.revision.slice(2)) : 0n) + 1n
+        state.working[key] = { revision: 'r-' + next.toString(16).padStart(16, '0'), text: change.text }
       }
       return JSON.stringify(state.working)
     }

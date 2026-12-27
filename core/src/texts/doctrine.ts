@@ -204,7 +204,7 @@ ${LINE_ADVICE} If you insert two lines above line 12, the old line 12 is now 14.
 
 Batch replace with targets=[{name,revision,edits},{path,revision,lines,replacement}]. Group edits per target. Check each result.
 
-For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Delete current knowledge by name at its revision.
+Copy the r- revision of a named record exactly as shown. For a draft use checkout, edit the returned file, then apply with its base revision. Recover that revision with drafts or use it to discard the draft. Delete current knowledge by name at its revision.
 
 Use about to distinguish nearby records. Put the task or symptom in the ## title or summary so readers can find it without seeing ### entries. In experience name the clue that distinguishes this cause. Put stop conditions before the relevant runbook step. For a mechanism, test a condition that changes the outcome.`
 }

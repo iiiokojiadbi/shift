@@ -797,7 +797,8 @@ test('one MCP connection follows the hook project for edits and knowledge repair
     const list = () => archive.query<Record<string, { revision: string; text: string }>>(other, { action: 'working-list' })
     const revision = list()[name]?.revision
     if (!revision) throw new Error('Missing imported revision')
-    expect(await call({ action: 'delete', name: 'experience:invalid', revision: 'outdated' })).toContain('changed')
+    expect(await call({ action: 'delete', name, revision: 'outdated' })).toContain('Invalid record revision')
+    expect(await call({ action: 'delete', name, revision: 'r-ffff' })).toContain('changed')
     expect(await call({ action: 'delete', name: 'experience:invalid', revision })).toContain('Deleted')
 
     expect(list()[name]).toBeUndefined()

@@ -5,6 +5,7 @@ import { stripDotPrefix } from '../paths'
 import type { Project } from '../project/load'
 import { field, fields } from '../tools/input'
 import { knowledgeFile, recordLabel, recordPath } from './names'
+import { agentRevision } from './revisions'
 import {
   claimAccess,
   lostRoutes,
@@ -266,7 +267,9 @@ export async function editSources(p: Project, raw: Record<string, unknown>) {
   const base = ['action', 'name', 'path', 'revision']
   if (raw.action === 'extract') {
     fields(raw, base)
-    return JSON.stringify({ ...(await extract(p, path, revision)), path: recordLabel(path) })
+    const result = await extract(p, path, revision)
+    if (result.revision) result.revision = agentRevision(result.revision)
+    return JSON.stringify({ ...result, path: recordLabel(path) })
   }
   let result
   if (raw.action === 'label') {

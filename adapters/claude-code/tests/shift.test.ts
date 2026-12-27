@@ -127,7 +127,7 @@ function stubSession(
       const fixture = Object.fromEntries(
         seed().map(([path, text]) => [
           path.slice(13).replace(/^knowledge\/([a-z]+)-(.+)\.md$/, '$1:$2'),
-          { revision: String(text.length), text },
+          { revision: 'r-' + text.length.toString(16).padStart(16, '0'), text },
         ]),
       )
       yield {
@@ -195,11 +195,13 @@ test('numbered letter edits use the registered tool and return only the saved re
   const tool = 'mcp__shift__shift_record'
   const name = 'letter'
   const created = await $.tool.call({ tool, name, action: 'replace', lines: 'all', revision: 'new', replacement: LETTER })
-  expect(created.result).toBe('letter 1')
+  expect(created.result).toBe('letter r-1')
   const read = await $.tool.call({ tool: 'mcp__shift__shift_read', name, numbered: true })
+  const revision = String(read.result).split('\n')[0]
+  expect(revision).toBe('r-1')
   expect(String(read.result)).toContain('2 | fixing tests')
-  const saved = await $.tool.call({ tool, name, action: 'replace', lines: '2', revision: '1', replacement: 'Done.' })
-  expect(saved.result).toBe('letter 2')
+  const saved = await $.tool.call({ tool, name, action: 'replace', lines: '2', revision, replacement: 'Done.' })
+  expect(saved.result).toBe('letter r-2')
   expect(String((await $.tool.call({ tool: 'mcp__shift__shift_read', name })).result)).toContain('## Where I am\nDone.')
 })
 
