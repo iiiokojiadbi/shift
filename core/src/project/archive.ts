@@ -1,5 +1,6 @@
 import { BOARD, DIR, isSaved, LETTER, NAMES } from '../layout'
 import { agentName, recordFile } from '../records/names'
+import { missedLetter, unfinishedShift } from '../texts/prompts'
 import type { Work } from '../types'
 import type { Project } from './load'
 import { historyWindow } from './settings'
@@ -162,8 +163,14 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
 export async function missedShift(project: Project) {
   const session = project.deliveryKey ?? project.actor
   if (!session || !project.store.archive || !(await hasArchive(project))) return ''
-  const id = await archiveCall<string>(project, { action: 'waiting', key: 'missed', session, compare: project.actor })
-  return isSaved(id) ? `A letter awaits in another chat. If continuing that work, call shift_history(action="take", id="${id}") once.` : ''
+  const notice = await archiveCall<string | { id: string; state: 'pending' | 'unsettled' }>(project, {
+    action: 'waiting',
+    key: 'missed',
+    session,
+    compare: project.actor,
+  })
+  if (typeof notice === 'string') return isSaved(notice) ? missedLetter(notice) : ''
+  return isSaved(notice.id) ? unfinishedShift(notice.id, notice.state) : ''
 }
 
 export const noticeId = (id: string) => `notice:${id}`

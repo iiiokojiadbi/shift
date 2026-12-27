@@ -22,6 +22,8 @@ At startup `ompAccess` reads the host profile and [named worker mapping](workflo
 
 The extension keeps unrelated tools active. A fresh project offers only `shift_start` from Shift. A started one adds the applicable memory tools and `/shift-tasks`. Main sessions run in TUI mode. The host initializes native tasks as subagents even in print mode, with their own extension instance and worker permissions. The worker marker applies across the session tree. A fork inherits the restriction even when its selected path ends before the marker. Both terminal extensions preserve this marker on forks while the profile is off. Reviving a parked task discards the prompt hook result, so the filtered block travels in the request's context transform. A project move resets the observation baseline even if the session ID stays the same.
 
+A new main chat can receive a [recovery notice](project-memory.md#restore-a-waiting-letter) with its first input. An accepted `/unshift` already counts as that input. After compaction, the active branch keeps this fact across restart without reusing the old map. A clear starts a fresh history.
+
 The prompt hook adds a stable snapshot of instructions and records to the existing system sections. The selected branch supplies the snapshot and change checkpoint up to the latest compaction or clear. Changes travel in a separate custom message. A policy change may discard a prepared prompt. The context event confirms the surviving prompt's one-time notices. Tool results can carry record changes and usage reminders.
 
 ## Turn completion and recovery
@@ -31,6 +33,8 @@ During ordinary work OMP chooses the method and timing. With background preparat
 The [host port](../adapters/npm/omp/port.ts) reports `session_compact`. Check for a newly installed entry on the active branch before archiving the current private letter. Mid-turn, the host can skip the prompt hook and run `context` for both model requests and composer predictions. That transform adds only a fixed read reminder. The next suitable prompt can carry the actual letter. A tool result can suggest a read without consuming the offer. Reloading the same branch can recover an outstanding offer. A new branch cannot inherit its private channel.
 
 For an explicit wait, the [turn handler](../adapters/npm/omp/turn.ts) waits for a clean `session_stop` and a terminal `agent_end`. It calls `ctx.compact` with Hold in `internalGuidance` and host continuation disabled. OMP chooses the method. The letter preserves Hold even when the summarizer ignores it.
+
+With `remote`, the transport determines whether the summary request includes Hold. A configured summary endpoint can receive the focus text. Native remote requests can omit it. If the host falls back to `soft`, Shift checks the replacement that actually finished. A confirmed replacement proves that the host installed a new history. Check the letter separately for the original constraints.
 
 The TUI can resolve the call even on cancellation. Shift checks that `session_compact` identifies a fresh native compaction entry on the active branch and that its summary and first retained entry match `onComplete`. A cleanup such as `spotlight` or `shake` can free space without writing that entry. If confirmation is incomplete when the call returns or the terminal starts the next prompt, Shift keeps the letter for recovery and reports the unconfirmed shift on that prompt. It neither retries compaction nor starts another turn.
 

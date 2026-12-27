@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFile, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises'
@@ -8,23 +8,23 @@ import { createInterface } from 'node:readline'
 import { sectionRange } from '../../../core/src/markdown'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { readFixture, writeFixture } from '../../../core/test/project-fixture'
-import { historyRuntime } from '../../npm/test/native-history'
-import { cleanup, isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
+import type { historyRuntime } from '../../npm/test/native-history'
+import { isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { bindRole, checkpointRole, sessionState } from '../checkpoint'
 import { prepareHandover, withSessionDb } from '../handover'
 import { runHook } from '../hooks/run'
 import { stateFile } from '../profile'
 import { Session } from '../session'
+import { useHistoryRuntime } from './history'
 
 // Installed hooks start a process for each event. A multi-turn scenario can exceed five seconds under parallel load.
 setDefaultTimeout(20000)
 beforeAll(isolateClients)
 
 let archive: Awaited<ReturnType<typeof historyRuntime>>
-beforeAll(async () => {
-  archive = await historyRuntime()
-}, 60000)
-afterAll(cleanup)
+useHistoryRuntime(runtime => {
+  archive = runtime
+})
 
 async function fixture(fresh = false, seed = true) {
   const root = await scratch('native-hooks')
@@ -1041,6 +1041,11 @@ async function directWorkerCalls() {
   return { call, mcp, rawHook, home, root, saved, original }
 }
 
+test('the installed MCP server receives the same launch evidence and profile as the hooks', async () => {
+  const manifest = JSON.parse(await readFile(join(archive.plugin, 'mcp-servers.json'), 'utf8'))
+  expect(manifest.mcpServers.shift.env_vars).toEqual(expect.arrayContaining(['CODEX_HOME', 'SHIFT_PROFILE', 'HC_TERMINAL_ID', 'HC_PARENT']))
+})
+
 test('direct worker calls leave the main receipt intact and count native status once', async () => {
   const { call, mcp, root, saved, original } = await directWorkerCalls()
   for (const after of ['wait']) {
@@ -1330,6 +1335,28 @@ test('context progress in installed hooks is off until the project enables it', 
   expect(await report(170_000)).not.toContain('Context estimate:')
 })
 
+test('only a new main prompt sees the status of an unfinished wait, once and without the letter', async () => {
+  const { root, home, hook } = await fixture(true)
+  const id = archive.query<string>(root, {
+    action: 'begin',
+    key: 'interrupted',
+    about: '---\nafter: wait\nresult: pending\ndescription: Private opening\n---',
+    files: { letter: 'Private body', board: BOARD },
+  })
+  const { dir, file } = stateFile('worker', join(home, 'plugins/data/shift-sessions'))
+  await bindRole(dir, file, root, 'worker')
+  expect(await hook('SessionStart', { session_id: 'worker' })).not.toContain(id)
+  expect(await hook('UserPromptSubmit', { session_id: 'worker', prompt: 'Check' })).not.toContain(id)
+  expect(await hook('SessionStart')).not.toContain(id)
+  expect(await hook('SubagentStart', { agent_id: 'child' })).not.toContain(id)
+  const hint = await hook('UserPromptSubmit', { prompt: 'Check' })
+  expect(hint).toContain(`Shift ${id} is pending`)
+  expect(hint).toContain(`shift_history(action="read", id="${id}", name="about")`)
+  expect(hint).not.toMatch(/Private opening|Private body|action="take"/)
+  await hook('SessionStart', { source: 'resume' })
+  expect(await hook('UserPromptSubmit', { prompt: 'Again' })).not.toContain(id)
+})
+
 test('a new main gets one missed-letter hint, can take it once and leaves the original wait intact', async () => {
   const { root, home, hook } = await fixture()
   const about = '---\nafter: wait\nresult: shifted\n---'
@@ -1393,7 +1420,7 @@ test('without a shared server, memory persists through compact with no shift ins
 })
 
 test('a cold start observes creations but not reads before the first session block', async () => {
-  const { root, home, hook } = await fixture()
+  const { root, home, hook } = await fixture(false, false)
   await rm(join(root, '.shift'), { recursive: true })
   await hook('SessionStart')
   const { file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))

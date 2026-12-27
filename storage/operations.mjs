@@ -240,15 +240,25 @@ function author(session) {
 function missed(store, r) {
   if (!r.session || store.waiting.get(r.session)) return ''
   let latest
+  let unfinished
   for (const [, entry] of store.shifts.entries()) {
     if (entry.state === 'complete' && entry.completion && (!latest || entry.completion > latest.completion)) latest = entry
+    // IDs sort by acceptance. An interrupted wait has no completion number
+    // and can outlive many newer deliveries. Its status is never a take offer.
+    if (r.action === 'waiting' && (entry.state === 'pending' || entry.state === 'unsettled') && explicitWait(entry) && !entry.receipt)
+      unfinished = { id: entry.id, state: entry.state }
   }
-  if (!latest || !explicitWait(latest) || latest.receipt) return ''
-  if ((store.proof(latestKey) ?? latest.completion) > latest.completion) return ''
-  if (![...store.waiting.entries()].some(([key, id]) => author(key) !== (r.compare || r.session) && id === latest.id)) return ''
   // A branch may get a new delivery key while the receiving chat stays the same.
   const reader = contentID(r.compare || r.session)
-  if (latest.taken?.includes(reader)) return ''
+  if (
+    !latest ||
+    !explicitWait(latest) ||
+    latest.receipt ||
+    (store.proof(latestKey) ?? latest.completion) > latest.completion ||
+    latest.taken?.includes(reader) ||
+    ![...store.waiting.entries()].some(([key, id]) => author(key) !== (r.compare || r.session) && id === latest.id)
+  )
+    return unfinished ?? ''
   if (r.action !== 'take') return latest.id
   if (r.id !== latest.id) return ''
   const letter = readContent(store, 'letter', latest.files['letter'])

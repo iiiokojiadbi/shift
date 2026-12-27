@@ -132,6 +132,82 @@ test('OMP exposes memory only, follows the active project and restores the block
   expect(moved).not.toContain('Revised guide.')
 })
 
+async function unfinishedWait() {
+  const root = await project('Old wait')
+  const id = JSON.parse(
+    await nodeStore.archive!(
+      root,
+      JSON.stringify({
+        action: 'begin',
+        key: 'older',
+        about: '---\nafter: wait\nresult: pending\n---',
+        files: { letter: 'Private letter text', board: BOARD },
+      }),
+    ),
+  )
+  return { root, id }
+}
+
+test('an unfinished wait adds one status note to the first main prompt outside the system prefix', async () => {
+  const { root, id } = await unfinishedWait()
+  const main = host(root)
+  await main.emit('session_start')
+  const first = await main.prepare('First')
+  expect(first?.systemPrompt.join('')).not.toContain(id)
+  expect(first?.message?.content).toContain(`Shift ${id} is pending`)
+  expect(first?.message?.content).not.toMatch(/Private letter text|action="take"/)
+  await main.emit('context', { messages: [] })
+  const retried = (await main.prepare('Retry'))!.message!
+  expect(retried.content).toContain(id)
+  await main.emit('context', { messages: [retried] })
+  expect(await main.note()).not.toContain(id)
+  await main.emit('session_start')
+  expect(await main.note()).not.toContain(id)
+  for (const helper of [host(root, 'print', 'sub'), host(root)]) {
+    if (helper.ctx.agent.kind === 'main') helper.entries.push({ customType: 'shift:worker', data: true })
+    await helper.emit('session_start')
+    const input = JSON.stringify(await helper.prepare('Check'))
+    expect(input).toContain('Worker rule')
+    expect(input).not.toContain(id)
+  }
+})
+
+test('a compaction and restart keep the first input checkpoint without restoring the old map', async () => {
+  const { root, id } = await unfinishedWait()
+  const main = host(root)
+  await main.emit('session_start')
+  const first = (await main.prepare('First'))!.message!
+  expect(first.content).toContain(id)
+  await main.emit('context', { messages: [first] })
+  const edge = { ...JSON.parse('{"type":"compaction"}'), ...compactEntry }
+  main.entries.push(edge)
+  await main.emit('session_compact', { compactionEntry: edge })
+  await writeFixture(join(root, 'docs/added.md'), '# New')
+  const next = host(root)
+  next.entries.push(...main.entries)
+  await next.emit('session_start')
+  const input = await next.prepare('Next input')
+  expect(input?.systemPrompt.join('')).toContain('added.md')
+  expect(input?.message?.content ?? '').not.toContain(id)
+})
+
+test('a manual restore counts as the first accepted input before a later user prompt', async () => {
+  const { root, id } = await unfinishedWait()
+  let shown = ''
+  const main = host(root, 'tui', 'main', async prompt => {
+    const message = (await main.prepare(prompt))!.message!
+    shown = message.content
+    main.entries.push({ ...JSON.parse('{"type":"custom_message"}'), ...message })
+    await main.emit('context', { messages: main.entries })
+  })
+  main.ctx.compact = async () => {}
+  await main.emit('session_start')
+  await main.commands.get('unshift')!.handler('resume', main.ctx)
+  expect(shown).toContain('Private letter text')
+  expect(shown).not.toContain('Letter delivery is unconfirmed.')
+  expect(await main.note()).not.toContain(id)
+})
+
 test('OMP keeps native tasks and rewound worker sessions restricted', async () => {
   for (const h of [host(await project('Child'), 'print', 'sub'), host(await project('Worker'))]) {
     if (h.ctx.agent.kind === 'main') h.entries.push({ customType: 'shift:worker', data: true })
@@ -335,34 +411,37 @@ async function terminal(commands = true, hostMethod?: string, settings?: typeof 
   return { ...h, sent, calls, request, end, parked, record, commit, replace }
 }
 
-test.each(['handoff', 'soft'])('OMP restores a %s snapshot without starting a turn or asking for another compact', async method => {
-  const h = await terminal()
-  await h.replace(method)
-  const saved = await h.record()
-  expect(saved.state).toBe('complete')
-  expect(saved.about).toContain('after: native')
-  expect(saved.files.letter).toBe(LETTER)
-  expect(saved.receipt).toBeUndefined()
-  expect(h.entries.some(e => e.customType === 'shift:wait')).toBe(false)
-  const cue = JSON.stringify(await h.emit('context', { messages: [] }))
-  expect(cue).toContain('If no letter accompanies')
-  expect(cue).not.toContain('HOLD-THIS')
-  await h.emit('session_start')
-  const first = (await h.prepare())!.message!
-  expect(first.content).toContain('HOLD-THIS')
-  expect(first.content).toContain(BOARD.trim())
-  await h.emit('context', { messages: [] })
-  const retry = (await h.prepare())!.message!
-  expect(retry.content).toContain('HOLD-THIS')
-  h.commit(retry)
-  await h.emit('context', { messages: h.entries })
-  expect(await h.note()).not.toContain('HOLD-THIS')
-  await h.emit('session_start')
-  expect(await h.note()).not.toContain('HOLD-THIS')
-  expect(h.notices.join('')).not.toContain('HOLD-THIS')
-  expect(h.calls).toEqual([])
-  expect(h.sent).toEqual([])
-})
+test.each(['handoff', 'soft', 'remote'])(
+  'OMP restores a %s snapshot without starting a turn or asking for another compact',
+  async method => {
+    const h = await terminal()
+    await h.replace(method)
+    const saved = await h.record()
+    expect(saved.state).toBe('complete')
+    expect(saved.about).toContain('after: native')
+    expect(saved.files.letter).toBe(LETTER)
+    expect(saved.receipt).toBeUndefined()
+    expect(h.entries.some(e => e.customType === 'shift:wait')).toBe(false)
+    const cue = JSON.stringify(await h.emit('context', { messages: [] }))
+    expect(cue).toContain('If no letter accompanies')
+    expect(cue).not.toContain('HOLD-THIS')
+    await h.emit('session_start')
+    const first = (await h.prepare())!.message!
+    expect(first.content).toContain('HOLD-THIS')
+    expect(first.content).toContain(BOARD.trim())
+    await h.emit('context', { messages: [] })
+    const retry = (await h.prepare())!.message!
+    expect(retry.content).toContain('HOLD-THIS')
+    h.commit(retry)
+    await h.emit('context', { messages: h.entries })
+    expect(await h.note()).not.toContain('HOLD-THIS')
+    await h.emit('session_start')
+    expect(await h.note()).not.toContain('HOLD-THIS')
+    expect(h.notices.join('')).not.toContain('HOLD-THIS')
+    expect(h.calls).toEqual([])
+    expect(h.sent).toEqual([])
+  },
+)
 test('a late OMP replacement and a dropped tool result cannot consume the new snapshot', async () => {
   const h = await terminal()
   await h.replace('handoff')
@@ -571,6 +650,7 @@ test('one accepted wait parks a fresh block across the terminal flush', async ()
 test.each([
   ['soft', 'wait'],
   ['handoff', 'wait'],
+  ['remote', 'wait'],
   ['other', 'wait'],
 ])('OMP chooses %s and delivers one letter on %s', async (method, after) => {
   const h = await terminal(true, method)

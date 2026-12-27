@@ -100,6 +100,8 @@ Keep the optional list outside [board revisions](../core/src/tools/shift-read.ts
 
 **Start with** [Loop](../core/src/shift/loop.ts), [observations](../core/src/context/observations.ts) and [local context store](../storage/context.mjs).
 
+For the first user input in a new main chat, trace `missedShift` from [prompt delivery](../core/src/context/delivery.ts) or the [installed hook](../adapters/codex/hooks/run.ts) to [history selection](../storage/operations.mjs). Check the priority of the chat’s own wait, an eligible letter in another chat and the status of an unfinished attempt. A status notice must never authorize `take`.
+
 Each adapter captures its prepared block and the Shift continuation before mixing in user input. Join separate events only for the same shift ID, original snapshot digest, host and session. The [web route](../workspace/server/routes.mjs) uses the [startup view](../workspace/project.ts). Keep archive reads available to the CLI and tools.
 
 **Tests** — [Archive](../storage/test/archive.test.mjs), [browser](../workspace/test/browser/history.test.mjs) and each adapter's delivery tests for queued messages and retries.
@@ -270,7 +272,7 @@ Compare the board, list and archive with [shared filters](../workspace/visibilit
 
 ### Tool registration
 
-Define the name in [`layout.ts`](../core/src/layout.ts), the text in [`texts/tools.ts`](../core/src/texts/tools.ts) and a row in [`tools/registry.ts`](../core/src/tools/registry.ts). Check the adapter registrations. Keep `McpToolInputs` in [the test declarations](../adapters/claude-code/types/index.d.ts) up to date for calls in plugin tests. Check discovery and execution for each role.
+Define the name in [`layout.ts`](../core/src/layout.ts), the text in [`texts/tools.ts`](../core/src/texts/tools.ts) and a row in [`tools/registry.ts`](../core/src/tools/registry.ts). Check the adapter registrations. Keep `McpToolInputs` in [the test declarations](../adapters/claude-code/types/index.d.ts) up to date for calls in plugin tests. Check discovery and execution for each role. Check the [MCP launch environment](../adapters/codex/plugin/mcp-servers.json) against the [hook and server checks](../adapters/codex/host.ts) when worker access differs between instructions and calls.
 
 ### Settings and their versions
 

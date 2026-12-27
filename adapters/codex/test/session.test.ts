@@ -1,16 +1,17 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { beforeAll, expect, test } from 'bun:test'
 import { mkdir, symlink, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, DECISIONS, LETTER } from '../../../core/test/data'
 import { readFixture, writeFixture } from '../../../core/test/project-fixture'
 import { nodeStore } from '../../npm/store'
-import { cleanup, isolateWorkspace, scratch } from '../../npm/test/scratch'
+import { isolateWorkspace, scratch } from '../../npm/test/scratch'
 import { bindRole } from '../checkpoint'
 import { deferred, type Fields, fields } from '../protocol'
 import { Session } from '../session'
+import { useHistoryRuntime } from './history'
 
 beforeAll(isolateWorkspace)
-afterAll(cleanup)
+useHistoryRuntime()
 
 test('a scripted edit leaves the authored map intact and names only the affected sections in the notice', async () => {
   const root = await scratch('codex-map')

@@ -1637,6 +1637,51 @@ test('without a terminal, context progress uses the smaller reported window', as
   }
 })
 
+test.each(['cancel', 'stripped', 'accepted', 'reload', 'lost cancellation', 'delayed admission'])(
+  'only one queued input carries the unfinished wait notice (%s)',
+  async outcome => {
+    const root = await scratch('startup-wait')
+    const sessionID = 'reader'
+    const storage = new Map<string, unknown>()
+    const history = new Map<string, OwnerMessage[]>()
+    let host = await setup(root, storage, 0, { history })
+    const submit = async (messageID: string) => {
+      const prompt = { text: 'Check' }
+      await host.send('prompt', { sessionID, messageID, prompt })
+      return prompt.text
+    }
+    try {
+      await host.tools.get('shift_start')!.execute({}, { sessionID: 'other' })
+      const id = native.query<string>(root, {
+        action: 'begin',
+        key: 'old',
+        about: '---\nafter: wait\nresult: pending\n---',
+        files: { board: BOARD, letter: 'Hidden body' },
+      })
+      const first = await submit('one')
+      expect(first).toContain(id)
+      expect(first).not.toContain('Hidden body')
+      expect(await submit('two')).not.toContain(id)
+      await host.enqueue(sessionID, 'one', outcome === 'stripped' ? 'Check' : first)
+      if (outcome === 'reload' || outcome === 'lost cancellation') {
+        await host.close()
+        host = await setup(root, storage, 0, { history })
+        expect(await submit('three')).not.toContain(id)
+      }
+      if (outcome === 'lost cancellation' || outcome === 'delayed admission' || outcome === 'reload') {
+        onTestFinished(() => setSystemTime())
+        setSystemTime(Date.now() + 15_000)
+      }
+      if (outcome === 'cancel') await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'one' })
+      if (outcome === 'accepted' || outcome === 'reload') history.set(sessionID, [ownerMessage('one', first)])
+      await host.context(sessionID)
+      expect((await submit('last')).includes(id)).toBe(['cancel', 'stripped', 'lost cancellation'].includes(outcome))
+    } finally {
+      await host.close()
+    }
+  },
+)
+
 test('only the first user input can offer another chat’s letter, even across a context reset and reload', async () => {
   const root = await scratch('missed-restore')
   const storage = new Map<string, unknown>()

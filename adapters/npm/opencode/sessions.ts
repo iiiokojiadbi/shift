@@ -78,6 +78,7 @@ export type Session = {
   admitted: WaitOffer | null
   starting?: ShiftStart | undefined
   pendingNotes?: PendingNotes
+  startupOffer?: { id: string; text: string; expires: number; enqueued?: boolean }
   queuedMaps: (MapReceipt & { id: string; expires?: number })[]
   queuedHint?: PendingHint
   nativeOffer?: Pick<WaitOffer, 'messageID' | 'prefix' | 'length' | 'digest'> & { expires?: number }
@@ -133,6 +134,7 @@ export function sessionStore(
           version?: number
           native?: Gauge['native']
           nativeOffer?: Session['nativeOffer']
+          startupOffer?: Session['startupOffer']
           lastEnd?: string
           block: Session['block']
           checkpoint: ReturnType<typeof mapCheckpoint>
@@ -170,6 +172,9 @@ export function sessionStore(
       waitOffers: waitOffers.filter(offer => !offer.admitted),
       admitted: waitOffers.find(offer => offer.admitted) ?? null,
       receiving: Promise.resolve(),
+      // A live queue can outlast the admission deadline. After reload the
+      // host may have cancelled that input while the plugin was offline.
+      ...(saved?.startupOffer && { startupOffer: { ...saved.startupOffer, enqueued: false } }),
       ...(saved?.native && saved.nativeOffer && { nativeOffer: saved.nativeOffer }),
       gauge: saved?.native ? letGoGauge(true, saved.native) : FRESH_GAUGE,
       ...(saved?.lastEnd && { lastEnd: saved.lastEnd }),
@@ -248,8 +253,13 @@ export function sessionStore(
         : null
     const native = pendingNative(session.gauge)
     const data =
-      session.lastEnd || native
-        ? { ...value, ...(native && { native, nativeOffer: session.nativeOffer }), ...(session.lastEnd && { lastEnd: session.lastEnd }) }
+      session.lastEnd || native || session.startupOffer
+        ? {
+            ...value,
+            ...(session.startupOffer && { startupOffer: session.startupOffer }),
+            ...(native && { native, nativeOffer: session.nativeOffer }),
+            ...(session.lastEnd && { lastEnd: session.lastEnd }),
+          }
         : value
     const saving = session.updating.then(() => keep(`context:${sessionID}`, data))
     session.updating = saving.catch(() => undefined)

@@ -103,6 +103,10 @@ If the first user message in a new main chat arrives without a restore or local 
 
 Use `shift_history(action="take", id="…")` to read that letter alongside the current board. The archive checks the exact ID and records this read once per receiving chat in one transaction. It leaves the original wait and delivery receipt alone. A concurrent change can invalidate the offer. If the response was lost, use `read` with that ID while the snapshot is retained. Reconcile Next with the current board and the user's latest request.
 
+When there is no eligible letter, the first user message in a new main chat can carry a short notice about the newest unfinished explicit wait. A `pending` attempt has no recorded outcome. An `unsettled` attempt lacks confirmation of replacement or settlement. The notice gives the ID and state without the letter or its description. A newer completed shift does not resolve an earlier interruption.
+
+If the attempt matters to the current task, inspect its status with `shift_history(action="read", id="…", name="about")`. The notice leaves the snapshot intact. It cannot authorize `take` or start a turn. Workers and Sub receive no recovery notices.
+
 ### Retention and transfer
 
 `shift_history` lists retained IDs, including unsuccessful attempts. Each page reads up to 50 entries. On pages with multiple entries, each header shows the position on that page, such as `[2/5]`. Pass its oldest ID as `before` for the preceding page. Use `shift_history(action="read", id="…", name="board")` for a saved record. The default is `letter`; `about` and `settings` select metadata and configuration. Use `compare` with two retained IDs in either order, `export` to retrieve the ID and `records` keyed by name as JSON, or `search` with text to find saved shift records. `delete` removes an eligible shift.

@@ -371,6 +371,14 @@ export function sinceLetter(text: string, newer?: boolean) {
     : text
 }
 
+export function missedLetter(id: string) {
+  return `A letter awaits in another chat. If continuing that work, call ${HISTORY_TOOL}(action="take", id="${id}") once.`
+}
+
+export function unfinishedShift(id: string, state: 'pending' | 'unsettled') {
+  return `Shift ${id} is ${state}. Letter delivery is unconfirmed. If relevant, check ${HISTORY_TOOL}(action="read", id="${id}", name="about"). Do not resume automatically.`
+}
+
 export function retiredLetter(reason: 'expired' | 'discarded') {
   return (
     (reason === 'expired' ? 'The waiting letter aged out of project history.' : 'The user removed the interrupted shift.') +

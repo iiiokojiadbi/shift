@@ -79,9 +79,18 @@ export function deliveryOffers(
   }
 
   async function confirmNotes(sessionID: string, session: Session) {
-    if (!session.pendingNotes && !session.queuedHint && !session.nativeOffer && !session.queuedMaps.length) return
+    if (!session.startupOffer && !session.pendingNotes && !session.queuedHint && !session.nativeOffer && !session.queuedMaps.length) return
     const messages = await ctx.session.context({ sessionID }).catch(() => undefined)
     if (!messages) return
+    const startup = session.startupOffer
+    if (startup) {
+      const message = messages.find(m => m.type === 'user' && m.id === startup.id)
+      if (message?.type === 'user' || (!startup.enqueued && Date.now() >= startup.expires)) {
+        if (message?.type === 'user' && message.text.includes(startup.text)) session.looks = { ...session.looks, ownerStarted: true }
+        session.startupOffer = undefined
+        await saveContext(sessionID, session)
+      }
+    }
     const queuedMaps = session.queuedMaps
     for (const map of queuedMaps) {
       const message = messages.find(m => m.type === 'user' && m.id === map.id)

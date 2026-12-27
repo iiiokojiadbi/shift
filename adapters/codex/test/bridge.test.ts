@@ -1,11 +1,10 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { beforeAll, expect, test } from 'bun:test'
 import { appendFile, mkdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { LETTER } from '../../../core/test/data'
 import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
 import { nodeStore } from '../../npm/store'
-import { historyRuntime } from '../../npm/test/native-history'
-import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
+import { isolateClients, scratch } from '../../npm/test/scratch'
 import { bindRole, checkpointRole, sessionState } from '../checkpoint'
 import { embeddedCommand, nonInteractiveCommand } from '../host'
 import { Bridge } from '../launcher/bridge'
@@ -13,18 +12,11 @@ import { contextItems, contextReader } from '../launcher/parts'
 import { stateFile } from '../profile'
 import { fields, type Packet, textInput } from '../protocol'
 import { namespace as shiftNamespace } from '../session'
+import { useHistoryRuntime } from './history'
 
 beforeAll(isolateClients)
 
-const bundled = nodeStore.archive
-beforeAll(async () => {
-  const native = await historyRuntime()
-  nodeStore.archive = native.run
-}, 60000)
-afterAll(async () => {
-  nodeStore.archive = bundled
-  await cleanup()
-})
+useHistoryRuntime()
 
 test('only an explicit noninteractive Codex command disables the plugin', () => {
   expect(nonInteractiveCommand(['exec', 'resume'])).toBe(true)

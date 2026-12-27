@@ -112,7 +112,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
   let gauge: Gauge = FRESH_GAUGE
   let installed: string | undefined
   let cue = false
-  let nativeMessage: string | undefined
+  let expectedMessage: string | undefined
   let turn: OmpTurn | undefined
   let generation = 0
   let restricted = false
@@ -223,7 +223,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     boundary = undefined
     block = undefined
     delivered = undefined
-    nativeMessage = undefined
+    expectedMessage = undefined
     cue = false
     installed = undefined
     looks = { ...FRESH_LOOKS, ownerStarted: replaced && looks.ownerStarted }
@@ -273,8 +273,8 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     const project = turn ? await turn.restore(fork) : await projectAt(ctx.cwd, session)
     if (!current(ctx, token)) return
     level = modules(ctx, project).level ?? 1
+    const branch = cleared ? [] : ctx.sessionManager.getBranch()
     if (role === 'main' && !cleared && !fork) {
-      const branch = ctx.sessionManager.getBranch()
       const last = branch.findLastIndex(e => 'type' in e && (e.type === 'compaction' || e.type === 'reset_boundary'))
       const edge = branch[last]
       if (edge && 'type' in edge && edge.type === 'compaction') installed = edge.id
@@ -283,7 +283,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       const saved = entry?.data as Gauge['native']
       if (saved && saved.root === root && saved.session === project.working?.session) gauge = letGoGauge(true, saved)
     }
-    for (const entry of cleared ? [] : ctx.sessionManager.getBranch().toReversed()) {
+    for (const entry of branch.toReversed()) {
       if ('type' in entry && (entry.type === 'compaction' || entry.type === 'reset_boundary')) break
       if (entry.customType === suggestionEntry) {
         const saved = entry.data as { root: string; session: string; role: ShiftRole; suggested: Suggestions }
@@ -314,6 +314,16 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       }
     }
     if (role === 'main') {
+      // A compaction replaces the map, but the first input belongs to the chat.
+      if (!looks.ownerStarted && !fork) {
+        const reset = branch.findLastIndex(entry => 'type' in entry && entry.type === 'reset_boundary')
+        const seen = branch.some((entry, index) => {
+          if (index <= reset || entry.customType !== checkpointEntry) return false
+          const saved = entry.data as { root: string; checkpoint: ReturnType<typeof mapCheckpoint> }
+          return saved.root === root && saved.checkpoint.ownerStarted
+        })
+        if (seen) looks = { ...looks, ownerStarted: true }
+      }
       const state = await startSession(project, true, true, level)
       if (!current(ctx, token)) return
       for (const row of state.rows) ctx.ui.notify(row.text, row.level)
@@ -533,9 +543,10 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     // hook again. Consume its one-time notes only on the accepted request.
     if (
       delivered &&
-      (!nativeMessage || event.messages.some(row => !!row && typeof row === 'object' && 'content' in row && row.content === nativeMessage))
+      (!expectedMessage ||
+        event.messages.some(row => !!row && typeof row === 'object' && 'content' in row && row.content === expectedMessage))
     ) {
-      nativeMessage = undefined
+      expectedMessage = undefined
       const confirm = delivered
       delivered = undefined
       await confirm()
@@ -575,7 +586,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     if (session === identity(ctx) && root !== ctx.cwd) await start(undefined, ctx)
     if (!current(ctx) || role === 'unverified') return
     delivered = undefined
-    nativeMessage = undefined
+    expectedMessage = undefined
     const token = generation
     if (roleFor(ctx) === 'main') await turn?.prompt()
     if (!current(ctx, token)) return
@@ -643,7 +654,8 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     await observeStart(project, 'omp', session, shiftStart, { doctrine, files })
     if (!branch.current) return
     const content = told.notes.join('\n\n')
-    if (gauge.offeredRecovery !== undefined && gauge.native && (told.hint || manual?.prompt)) nativeMessage = content
+    if (told.startupNotice || manual?.prompt || (gauge.offeredRecovery !== undefined && gauge.native && told.hint))
+      expectedMessage = content
     const customType = id || manual?.cached ? branch.offer(id ?? '', content, manual?.cached) : 'shift'
     delivered = async () => {
       resume = undefined

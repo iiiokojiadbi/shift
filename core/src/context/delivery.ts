@@ -330,13 +330,15 @@ export async function atPrompt(
     runStarts,
     owner,
     hintQueued,
+    startupQueued,
     promptVisible,
     restoring,
-  }: { runStarts: boolean; owner: boolean; hintQueued?: boolean; promptVisible?: boolean; restoring?: boolean },
+  }: { runStarts: boolean; owner: boolean; hintQueued?: boolean; startupQueued?: boolean; promptVisible?: boolean; restoring?: boolean },
 ): Promise<{
   waiting?: string | undefined
   start?: import('./observations').ShiftStart | undefined
   notes: string[]
+  startupNotice?: string
   attachments?: readonly unknown[] | undefined
   hint?: { text: string; confirm(): Promise<void>; cancel(): Promise<void> }
   mapOffer?: MapReceipt
@@ -345,13 +347,14 @@ export async function atPrompt(
   const records = await promptRecords(courier, runStarts, false)
   const notes = records.notes
   const letter = owner ? await waitingNote(courier.loop, await courier.project()) : null
-  const first = owner && !(await courier.looks()).ownerStarted
+  const first = owner && !startupQueued && !(await courier.looks()).ownerStarted
   // Reserve only after the waiting letter lookup, which can fail before a prompt exists.
   const hint = hintQueued ? null : await loopOffer(courier.loop, courier.gauge).catch(() => null)
-  if (first && !letter && !hint && !(await courier.loop.read()).pending) {
-    const missed = await missedShift(await courier.project()).catch(() => '')
-    if (missed) notes.push({ kind: 'recovery', body: missed })
-  }
+  const missed =
+    first && !letter && !hint && !hintQueued && !(await courier.loop.read()).pending
+      ? await missedShift(await courier.project()).catch(() => '')
+      : ''
+  const startupNotice = missed && wrap({ kind: 'recovery', body: missed })
   // A downstream hook can keep just the reminder and remove adjacent notices.
   const reminder: Note | undefined =
     hint !== null && !((letter || restoring) && hint.text === UNASSISTED_HINT)
@@ -371,16 +374,22 @@ export async function atPrompt(
 
   return {
     ...(offered && { hint: offered }),
+    ...(startupNotice && { startupNotice }),
     ...(records.mapOffer && { mapOffer: records.mapOffer }),
     waiting: letter?.dir,
     start: letter?.start,
     attachments: letter?.attachments,
-    notes: [...notes.map(wrap), ...(offered ? [offered.text] : []), ...(letter === null ? [] : [letter.context])],
+    notes: [
+      ...notes.map(wrap),
+      ...(startupNotice ? [startupNotice] : []),
+      ...(offered ? [offered.text] : []),
+      ...(letter === null ? [] : [letter.context]),
+    ],
     delivered: async (includeLetter = true, includeMap = true) => {
       // A failed checkpoint write cannot undo an already delivered reminder.
       await hint?.take()
       await records.delivered(includeMap)
-      if (first) await ownerStarted(courier)
+      if (first || restoring) await ownerStarted(courier)
       if (!promptVisible) {
         for (const note of notes) if (tellOwner(note)) courier.loop.tell(TOLD(note.body), 'info')
         if (reminder && tellOwner(reminder)) courier.loop.tell(TOLD(reminder.body), 'info')

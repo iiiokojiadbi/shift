@@ -484,7 +484,7 @@ const plugin: Definition = {
         return
       }
       delete session.reportedProblem
-      if (session.pendingNotes || session.queuedHint || session.nativeOffer || session.queuedMaps.length)
+      if (session.startupOffer || session.pendingNotes || session.queuedHint || session.nativeOffer || session.queuedMaps.length)
         await receive(session, () => confirmNotes(event.sessionID, session))
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
@@ -625,6 +625,7 @@ const plugin: Definition = {
             runStarts: session.run !== 'running',
             owner: true,
             promptVisible: true,
+            startupQueued: !!session.startupOffer,
             hintQueued: !!session.queuedHint || !!session.nativeOffer,
           })
           try {
@@ -654,14 +655,20 @@ const plugin: Definition = {
               })
               await saveWaitOffers(sessionID, session, offers)
             } else if (session.waitOffers.length) await saveWaitOffers(sessionID, session, [])
-            if (event.messageID && told.mapOffer) {
-              const map = { ...told.mapOffer, id: event.messageID, expires: Date.now() + ADMISSION_WAIT }
-              session.looks = takeMapNotes(session.looks, map)
-              session.queuedMaps = [...session.queuedMaps, map]
+            if (event.messageID && (told.mapOffer || told.startupNotice)) {
+              const id = event.messageID
+              const expires = Date.now() + ADMISSION_WAIT
+              const map = told.mapOffer && { ...told.mapOffer, id, expires }
+              if (map) {
+                session.looks = takeMapNotes(session.looks, map)
+                session.queuedMaps = [...session.queuedMaps, map]
+              }
+              if (told.startupNotice) session.startupOffer = { id, expires, text: told.startupNotice }
               try {
                 await saveContext(sessionID, session)
               } catch (error) {
-                finishMap(session, map, false)
+                if (map) finishMap(session, map, false)
+                if (told.startupNotice) session.startupOffer = undefined
                 throw error
               }
             }
@@ -1027,6 +1034,10 @@ const plugin: Definition = {
         await receive(session, async () => {
           const all = event.type !== 'session.inbox.cancelled'
           if (all || session.pendingNotes?.id === data.inboxID) session.pendingNotes = undefined
+          if (session.startupOffer && (all || session.startupOffer.id === data.inboxID)) {
+            session.startupOffer = undefined
+            if (!all) await saveContext(data.sessionID, session)
+          }
           if (session.nativeOffer && (all || session.nativeOffer.messageID === data.inboxID)) {
             session.nativeOffer = undefined
             if (!all) await saveContext(data.sessionID, session)
@@ -1062,6 +1073,14 @@ const plugin: Definition = {
           if (text === undefined || data.inboxID === undefined) return
           const { sessionID, inboxID } = data
           await receive(session, async () => {
+            const startup = session.startupOffer
+            if (startup?.id === inboxID) {
+              if (text.includes(startup.text)) startup.enqueued = true
+              else {
+                session.startupOffer = undefined
+                await saveContext(sessionID, session)
+              }
+            }
             const map = session.queuedMaps.find(item => item.id === inboxID)
             if (map) {
               if (text.includes(map.text)) delete map.expires

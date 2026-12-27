@@ -133,7 +133,11 @@ trust_level = "trusted"
         if (!ws) throw new Error('The stock server did not start.')
         const rpc = new Requests(packet => ws?.send(JSON.stringify(packet)))
         const notices: string[] = []
-        const reportDone = deferred<void>()
+        const completed = new Map<string, ReturnType<typeof deferred<void>>>()
+        function turnDone(id: string) {
+          if (!completed.has(id)) completed.set(id, deferred<void>())
+          return completed.get(id)!
+        }
         let compactTurn: unknown
         ws.onmessage = e => {
           const packet: Packet = JSON.parse(String(e.data))
@@ -141,7 +145,7 @@ trust_level = "trusted"
           if (racing && packet.method === 'item/completed' && fields(packet.params?.item).type === 'contextCompaction')
             compactTurn = packet.params?.turnId
           if (packet.method === 'turn/completed') {
-            reportDone.resolve()
+            turnDone(String(fields(packet.params?.turn).id)).resolve()
             if (compactTurn && fields(packet.params?.turn).id === compactTurn) {
               compactTurn = undefined
               const input = [textInput(ownerText), { type: 'image', url: png }]
@@ -179,45 +183,64 @@ trust_level = "trusted"
           if (!skill) throw new Error(`Missing skill: ${action}`)
           return [textInput(`$${skill.name}`), { type: 'skill', name: skill.name, path: skill.path }]
         }
-        await rpc.call('turn/start', { threadId, input: pick('tasks') })
-        await reportDone.promise
-        expect(requests).toHaveLength(0)
-        expect(notices.join('\n')).toContain('to see your cases or sft web to open the Shift board')
-        await rpc.call('turn/start', { threadId, input: pick('shift') })
-        if (!racing) {
-          for (let n = 0; n < (twice ? 2 : 1); n++) {
-            const deadline = Date.now() + 8000
-            const expected = 3 * (n + 1)
-            while (Date.now() < deadline && (requests.length < expected || !archive.latest(root)?.about.includes('waiting for the user')))
-              await Bun.sleep(25)
-            expect(requests).toHaveLength(expected)
-            expect(archive.latest(root)?.about).toContain('waiting for the user')
-            if (display) {
-              await rpc.call('turn/start', { threadId, input: pick('tasks') })
-              const until = Date.now() + 3000
-              while (!notices.join('\n').includes('to see your cases') && Date.now() < until) await Bun.sleep(10)
-              expect(requests).toHaveLength(expected)
-            }
-            await rpc.call('turn/start', { threadId, input: twice && !n ? pick('shift') : [textInput('Owner reply.')] })
-          }
+        async function showTasks(afterShift = false) {
+          const from = notices.length
+          const { turn } = await rpc.call('turn/start', { threadId, input: pick('tasks') })
+          const done = turnDone(String(fields(turn).id)).promise
+          if (afterShift) await waitFor('display command', done, 3000)
+          else await done
+          expect(notices.slice(from).join('\n')).toContain('to see your cases or sft web to open the Shift board')
         }
+        async function resumeAfterWait(expected: number, previous: string, input: ReturnType<typeof pick>) {
+          // A previous completion can still be visible while the next shift is settling.
+          let waiting = ''
+          await expect
+            .poll(
+              async () => {
+                if (requests.length < expected) return false
+                waiting = JSON.parse(await archive.run(root, JSON.stringify({ action: 'waiting', session: threadId })))
+                return !!waiting && waiting !== previous
+              },
+              { interval: 25, timeout: 8000 },
+            )
+            .toBe(true)
+          expect(requests).toHaveLength(expected)
+          expect(archive.latest(root)).toMatchObject({
+            id: waiting,
+            state: 'complete',
+            about: expect.stringContaining('waiting for the user'),
+          })
+          if (display) {
+            await showTasks(true)
+            expect(requests).toHaveLength(expected)
+          }
+          await rpc.call('turn/start', { threadId, input })
+          return waiting
+        }
+        await showTasks()
+        expect(requests).toHaveLength(0)
+        await rpc.call('turn/start', { threadId, input: pick('shift') })
+        const reply = [textInput('Owner reply.')]
+        const first = racing ? '' : await resumeAfterWait(3, '', twice ? pick('shift') : reply)
+        await waitFor('first resume', Promise.race([firstResume.promise, end.promise]))
         // The second shift and the status probes start only after the first letter arrives.
         // Give each phase its own deadline within the overall test timeout.
-        async function waitFor(phase: string, done: Promise<void>) {
+        async function waitFor(phase: string, done: Promise<void>, limit = 8000) {
+          const timeout = deferred<void>()
           const timer = setTimeout(() => {
-            end.reject(new Error(`Waiting for ${phase} after ${requests.length} model requests: ${notices.join('\n').slice(-900)}`))
-          }, 8000)
+            timeout.reject(new Error(`Waiting for ${phase} after ${requests.length} model requests: ${notices.join('\n').slice(-900)}`))
+          }, limit)
           try {
-            await done
+            await Promise.race([done, timeout.promise])
           } finally {
             clearTimeout(timer)
           }
         }
-        await waitFor('first resume', Promise.race([firstResume.promise, end.promise]))
         expect(requests[3]?.split('Unique fixture letter body').length).toBe(2)
         expect(requests[3]?.split('how the shift mod works:').length).toBe(2)
         expect(requests[3]?.split('Acceptance marker').length).toBe(2)
         expect(requests[3]).not.toContain('Hidden heading')
+        if (twice) await resumeAfterWait(6, first, reply)
         await waitFor(twice ? 'second resume' : 'final response', end.promise)
         expect(requests[0]).toContain('The user asks you to shift now')
         expect(requests[0]).not.toContain('Estimated text tokens (4 characters per token).')
@@ -225,7 +248,6 @@ trust_level = "trusted"
         expect(requests[0]?.split('Acceptance marker').length).toBe(2)
         expect(requests[0]?.split('how the shift mod works:').length).toBe(2)
         expect(requests[2]).toContain('HOLD-THIS')
-        if (display) expect(notices.join('\n')).toContain('to see your cases or sft web to open the Shift board')
         if (racing) {
           // The owner's turn has already received the letter. No automatic
           // continuation should remain for the prompt hook to stop next.
