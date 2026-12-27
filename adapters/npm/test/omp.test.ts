@@ -157,6 +157,21 @@ test('OMP stays inactive in noninteractive main sessions and preserves unrelated
   }
 })
 
+test('OMP refreshes an unversioned main block even if its capability number still matches', async () => {
+  const root = await project('Upgrade')
+  const h = host(root)
+  h.entries.push({ customType: 'shift:main-block', data: { root, level: 1, doctrine: 'Old instructions', files: null } })
+  await h.emit('session_start')
+  const current = await h.prompt()
+  expect(current).toContain('Shift Full.')
+  expect(current).not.toContain('Old instructions')
+  const resumed = host(root)
+  resumed.entries.push(...h.entries)
+  await resumed.emit('session_start')
+  expect(await resumed.prompt()).toBe(current)
+  expect(resumed.entries.filter(e => e.customType === 'shift:main-block')).toHaveLength(2)
+})
+
 test('OMP can start mid-session and closes observations for denied tools', async () => {
   const root = await scratch('omp')
   const h = host(root)

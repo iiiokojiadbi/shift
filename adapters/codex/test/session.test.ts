@@ -118,63 +118,74 @@ test('a launcher read does not depend on acceptance of a concurrent creation not
   }
 }, 10000)
 
-test('interruption releases the owner request without compacting and a retry delivers only the new letter', async () => {
-  const root = await scratch('codex-interrupted')
-  const records = join(root, '.shift')
-  await mkdir(records)
-  await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
-  await writeFixture(join(records, 'board'), BOARD)
-  await writeFixture(join(records, 'letter'), LETTER, { session: 'cid' })
-  await writeFixture(join(records, 'decisions'), DECISIONS)
-  const prompts: Fields[] = []
-  const compactions: string[] = []
-  const session = new Session(
-    'cid',
-    root,
-    undefined,
-    async (method, params) => {
-      if (method === 'turn/start' || method === 'thread/inject_items') prompts.push(params)
-      if (method === 'thread/compact/start') {
-        compactions.push(String(params.threadId))
-        session.event('turn/started', { turn: { id: 'compact' } })
-        session.event('item/completed', { item: { type: 'contextCompaction' }, turnId: 'compact' })
-        session.event('turn/completed', { turn: { id: 'compact', status: 'completed' } })
-      }
-      return {}
-    },
-    () => {},
-  )
-  try {
-    const args = { after: 'wait', review: 'updated' }
-    session.event('turn/started', { turn: { id: 'first' } })
-    await session.tool('shift', args, 'first')
-    const input = [
-      { type: 'text', text: 'Keep my edits' },
-      { type: 'localImage', path: 'diagram.png' },
-    ]
-    const held = session.ownerRequest('turn/start', { input })
-    session.event('turn/completed', { turn: { id: 'first', status: 'interrupted' } })
-    await held
-    expect(compactions).toEqual([])
-    expect(prompts.filter(row => row.input)).toEqual([{ input }])
-    prompts.length = 0
-    await writeFixture(join(records, 'letter'), LETTER.replace('fixing tests', 'Retry with owner edits'), { session: 'cid' })
-    session.event('turn/started', { turn: { id: 'retry' } })
-    await session.tool('shift', args, 'retry')
-    session.event('turn/completed', { turn: { id: 'retry', status: 'completed' } })
-    await expect.poll(() => session.shifting, { interval: 10, timeout: 2000 }).toBe(false)
-    expect(compactions).toEqual(['cid'])
-    expect(prompts.filter(row => row.input)).toHaveLength(0)
-    expect(JSON.stringify(prompts)).not.toContain('Retry with owner edits')
-    await session.ownerRequest('turn/start', { input })
-    expect(prompts.filter(row => row.input)).toHaveLength(1)
-    const restored = JSON.stringify(prompts)
-    expect(restored.split('Retry with owner edits')).toHaveLength(2)
-    expect(restored).not.toContain('fixing tests')
-  } finally {
-    session.close()
-  }
-})
+test.each(['turn/start', 'thread/queue/start'])(
+  'after interruption a successful retry delivers only the new letter at %s',
+  async method => {
+    const root = await scratch('codex-interrupted')
+    const records = join(root, '.shift')
+    await mkdir(records)
+    await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
+    await writeFixture(join(records, 'board'), BOARD)
+    await writeFixture(join(records, 'letter'), LETTER, { session: 'cid' })
+    await writeFixture(join(records, 'decisions'), DECISIONS)
+    const prompts: Fields[] = []
+    const compactions: string[] = []
+    const session = new Session(
+      'cid',
+      root,
+      undefined,
+      async (method, params) => {
+        if (method === 'turn/start' || method === 'thread/queue/start' || method === 'thread/inject_items') prompts.push(params)
+        if (method === 'thread/compact/start') {
+          compactions.push(String(params.threadId))
+          session.event('turn/started', { turn: { id: 'compact' } })
+          session.event('item/completed', { item: { type: 'contextCompaction' }, turnId: 'compact' })
+          session.event('turn/completed', { turn: { id: 'compact', status: 'completed' } })
+        }
+        return {}
+      },
+      () => {},
+    )
+    try {
+      const args = { after: 'wait', review: 'updated' }
+      session.event('turn/started', { turn: { id: 'first' } })
+      await session.tool('shift', args, 'first')
+      const input = [
+        { type: 'text', text: 'Keep my edits' },
+        { type: 'localImage', path: 'diagram.png' },
+      ]
+      const held = session.ownerRequest('turn/start', { input })
+      session.event('turn/completed', { turn: { id: 'first', status: 'interrupted' } })
+      await held
+      expect(compactions).toEqual([])
+      expect(prompts.filter(row => row.input)).toEqual([{ input }])
+      prompts.length = 0
+      await writeFixture(join(records, 'letter'), LETTER.replace('fixing tests', 'Retry with owner edits'), { session: 'cid' })
+      session.event('turn/started', { turn: { id: 'retry' } })
+      await session.tool('shift', args, 'retry')
+      session.event('turn/completed', { turn: { id: 'retry', status: 'completed' } })
+      await expect.poll(() => session.shifting, { interval: 10, timeout: 2000 }).toBe(false)
+      expect(compactions).toEqual(['cid'])
+      expect(prompts.filter(row => row.input)).toHaveLength(0)
+      expect(JSON.stringify(prompts)).not.toContain('Retry with owner edits')
+      if (method === 'thread/queue/start') {
+        const queued = { threadId: 'cid', queuedSubmissionId: 'next' }
+        await session.afterShift('thread/queue/add', { threadId: 'cid', input, clientUserMessageId: 'message' })
+        expect(JSON.stringify(prompts)).not.toContain('Retry with owner edits')
+        await session.ownerRequest(method, queued)
+        expect(prompts.at(-1)).toEqual(queued)
+        expect(JSON.stringify(prompts.at(-2))).toContain('Retry with owner edits')
+        await session.ownerRequest('turn/start', { input })
+      } else await session.ownerRequest(method, { input })
+      expect(prompts.filter(row => row.input)).toHaveLength(1)
+      const restored = JSON.stringify(prompts)
+      expect(restored.split('Retry with owner edits')).toHaveLength(2)
+      expect(restored).not.toContain('fixing tests')
+    } finally {
+      session.close()
+    }
+  },
+)
 
 test('a rejected native injection is offered again only on real input', async () => {
   const root = await scratch('native-inject')

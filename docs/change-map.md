@@ -76,7 +76,7 @@ Check the shared terms in main and worker instructions, `shift_start`, `shift_gu
 
 **Start with** [Gauge and rules](../core/src/context/hint.ts), [readings](../core/src/types.ts) and [host measurements](adapters.md#slots).
 
-Check `shift_status`, prompt offers and tool results for main. The [terminal](../adapters/npm/tui.ts) and [server](../adapters/npm/server.ts) share [session reports](../adapters/npm/opencode/limits.ts). Check the [transcript reader](../adapters/codex/gauge.ts) and live token events against the same reminder targets.
+Check the [status label](../core/src/texts/terms.ts), `shift_status`, prompt offers and tool results for main. A change to available tool actions also needs a review of the [saved session block version](../core/src/context/session.ts) and each adapter’s resume path. The [terminal](../adapters/npm/tui.ts) and [server](../adapters/npm/server.ts) share [session reports](../adapters/npm/opencode/limits.ts). Check the [transcript reader](../adapters/codex/gauge.ts) and live token events against the same reminder targets.
 
 **Tests** — [Gauge](../core/test/gauge.test.ts), [transcript batches](../adapters/codex/test/gauge.test.ts), [terminal reports](../adapters/npm/test/opencode.test.ts) and the [installed package](../scripts/check-packed-npm.ts).
 

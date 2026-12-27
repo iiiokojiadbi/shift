@@ -24,7 +24,7 @@ import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MAIN_SHIFT, MECHANISM_
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
 import { builtInRules } from './user'
 
-export { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, WAIT_ONLY } from './terms'
+export { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, supportLabel, WAIT_ONLY } from './terms'
 
 export const SERVER_HINT =
   'For explicit waits (Full + Exp), start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
@@ -330,7 +330,7 @@ export const OMP_DIGEST_LIMIT =
 
 // The shift refused before anything is written: the harness would not let this history go.
 export const SHIFT_TOO_EARLY = (why: string) =>
-  `Nothing to shift yet: ${why} Nothing was written. Keep working with the records as they are, and shift once the history has grown — after the first hint.`
+  `Nothing to shift yet: ${why} Nothing was written. Explain that the history is too short. Keep the working letter current. Retry only if the user still wants a fresh history after more work.`
 
 // A reason the harness gives, in the mod's words: it reaches the model, which reads only "shift" and "let go". A word
 // inside a path or a file's name is left as it is, so the path still names the file.

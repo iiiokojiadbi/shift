@@ -126,7 +126,6 @@ export class Session {
   private toolsDone: Promise<unknown> = Promise.resolve()
   private acceptingTurn?: string
   private barrier?: ReturnType<typeof deferred<void>>
-  private queued = 0
   private transition?: { report: ReportReplacement; turn?: string; completedItem: boolean }
   private readonly loop: Loop
   private readonly courier: Courier
@@ -243,26 +242,21 @@ export class Session {
     if (!barrier) {
       if (method === 'turn/steer') return this.request(method, params)
       // A second start must see an accepted injection even if the first turn fails.
-      const start = this.replay.then(() => this.startOwner(params))
+      const start = this.replay.then(() => this.startOwner(method, params))
       this.replay = start.catch(() => {})
       return start
     }
-    this.queued++
     const replay = this.replay.then(async () => {
       await barrier.promise
       if (method === 'turn/steer' && this.activeTurn) {
         return this.request(method, { ...params, expectedTurnId: this.activeTurn })
       }
       if (this.activeTurn) await this.turnEnd.promise
-      const result = await this.startOwner(params)
+      const result = await this.startOwner(method, params)
       return method === 'turn/steer' ? { turnId: fields(result.turn).id } : result
     })
     this.replay = replay.catch(() => {})
-    try {
-      return await replay
-    } finally {
-      this.queued--
-    }
+    return replay
   }
 
   async afterShift(method: string, params: Fields) {
@@ -299,27 +293,31 @@ export class Session {
     })
   }
 
-  private async startOwner(params: Fields) {
+  private async startOwner(method: string, params: Fields) {
+    const start = method === 'thread/queue/start' ? method : 'turn/start'
     const prepared = await this.prompt(true)
     // The original owner input stays intact if another client restricted the thread during preparation.
     const role = this.currentRole?.() ?? 'main'
     if (role === 'worker') await this.workerContext()
     const args = { ...params }
     delete args.expectedTurnId
-    return role === 'main' ? this.startMain(args, prepared) : this.request('turn/start', args)
+    return role === 'main' ? this.startMain(start, args, prepared) : this.request(start, args)
   }
 
-  private async startMain(params: Fields, prepared: Awaited<ReturnType<Session['prompt']>>) {
+  private async startMain(method: 'turn/start' | 'thread/queue/start', params: Fields, prepared: Awaited<ReturnType<Session['prompt']>>) {
     this.requireRole('main')
     const { text, delivered } = prepared
     const items = !this.hookFile && text && contextItems(text)
-    if (items) {
+    // Starting a queued submission takes only its ID. Attach the context to
+    // the thread before starting it, never when merely adding an editable draft.
+    if (items || (method === 'thread/queue/start' && text)) {
       prepared.stage?.()
-      await this.request('thread/inject_items', { threadId: this.id, items })
+      if (items) await this.request('thread/inject_items', { threadId: this.id, items })
+      else await this.inject(text)
       // The thread now owns these items, independently of turn admission.
       await delivered()
       this.requireRole('main')
-      return this.request('turn/start', params)
+      return this.request(method, params)
     }
     const args = text
       ? {
@@ -330,7 +328,7 @@ export class Session {
           },
         }
       : params
-    const result = await this.request('turn/start', args)
+    const result = await this.request(method, args)
     await delivered()
     return result
   }

@@ -122,16 +122,11 @@ export class Bridge {
       const session = binding?.session
       if (binding?.role === 'worker' && session && method && ['turn/start', 'thread/queue/start', 'thread/queue/add'].includes(method))
         await session.workerContext(false, this.editShared)
-      if (binding?.role === 'main' && session && (method === 'turn/start' || method === 'turn/steer')) {
+      if (binding?.role === 'main' && session && (method === 'turn/start' || method === 'turn/steer' || method === 'thread/queue/start')) {
         this.toClient({ id, result: await session.ownerRequest(method, params) })
         return
       }
-      if (
-        binding?.role === 'main' &&
-        session &&
-        method &&
-        ['thread/compact/start', 'thread/queue/start', 'thread/queue/add'].includes(method)
-      ) {
+      if (binding?.role === 'main' && session && method && ['thread/compact/start', 'thread/queue/add'].includes(method)) {
         this.toClient({ id, result: await session.afterShift(method, params) })
         return
       }

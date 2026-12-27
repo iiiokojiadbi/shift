@@ -14,6 +14,7 @@ import {
   mayUseShiftTool,
   MEMORY_ONLY,
   missedShift,
+  NATIVE_CUE,
   nativeContext,
   nativeShift,
   observeContext,
@@ -369,15 +370,22 @@ export async function runHook(
       if (counts) notes.push(counts)
     }
     const previous = state.nativeOffer
-    if (
-      previous &&
-      (letter ||
+    if (previous) {
+      const moved = previous.path !== transcript
+      if (
+        letter ||
         !project.settings.enabled ||
-        previous.path !== transcript ||
         (row && row.phase !== 'delivered') ||
-        (transcript && (await retainedContext(transcript, previous, previous.marker))))
-    )
-      delete state.nativeOffer
+        (transcript && (await retainedContext(transcript, moved ? { ...previous, offset: 0 } : previous, previous.marker)))
+      ) {
+        delete state.nativeOffer
+      } else if (moved && (submit || (event === 'SessionStart' && input.source === 'resume'))) {
+        // A different rollout cannot prove that the original boundary still applies.
+        // Leave the saved letter available without replaying it into uncertain history.
+        notes.push(wrap({ kind: 'hint', body: NATIVE_CUE }))
+        delete state.nativeOffer
+      }
+    }
     if (letter) notes.push(letter)
     else if (
       input.hook_event_name === 'SessionStart' &&

@@ -47,6 +47,7 @@ import {
   SERVER_HINT,
   SHIFT_TOO_EARLY,
   STARTED,
+  supportLabel,
 } from '../texts/prompts'
 import { GUIDE_SECTIONS, guideHint, recordHelp, TOOL_TEXTS, type ToolText } from '../texts/tools'
 import { type Reading, type SupportLevel } from '../types'
@@ -209,7 +210,7 @@ const ROWS: readonly Row[] = [
       }
     },
   },
-  { name: STATUS_TOOL, run: async (_raw, call) => ({ result: await call.status() }) },
+  { name: STATUS_TOOL, run: async (_raw, call) => ({ result: supportLabel(call.level ?? 2) + '\n' + (await call.status()) }) },
   {
     name: SIZES_TOOL,
     run: async (raw, call) => {

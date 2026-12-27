@@ -146,6 +146,8 @@ export function checkpoint(db: Database): HookState | undefined {
   if (rows[0]?.id !== slot.header) return
   const { split, ...state } = JSON.parse(rows[0].state) as HookState & { split?: boolean }
   if (split !== true) throw Error('Unsupported session checkpoint. Start a fresh session with the current plugin.')
+  // A saved capability outside the current tool contract needs a fresh host probe.
+  if (state.level !== 1 && state.level !== 2) delete state.level
   for (const row of rows) {
     if (row.id === slot.map) state.map = JSON.parse(row.state)
     if (row.id === slot.watch) state.watch = JSON.parse(row.state)

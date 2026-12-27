@@ -29,7 +29,6 @@ export { mergeClaims, retainPending, type Suggestions } from './context/suggesti
 export * from './texts/doctrine'
 export * from './texts/prompts'
 export * from './texts/rows'
-export { savedIntroduction } from './texts/saved-introduction'
 export * from './texts/tools'
 export * from './types'
 export {

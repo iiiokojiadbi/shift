@@ -62,7 +62,7 @@ Update with `pi update npm:@iiiokojiadbi/shift`.
 omp install @iiiokojiadbi/shift
 ```
 
-Reopen the terminal and ask the agent for `shift_status` in a started project. The main terminal should report Full + Exp with OMP 19.6.1 and a package with `omp.ts` registered as its OMP extension. Earlier Shift packages may offer only memory or load the pi extension. See [OMP capabilities](adapter-omp.md#oh-my-pi-omp).
+Reopen the terminal and ask the agent for `shift_status` in a started project. The main terminal should report Full + Exp with OMP 19.8.14 and a package with `omp.ts` registered as its OMP extension. Earlier Shift packages may offer only memory or load the pi extension. See [OMP capabilities](adapter-omp.md#oh-my-pi-omp).
 
 ### opencode
 
@@ -80,10 +80,11 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 
 **Choose which chat to open after updating.** Check the [release notes](../CHANGELOG.md) for every version you cross. Finish any pending shift and confirm that its letter arrived before closing the client.
 
+- **Coming from 0.90.0.** Keep your existing schema 4 project and saved letters. Update all clients and restart them. Remove any custom rule that calls `shift` on a reminder or passes `after="continue"`. Ask the main agent to check `shift_status` and `shift_guide()` on resume. A reminder now means save progress and keep working. Only request an explicit [shift and wait](workflow.md#start-in-a-project) when you want the agent to stop after replacing history.
 - **Compatible update.** If the project's settings and records still work and no upgrade step requires a fresh history, reopen the updated client and resume the same chat. Check `shift_status` and read a familiar record. Earlier messages keep the instructions delivered at the time. Use `shift_guide()` for the current rules.
 - **Incompatible transition.** When moving from settings schema 3 to 4, complete the conversion below, update all clients and start a new chat in each. A restart that automatically resumes the old chat keeps its earlier instructions and record names. In the new chat, check the map and board before continuing. Keep the old chat for reference.
 
-If Shift reports an incompatible settings schema, open [Upgrading an existing project](upgrade.md#upgrading-an-existing-project) for the version you are installing. An incompatible project cannot serve the in-session migration guide.
+The following conversion steps apply only to projects that still need a schema upgrade. If Shift reports an incompatible settings schema, open [Upgrading an existing project](upgrade.md#upgrading-an-existing-project) for the version you are installing. An incompatible project cannot serve the in-session migration guide.
 
 1. With **0.86.0**, run `shift_setup(section="migration")` on the original project, check both startup maps and finish pending shifts, drafts and backup publication. Complete any [earlier conversions](upgrade.md#upgrade-the-archive). Stop all writers. Preserve an independent full snapshot, the workspace catalog, backup configuration and matching clients.
 2. With **the target source checkout**, follow the [offline procedure](upgrade.md#update-the-installed-plugin) on a disposable copy. Check its private Git registration first. Save the approved plan revision and select the exact export in the settings preview before replacing the database. Keep both revisions outside the project. Settings rollback alone cannot restore an earlier archive.

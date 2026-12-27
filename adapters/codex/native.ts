@@ -15,6 +15,7 @@ import {
   SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
   START_TOOL,
+  supportLabel,
   TASKS_DESCRIPTION,
   TOOL,
   TOOLS,
@@ -275,11 +276,7 @@ async function serve() {
               content: [
                 {
                   type: 'text',
-                  text: [
-                    level === 1 ? 'Shift Full.' : 'Shift Full + Exp.',
-                    status(state.usage, project.settings.hints.soft, level),
-                    level === 1 ? SERVER_HINT : '',
-                  ]
+                  text: [supportLabel(level), status(state.usage, project.settings.hints.soft, level), level === 1 ? SERVER_HINT : '']
                     .filter(Boolean)
                     .join('\n'),
                 },

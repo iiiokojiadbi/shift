@@ -627,6 +627,24 @@ test('tool activity writes only progress until the map changes and drops old obs
   }
 })
 
+test('resume discards obsolete capability levels when the server probe times out', async () => {
+  const { root, home, hook, transcript } = await fixture()
+  await hook('SessionStart')
+  const { dir, file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
+  withSessionDb(file, db => db.exec("UPDATE checkpoint SET state=json_set(state, '$.level', 3) WHERE id = 1"))
+  const response = await runHook(
+    { hook_event_name: 'SessionStart', session_id: 'scope', cwd: root, transcript_path: transcript, source: 'resume' },
+    dir,
+    file,
+    undefined,
+    async () => undefined,
+  )
+  const text = String(response.hookSpecificOutput?.additionalContext)
+  expect(text).toContain('Shift Full.')
+  expect(text).toContain('## Working with Shift')
+  expect((await sessionState(file))?.level).toBe(1)
+})
+
 test('unsupported session checkpoints fail closed', async () => {
   const { home, hook } = await fixture()
   await hook('SessionStart')
@@ -1234,6 +1252,29 @@ for (const rotate of [false, true]) {
     expect(await hook('UserPromptSubmit', { transcript_path: path, turn_id: 'c' })).not.toContain('save your working letter now')
   })
 }
+
+test.each([true, false])(
+  'a new rollout after a native shift checks the surviving offer (retained: %s)',
+  async retained => {
+    const { root, hook } = await fixture()
+    await hook('SessionStart')
+    archive.query(root, { action: 'working-write', session: 'scope', changes: { letter: { text: LETTER, revision: '' } } })
+    const message = await hook('SessionStart', { source: 'compact' })
+    expect(message).toContain('HOLD-THIS')
+    const path = join(root, 'resumed')
+    await writeFixture(
+      path,
+      retained
+        ? `{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"text":${JSON.stringify(message)}}]}}\n`
+        : '',
+    )
+    const resumed = await hook('SessionStart', { source: 'resume', transcript_path: path })
+    expect(resumed).not.toContain('HOLD-THIS')
+    expect(resumed.includes('If no letter accompanies')).toBe(!retained)
+    expect(await hook('UserPromptSubmit', { prompt: 'Go', transcript_path: path })).not.toMatch(/HOLD-THIS|If no letter accompanies/)
+  },
+  10000,
+)
 
 test('a rollback retires an unrecorded native offer before resume', async () => {
   const { root, hook, transcript } = await fixture()

@@ -929,6 +929,7 @@ test('a terminal worker starts scoped, survives reopening, and leaves the main b
     expect(worker.sent).toEqual([])
     expect(worker.saved).toMatchObject([{ type: 'custom', customType: 'shift:role', data: 'worker' }, { customType: 'shift:worker-watch' }])
     expect((await readdir(join(root, '.shift'))).sort()).toEqual(files)
+    expect(await main.call('shift_status')).toContain('Shift Full + Exp.')
     expect(await main.call('shift_status')).toContain('Used:')
     const entries = [...branch(400), ...worker.saved]
     const reopened = load(root, 0, () => entries)
@@ -1279,6 +1280,17 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
   expect(order.indexOf('First term')).toBeLessThan(order.indexOf('<shift-record name=\\"map'))
   expect(await pi.call('shift_guide')).toBe((first.systemPromptOptions.sections as { shift: string }).shift)
   expect(first.systemPromptOptions.contextFiles).toEqual([{ path: 'details.md', content: 'Initial file' }])
+  const previous = structuredClone(pi.saved)
+  const entry = previous.find(row => (row as { customType: string }).customType === 'shift:map-file') as {
+    data: { version?: number; doctrine: string }
+  }
+  delete entry.data.version
+  entry.data.doctrine = 'At the final hint shift now. Use after="continue".'
+  const upgrade = load(root, 0, () => previous)
+  await upgrade.on('session_start')
+  const nextBlock = (await prepare(upgrade)).systemPromptOptions.sections
+  expect(nextBlock).toMatchObject({ shift: expect.stringContaining('Shift Full + Exp.') })
+  expect(JSON.stringify(nextBlock)).not.toContain('continue"')
   const legacy = structuredClone(pi.saved)
   const snapshot = legacy.find(row => (row as { customType: string }).customType === 'shift:map-file') as {
     data: { map?: { name?: string }; others: { name?: string }[] }

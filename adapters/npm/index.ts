@@ -67,6 +67,7 @@ import {
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
+  SESSION_FILES_VERSION,
   sessionDoctrine,
   type SessionFile,
   sessionRoleFor,
@@ -304,9 +305,10 @@ export default function shift(pi: ExtensionAPI): void {
           counts?: string
           others?: SessionFile[]
           mapIndex?: number
+          version?: number
           doctrine?: string
         } | null
-        if (!saved?.others || !saved.doctrine || saved.root !== ctx.cwd) {
+        if (saved?.version !== SESSION_FILES_VERSION || !saved.others || !saved.doctrine || saved.root !== ctx.cwd) {
           looks = FRESH_LOOKS
           break
         }
@@ -608,7 +610,7 @@ export default function shift(pi: ExtensionAPI): void {
       carried = undefined
       counts = await taskCounts(loadedProject)
       const others = mapFile ? records.toSpliced(mapIndex, 1) : records
-      pi.appendEntry(fileEntry, { root: ctx.cwd, map: mapFile, mapIndex, counts, others, doctrine })
+      pi.appendEntry(fileEntry, { version: SESSION_FILES_VERSION, root: ctx.cwd, map: mapFile, mapIndex, counts, others, doctrine })
       pi.appendEntry(mapEntry, mapCheckpoint(looks))
     }
     // Records changed between runs — by the owner's hand or another session — a hint, and after a wait the letter.

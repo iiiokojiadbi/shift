@@ -12,8 +12,8 @@ import { workerChanges, type WorkerWatch } from './changes'
 import { workerContext, workerProfile } from './instructions'
 import { deliveredMap } from './map-reads'
 
-// Rebuild older cached blocks that could contain an unpublished documentation map.
-export const SESSION_FILES_VERSION = 8
+// Rebuild a cached main block when its instructions no longer match the tool contract.
+export const SESSION_FILES_VERSION = 9
 
 // Only files go to the host. Keep the complete index and budget decision
 // together until observation or measurement finishes, even if files are copied.

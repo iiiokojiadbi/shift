@@ -103,7 +103,9 @@ The host decides when to replace history and whether the next turn runs. Shift h
 | **Full** | Keep project knowledge, decisions, the board and a private letter up to date. After a confirmed history replacement, recover the letter or a reminder to check current records. |
 | **Full + Exp** | Full plus an explicit shift on your request. The agent saves its work, requests a fresh history and waits for your next message. |
 
-To try a shift with Full + Exp, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
+**For a long task, just let the agent work.** A reminder tells it to save progress and keep going. If the host continues the same turn after compaction, the agent may get a prompt to read the board and letter before the full letter can arrive.
+
+**To stop after a shift**, use `$shift:shift` in Codex or `/shift` elsewhere with Full + Exp. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
 
 Shift supports interactive terminals (TUIs). The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).
 

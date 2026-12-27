@@ -844,11 +844,14 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await restarted.close()
 
   const cache = storage.get('context:reader') as { version?: number; block: { files: string }; checkpoint: { mapNotes: string[] } }
-  delete cache.version
+  cache.version = 8
+  Object.assign(cache.block, { doctrine: 'At the final hint shift now. Use after="continue".' })
   cache.block.files += '\n<file path="beads:claimed">stale task card</file>'
   cache.checkpoint.mapNotes = ['Queued before the interrupted upgrade.']
   const upgraded = await setup(root, storage)
-  expect(await upgraded.context('reader')).not.toContain('stale task card')
+  const current = await upgraded.context('reader')
+  expect(current).not.toMatch(/stale task card|after="continue"/)
+  expect(current).toContain('Shift Full + Exp.')
   expect(await upgraded.prompt('reader')).toContain('Queued before the interrupted upgrade.')
   expect(await upgraded.prompt('reader')).not.toContain('Queued before')
   expect(storage.get('context:reader')).toHaveProperty('version')
@@ -2083,6 +2086,7 @@ test('slow model lookups cannot use an old window or displace a newer terminal r
     expect(await delayed).toBeNull()
     expect(await pending).not.toContain('200K window')
     expect(await status()).toContain('by itself at 210K')
+    expect(await status()).toContain('Shift Full + Exp.')
     expect(await handlers.begin({ sessionID })).toBeNull()
   } finally {
     await host.close()

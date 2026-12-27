@@ -149,9 +149,10 @@ test('a run parses its arguments and refuses; only the main agent shifts, once a
     callOn(project, { cannotLetGo: async () => 'the history is 12K tokens.' }),
   )
   expect(early).toEqual({ deny: expect.stringContaining('Nothing to shift yet: the history is 12K tokens. Nothing was written.') })
+  expect(early).toHaveProperty('deny', expect.not.stringContaining('after the first hint'))
   expect(await tool('shift_history').run({ count: 0 }, callOn(project))).toEqual({ deny: expect.stringContaining('count') })
   expect(await tool('doc_outline').run({}, callOn(project))).toEqual({ deny: expect.stringContaining('path') })
-  expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
+  expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'Shift Full + Exp.\nSTATUS' })
 })
 
 test('removed shift arguments never accept a different letter or description', async () => {
@@ -323,7 +324,7 @@ test("a project that has not started Shift shows the start tool alone, refuses e
     result: expect.stringContaining('already running'),
     started: true,
   })
-  expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
+  expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'Shift Full + Exp.\nSTATUS' })
   // A project with records of its own but no board is missing one of them: nothing is written.
   const own = await memoryProject({ [`${R}/decisions`]: DECISIONS })
   expect(await tool('shift_start').run({}, callOn(own))).toMatchObject({
@@ -1167,6 +1168,9 @@ test('every main level maintains project knowledge even when shifts are restrict
     expect(rules.includes('before the host replaces history')).toBe(level === 1)
     expect(rules.includes('Only an explicit request')).toBe(level === 2)
     expect(rules).toContain('keep working')
+    expect(rules).toContain('At the final reminder update the board and save your private working letter now')
+    expect(rules).toContain('shift_read(name="board") and shift_read(name="letter") before resuming')
+    expect(rules).not.toContain('after="continue"')
     expect(start.doctrine.includes('Only the main chat can shift.')).toBe(level !== 1)
     expect(start.doctrine).toMatch(/Workers and subagents.*filtered map.*limited Shift tools.*resume/)
     expect(start.doctrine).toContain('Subagents are read-only in Shift')

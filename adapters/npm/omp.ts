@@ -25,7 +25,6 @@ import {
   type MapUpdate,
   mayUseShiftTool,
   measuredThreshold,
-  MEMORY_ONLY,
   type MemoryPorts,
   NATIVE_CUE,
   nativeShift,
@@ -49,6 +48,7 @@ import {
   RESUME_DESCRIPTION,
   resumeGo,
   resumeWithInput,
+  SESSION_FILES_VERSION,
   sessionDoctrine,
   SHIFT_COMMAND,
   SHIFT_NOW,
@@ -64,7 +64,6 @@ import {
   tasksView,
   TOOL,
   TOOLS,
-  WAIT_ONLY,
   type WorkerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
@@ -73,7 +72,7 @@ import { loadTodoSettings, openTodos } from './omp/todos'
 import { OmpTurn } from './omp/turn'
 import { projectAt, startupPort, toolPath } from './store'
 
-type Block = { level?: SupportLevel; root: string; doctrine: string; files: string | null }
+type Block = { version: number; level: SupportLevel; root: string; doctrine: string; files: string | null }
 const cueEntry = 'shift:cue'
 const nativeEntry = 'shift:native'
 const blockEntry = 'shift:main-block'
@@ -204,7 +203,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
         },
         status: async () => {
           boundary = undefined
-          return (level === 1 ? MEMORY_ONLY : WAIT_ONLY) + '\n' + (await gaugeStatus(port.gauge))
+          return gaugeStatus(port.gauge)
         },
       }
     }
@@ -305,7 +304,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       }
       if (entry.customType === blockEntry) {
         const saved = entry.data as Block
-        if (saved.root === root && (saved.level ?? 1) === level) block = saved
+        if (saved.root === root && saved.version === SESSION_FILES_VERSION && saved.level === level) block = saved
         else {
           if (saved.root === root) carried = looks.map?.suggested
           looks = FRESH_LOOKS
@@ -607,6 +606,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       if (!branch.current) return
       carried = undefined
       block = {
+        version: SESSION_FILES_VERSION,
         root,
         level,
         doctrine: sessionDoctrine(project.settings, level).doctrine,

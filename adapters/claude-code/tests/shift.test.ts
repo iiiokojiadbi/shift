@@ -1594,19 +1594,21 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
   const key = 'context:reader /proj'
   const cached = saved.get(key) as { version?: number; files: string; checkpoint: { mapNotes: string[] } }
   const oldFiles = '<shift-record name="decisions">\n## Working with Shift\nPrior rules\n</shift-record>'
-  saved.set(key, { version: 8, files: oldFiles, checkpoint: cached.checkpoint })
+  saved.set(key, {
+    version: 8,
+    doctrine: 'At the final hint shift now. Use after="continue".',
+    files: oldFiles,
+    checkpoint: cached.checkpoint,
+  })
   await start()
   const resumed = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
   const instruction = resumed.sections.find(s => s.id === 'shift:doctrine')?.text
-  expect(instruction).toContain('This copy includes built-in rules')
-  expect(instruction).not.toContain('## Working with Shift')
-  expect(await full()).toBe(oldFiles)
+  expect(instruction).toContain('Shift Full + Exp.')
+  expect(instruction).not.toContain('after="continue"')
+  expect(await full()).not.toContain('Prior rules')
   const guide = await $.tool.call({ tool: 'mcp__shift__shift_guide' })
   expect(String(guide.result)).toContain('Save yourself a second investigation')
-  expect(await full()).toBe(oldFiles)
-  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'old', toolUses: [] }] })
-  expect(await full()).not.toContain('Prior rules')
-  expect((saved.get(key) as { doctrine: string }).doctrine).toContain('Save yourself a second investigation')
+  expect((saved.get(key) as { doctrine: string }).doctrine).toBe(instruction)
   saved.set(key, {
     files: `${cached.files}\n<file path="beads:claimed">stale task card</file>`,
     checkpoint: { ...cached.checkpoint, mapNotes: ['Queued before the interrupted upgrade.'] },
@@ -1941,6 +1943,7 @@ test('summary readings refresh on demand and across models without a breakdown o
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
   const bash = () => $.tool.call({ tool: 'Bash', command: 'x' } as never)
   const status = async () => String((await $.tool.call({ tool: 'mcp__shift__shift_status' })).result)
+  expect(await status()).toContain('Shift Full + Exp.')
   expect(await status()).toContain('automatic threshold is unknown')
   summary = { isAutoCompactEnabled: true, autoCompactThreshold: 160_000 }
   expect(await status()).toContain('by itself at 160K')

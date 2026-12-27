@@ -142,7 +142,7 @@ function continueWork(level: SupportLevel) {
 
 Preparation gives you a checklist for an explicit shift. Use review="updated" if you changed the reviewed material during this stretch, otherwise "no_changes_needed". Editing only the letter does not count.
 
-Example: the user asks you to shift now and you corrected a procedure. After preparation and the letter save, call shift(after="wait", review="updated") alone. If refused, resolve the reported issue before trying again. After acceptance, send your complete reply without further tool calls.`
+Example: the user asks you to shift now and you corrected a procedure. After preparation and the letter save, call shift(after="wait", review="updated") alone. On refusal, check the reason before deciding whether a retry is appropriate. After acceptance, send your complete reply without further tool calls.`
   }
 
 If asked to resume a specific shift, use only its matching letter. If it is missing, report the problem and stop automatic work.`
@@ -217,7 +217,7 @@ Shift uses this working letter. Call shift alone with after="wait" and review. $
 function flow(level: SupportLevel) {
   return `## Recovery and saved shifts
 
-The host controls routine history replacement. Keep working after updating your letter. Shift can save a snapshot on a confirmed replacement. If the letter is unavailable or has changed, read this session's current letter and board. Verify Next against actual progress. A snapshot alone never starts a turn.
+The host controls routine history replacement. Keep working after updating your letter. Shift can save a snapshot on a confirmed replacement. If the letter is unavailable or has changed, use ${READ_TOOL}(name="board") and ${READ_TOOL}(name="letter"). Verify Next against actual progress. A snapshot alone never starts a turn.
 
 ${level === 1 ? `${MEMORY_ONLY}\n\n` : ''}For a missed restore use shift_history(action="take", id=…) once with the offered ID. The original chat keeps its wait. Check the restored letter against the current board and the latest request. When it names a case, check sft case show ID --json. Use only the requested letter. If it is missing, report that and stop automatic work.
 

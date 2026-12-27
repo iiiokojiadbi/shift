@@ -6,7 +6,6 @@ import {
   mapCheckpoint,
   type Project,
   renderSessionFiles,
-  savedIntroduction,
   SESSION_FILES_VERSION,
   sessionFiles,
   taskCounts,
@@ -50,13 +49,7 @@ export async function loadFiles($: EngineInterface, project: Project, doctrine: 
   if (saved?.checkpoint.map && (await $.session.messages()).length) {
     const old = saved.version !== SESSION_FILES_VERSION
     const block = old ? renderSessionFiles(await sessionFiles(project, { refresh: false })) : saved.files
-    // Early snapshots did not save the introduction. Only some versions
-    // delivered the work rules in the decisions record.
-    let instructions = doctrine
-    if (!old && saved.doctrine) instructions = saved.doctrine
-    else if (!old && block && /^<(?:shift-record name="decisions"|file path="[^"\n]+")>\n## Working with Shift\n/m.test(block))
-      instructions = savedIntroduction(project, saved.checkpoint.map.mode)
-    await update($, doctrineText, () => instructions)
+    await update($, doctrineText, () => (old ? doctrine : (saved.doctrine ?? doctrine)))
     await update($, files, () => block)
     await update($, countsPending, () => old || !!saved.countsPending)
     await update($, looks, () => ({ ...FRESH_LOOKS, ...saved.checkpoint }))

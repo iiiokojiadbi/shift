@@ -5,7 +5,7 @@
 - Delivery
 - Why not a percentage
 
-A model rarely shifts by itself: without a hint it does not, and a frequent hint does harm (see `docs/research.md`). So the mod hints at growth, not at a percentage, and not on every turn.
+Reminders give the main agent time to save progress before the host replaces history. Shift uses context growth and the active limit to time them. See the [research notes](research.md#lessons-from-billion-context).
 
 ## The rule
 
@@ -37,7 +37,7 @@ The agent may shift before the first hint on the user's request. Otherwise it ke
 
 ## The gauge
 
-The gauge is the stretch's count: the fill it started from, the fill and kind of the last reminder, whether the last let-go was unasked, and the growth per source. The harness gives no token count per row, so every row of the main history is counted in characters by source — a tool by its name, the agent's own responses, the user's messages, attachments and reminders — and a hint names the largest shares: "Mostly from: Bash 51%, your responses 30%". A large share of tool output no longer needed is the strongest reason to shift.
+The gauge is the stretch's count: the fill it started from, the fill and kind of the last reminder, whether the last let-go was unasked, and the growth per source. The harness gives no token count per row, so every row of the main history is counted in characters by source — a tool by its name, the agent's own responses, the user's messages, attachments and reminders — and a hint names the largest shares: "Mostly from: Bash 51%, your responses 30%". This breakdown helps the agent decide which results to summarize in its working letter.
 
 The core keeps the gauge over a `GaugeKeeper` port; the adapter only stores it and reads its history. The gauge lives in the harness's memory, so a fresh process (a restart, a resumed session) restores it once, at the first look with a reading of the fill: the base from the last shift's `about.md` if that shift was this session's, the growth from the history as it is, plus whatever it counted meanwhile, and the last milestone inferred from the base and the current fill if the gauge has no saved hint.
 
@@ -51,13 +51,13 @@ In both Full and Full + Exp, a soft reminder asks for a review at a stage bounda
 
 Once the host confirms an automatic replacement, the agent can receive the recovery hint even before the new history has a token count. The first available count sets the new baseline. A prompt carrying the hint reserves it while tools finish. If the prompt is dropped, the next prompt retries it. A waiting letter takes precedence. Otherwise the hint tells the agent to read the board with `shift_read(name="board")`, check the current case if resuming one and, when needed, read its working letter with `shift_read(name="letter")`.
 
-A hint goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — or between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history, so each milestone is delivered once per stretch. The user sees what the agent is told. In [opencode](adapter-opencode.md#opencode) the terminal shows the prepared prompt or a notification for a tool result. Other hosts can display a separate row. No hint while a shift is pending.
+A hint goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — or between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history, so each milestone is delivered once per stretch. A host can show reminders to the user. Private recovery text stays in the agent context. In [opencode](adapter-opencode.md#opencode) the terminal shows the prepared prompt or a notification for a tool result. Other hosts can display a separate row. No hint while a shift is pending.
 
 Only an explicit request for a new history calls for `shift(action="prepare")` in Full + Exp. The response includes the review checklist, letter format and wait instructions. Preparation leaves the history intact. Save the letter before submitting `after="wait"` and `review`.
 
 Preparation reports the estimated tokens left before automatic compaction only when the host supplies both usage and a valid automatic threshold. The window alone is not a deadline. Below 20,000 remaining tokens, prioritize critical checks and the letter. Carry unfinished checks in **Unverified**. With more room, take time to check the evidence. The estimate can change while you work.
 
-`shift_status` reports the fill and window, whether the automatic threshold is known, unknown or disabled, the growth since the last shift, the next reminders and the largest sources of growth.
+`shift_status` starts with the active main session mode, Full or Full + Exp. When a reading is available it reports the fill and window, whether the automatic threshold is known, unknown or disabled, the growth since the last shift, the next reminders and the largest sources of growth.
 
 ## Why not a percentage
 

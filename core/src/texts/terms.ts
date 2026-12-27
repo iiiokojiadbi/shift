@@ -11,6 +11,9 @@ export const KNOWLEDGE_FORMAT = `Save only verified findings. Use one record per
 export const MECHANISM_FORMAT = `For mechanism:subject use kind: mechanism, a # title and scope. Keep code locations in the source map so the explanation can stand on its own. Explain the steps and invariants under ## Flow. Give a repeatable check and expected result under ## Verification. Keep it self-contained without links or section hints.`
 
 export const MAIN_SHIFT = 'Only the main chat can shift.'
+export function supportLabel(level: SupportLevel) {
+  return level === 1 ? 'Shift Full.' : 'Shift Full + Exp.'
+}
 export const MEMORY_ONLY =
   'Shift Full. Maintain project knowledge, the board and your working letter. The host controls history replacement. Do not call shift.'
 export const WAIT_ONLY =
@@ -29,7 +32,7 @@ export function shiftTerms(shadow: boolean) {
 }
 
 export function shiftCycle(level: SupportLevel) {
-  const routine = `At a context reminder, check the board and ${REVIEW_SCOPE}. Update your private working letter, then keep working. Revise Next if the plan changes. The host replaces history when needed. After a replacement check the latest user request, board and actual results before relying on the letter. Skip completed work.`
+  const routine = `At a context reminder, follow its timing. Review the board and ${REVIEW_SCOPE} at the next stage boundary for a soft reminder. At the final reminder update the board and save your private working letter now, then keep working. Revise Next if the plan changes. The host replaces history when needed. If no letter arrives after replacement, use shift_read(name="board") and shift_read(name="letter") before resuming. Check the latest request and actual results. Skip completed work.`
   if (level === 1) return `${MEMORY_ONLY} ${routine}`
   return `${routine}
 
