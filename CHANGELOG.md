@@ -2,6 +2,26 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.91.0
+
+### Upgrade note
+
+- Finish pending shifts with your current client and confirm that the letter arrived. [Update and restart the clients](docs/install.md#upgrade-an-existing-project). Existing schema 4 projects need no conversion. Remove custom instructions that call `shift` on a reminder or pass `after="continue"`. On resume, ask the agent to check `shift_status` and `shift_guide()`.
+
+### Changed
+
+- The host now controls routine history replacement and continuation. A [reminder](docs/hints.md#delivery) asks the main agent to update its board and private letter, then keep working. Shift no longer starts an extra turn after compaction.
+- [Full and Full + Exp](README.md#support-levels) replace the numbered support levels. Both support automatic recovery. Full + Exp also lets you [ask for a shift and wait](docs/workflow.md#start-in-a-project) with `after="wait"`. Sub remains a separate helper role.
+- When the host installs a new history, Shift can [save the current letter](docs/project-memory.md#saved-shifts) even if the agent updated it while the host was preparing its summary. The agent gets the matching letter on an eligible prompt or a reminder to read the records. The workspace labels these snapshots **Host shift**.
+- In [OMP](docs/adapter-omp.md#turn-completion-and-recovery), normal work can use a background summary without triggering a second manual pass. Open tasks can stay on the list during an explicit wait. The returning agent gets a reminder to check them.
+- Agent tools display [shorter record revisions](docs/record-edits.md#read-a-revision) and distinguish a malformed revision from a concurrent edit. Existing full revisions still work.
+- The [verification plan](docs/development.md#commands) reuses independent results after edits to individual tests and ordinary manuals.
+
+### Fixed
+
+- Resuming a session after an upgrade refreshes incompatible shift instructions. `shift_status` reports the active mode even before the first context reading.
+- [Delivery after a restart](docs/adapter-codex.md#replacement-and-delivery-receipts) accounts for a changed transcript. The source launcher supplies a waiting letter before a queued submission starts.
+
 ## 0.90.0
 
 ### Added
