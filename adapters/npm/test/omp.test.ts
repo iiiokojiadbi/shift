@@ -243,7 +243,7 @@ const stop = () => ({
   last_assistant_message: { stopReason: 'stop' },
 })
 
-async function terminal(level = 3, mode?: string) {
+async function terminal(level = 3, hostMethod?: string) {
   const root = await project('Topic')
   await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=[]\n')
   await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'omp:one' })
@@ -259,25 +259,17 @@ async function terminal(level = 3, mode?: string) {
       : undefined,
   )
   const calls: CompactOptions[] = []
-  const replace = async (method?: string) => {
+  const replace = async (method?: string, fromExtension = false) => {
     const entry = { ...compactEntry, ...(method ? { method } : {}), id: 'replacement-' + h.entries.length }
     h.entries.push({ ...JSON.parse('{"type":"compaction"}'), ...entry })
-    await h.emit('session_compact', { compactionEntry: entry })
+    await h.emit('session_compact', { compactionEntry: entry, fromExtension })
   }
   h.ctx.compact = async options => {
     calls.push(options)
-    await replace(options.mode)
+    await replace(hostMethod)
     options.onComplete(compactEntry)
   }
-  const original = process.env.SHIFT_OMP_COMPACTION
-  try {
-    if (mode) process.env.SHIFT_OMP_COMPACTION = mode
-    else delete process.env.SHIFT_OMP_COMPACTION
-    await h.emit('session_start')
-  } finally {
-    if (original === undefined) delete process.env.SHIFT_OMP_COMPACTION
-    else process.env.SHIFT_OMP_COMPACTION = original
-  }
+  await h.emit('session_start')
   const request = (after = 'wait') => h.execute('shift', { review: 'no_changes_needed', after })
   const end = async () => {
     await h.emit('session_stop', stop())
@@ -447,14 +439,19 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   expect(h.sent).toHaveLength(1)
 })
 
-test.each(['wait', 'continue'])('handoff preserves Hold and delivers one letter on %s', async after => {
-  const h = await terminal(after === 'wait' ? 2 : 3, 'handoff')
+test.each([
+  ['soft', 'wait'],
+  ['handoff', 'continue'],
+  ['other', 'continue'],
+])('OMP chooses %s and delivers one letter on %s', async (method, after) => {
+  const h = await terminal(after === 'wait' ? 2 : 3, method)
   await h.request(after)
   await h.end()
   await h.parked()
   if (after === 'continue') await until(() => h.sent.length === 1)
   expect(h.calls).toHaveLength(1)
-  expect(h.calls[0]).toMatchObject({ mode: 'handoff', suppressContinuation: true })
+  expect(h.calls[0]).not.toHaveProperty('mode')
+  expect(h.calls[0]!.suppressContinuation).toBe(true)
   expect(h.calls[0]!.internalGuidance).toContain('HOLD-THIS')
   expect((await h.record()).state).toBe('complete')
   expect(h.sent).toHaveLength(after === 'wait' ? 0 : 1)
@@ -466,19 +463,42 @@ test.each(['wait', 'continue'])('handoff preserves Hold and delivers one letter 
   expect(await h.note()).not.toContain('HOLD-THIS')
 })
 
-test('a mode mismatch cannot complete a handoff and an unknown mode cannot start a shift', async () => {
-  const invalid = await terminal(3, 'other')
-  await expect(invalid.request()).rejects.toThrow('SHIFT_OMP_COMPACTION')
-  expect(invalid.entries.some(row => row.customType === 'shift:channel')).toBe(false)
-  const h = await terminal(3, 'handoff')
+test.each(['extension', 'different cut', 'two replacements', 'error after replacement'])(
+  'an ambiguous replacement stays unconfirmed on %s',
+  async scenario => {
+    const h = await terminal()
+    h.ctx.compact = async options => {
+      await h.replace('handoff', scenario === 'extension')
+      if (scenario === 'two replacements') await h.replace('soft')
+      if (scenario === 'error after replacement') return options.onError(new Error('cancelled'))
+      options.onComplete(scenario === 'different cut' ? { ...compactEntry, firstKeptEntryId: 'other' } : compactEntry)
+    }
+    await h.request('continue')
+    await h.end()
+    await h.parked()
+    expect((await h.record()).state).toBe('unsettled')
+    expect(h.sent).toEqual([])
+    expect(await h.note()).toContain('unconfirmed shift')
+  },
+)
+
+test.each(['wait', 'continue'])('a queued prompt during cleanup gets the recovery notice before %s returns', async after => {
+  const h = await terminal()
+  let queued: string | undefined
   h.ctx.compact = async options => {
-    await h.replace('soft')
+    h.calls.push(options)
+    h.ctx.getContextUsage = () => ({ tokens: 1200, contextWindow: 100000 })
     options.onComplete(compactEntry)
+    // OMP can wait for a queued command to start a prompt before compact returns.
+    queued = await h.note()
   }
-  await h.request('continue')
+  await h.request(after)
   await h.end()
-  await h.parked()
-  expect((await h.record()).state).not.toBe('complete')
+  await until(() => queued !== undefined)
+  expect(queued).toContain('unconfirmed shift')
+  expect(queued).not.toContain('<letter shift=')
+  expect(await h.record()).toMatchObject({ state: 'unsettled', files: { letter: LETTER } })
+  expect(h.calls).toHaveLength(1)
   expect(h.sent).toEqual([])
 })
 
@@ -508,7 +528,7 @@ test.each(['tool', 'replacement', 'tool then replacement'])(
     await h.end()
     await until(() => h.sent.length === 1)
     expect(h.sent[0]).toContain('s-0000000000000002')
-    expect(h.calls[0]!.mode).toBe('soft')
+    expect(h.calls[0]).not.toHaveProperty('mode')
   },
 )
 

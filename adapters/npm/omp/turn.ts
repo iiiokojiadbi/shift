@@ -13,7 +13,6 @@ import {
   type LoopState,
   NOT_CONTINUED,
   OMP_DIGEST_LIMIT,
-  OMP_INVALID_MODE,
   OMP_NEW_INPUT,
   OMP_OPEN_TODOS,
   OMP_SEPARATE_SHIFT,
@@ -23,7 +22,7 @@ import {
   wakeFor,
 } from '../../../core/src/index'
 import { projectAt } from '../store'
-import type { CompactEvent, CompactOptions, Context, Entry, OmpPort, Stop, Summary, TodoSnapshot } from './port'
+import type { CompactEvent, Context, Entry, OmpPort, Stop, Summary, TodoSnapshot } from './port'
 
 const channel = 'shift:channel'
 const letterBranch = 'shift:letter-branch'
@@ -35,11 +34,6 @@ type Checkpoint = { note?: WaitNote; id?: string; received?: string }
 type Scope = { root: string; actor: string }
 type Receipt = { event?: CompactEvent; finish(): void }
 const boundary = (ctx: Context) => ctx.sessionManager.getBranch().findLast(e => 'type' in e && e.type === 'compaction')?.id
-
-function shiftMode(): CompactOptions['mode'] | undefined {
-  const mode = process.env.SHIFT_OMP_COMPACTION || 'soft'
-  if (mode === 'soft' || mode === 'handoff') return mode
-}
 
 // OMP checks the latest branch snapshot before session_stop. A view or a
 // failed change does not replace it; a manual edit or an empty list does.
@@ -59,7 +53,6 @@ function openTodos(entries: readonly Entry[]) {
 }
 
 export class OmpTurn implements Loop {
-  private readonly mode = shiftMode()
   private state: LoopState = FRESH_LOOP
   private anchor: string | null = null
   private letter?: string
@@ -223,7 +216,6 @@ export class OmpTurn implements Loop {
     return next
   }
   async beforeShift(project: Project, ctx: Context) {
-    if (!this.mode) throw new Error(OMP_INVALID_MODE)
     await this.confirm(project)
     if (this.state.received) await dropWaiting(this, project, this.state.received)
     if (this.busy) throw new Error('A shift is already in progress.')
@@ -246,6 +238,9 @@ export class OmpTurn implements Loop {
     // before preparing that prompt so the agent can revise and retry now.
     // Never wait for the terminal flush: it can be waiting for this prompt.
     if (this.state.pending && !this.attempt) await this.end(false)
+    // A queued command can reach this hook after cleanup without a replacement
+    // event. Settle incomplete evidence now so the command gets the recovery note.
+    this.receipt?.finish()
     if (this.attempt) await this.attempt
   }
   stopped(event: Stop) {
@@ -264,8 +259,6 @@ export class OmpTurn implements Loop {
 
   private compact(instructions: string, stop?: Stop): Promise<Replacement> {
     const ctx = this.ctx
-    const mode = this.mode
-    if (!mode) return Promise.resolve({ outcome: 'refused', reason: OMP_INVALID_MODE })
     if (this.competing === 'prompt') return Promise.resolve({ outcome: 'refused', reason: OMP_NEW_INPUT })
     if (
       this.competing ||
@@ -288,7 +281,7 @@ export class OmpTurn implements Loop {
       const finish = (returned = false) => {
         if (this.receipt !== receipt) return
         const event = receipt.event
-        if (!returned && this.current && !(result && event) && !error) return
+        if (!returned && this.current && this.competing !== 'prompt' && !(result && event) && !error) return
         this.receipt = undefined
         const entry = event?.compactionEntry
         const latest = boundary(ctx)
@@ -299,7 +292,6 @@ export class OmpTurn implements Loop {
           result &&
           entry &&
           !event?.fromExtension &&
-          (entry.method === mode || (mode === 'soft' && entry.method === undefined)) &&
           latest !== previous &&
           latest === entry.id &&
           result.summary === entry.summary &&
@@ -312,8 +304,7 @@ export class OmpTurn implements Loop {
           // OMP budgets a split turn's prefix separately. Only the main
           // digest uses summaryMaxTokens. Never change the user's settings.
           const reason = error?.message ?? 'No matching replacement on the active branch.'
-          const limited =
-            mode === 'soft' && refused && reason.endsWith('Summarization failed: model output ended incomplete (stopReason: length)')
+          const limited = refused && reason.endsWith('Summarization failed: model output ended incomplete (stopReason: length)')
           resolve({ outcome: refused ? 'refused' : 'unknown', reason: limited ? OMP_DIGEST_LIMIT : reason })
         }
       }
@@ -325,7 +316,6 @@ export class OmpTurn implements Loop {
       }
       try {
         this.flushed = ctx.compact!({
-          mode,
           internalGuidance: instructions,
           suppressContinuation: true,
           onComplete: done => {

@@ -335,7 +335,6 @@ export const OMP_NEW_INPUT = 'new input arrived before the shift. Review the inp
 
 export const OMP_RESUMED = 'OMP continued working before the shift. Review the letter before retrying'
 export const OMP_REPLACED = 'OMP replaced the history independently. Check the working letter before retrying'
-export const OMP_INVALID_MODE = 'Set SHIFT_OMP_COMPACTION to soft or handoff and restart OMP before requesting a shift.'
 
 export const OMP_DIGEST_LIMIT =
   'OMP hit the digest output limit (stopReason: length). Before retrying, ask the user to approve a larger compaction.summaryMaxTokens for this session or lower /effort'
