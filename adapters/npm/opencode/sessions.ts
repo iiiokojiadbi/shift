@@ -6,12 +6,14 @@ import {
   FRESH_LOOKS,
   FRESH_LOOP,
   type Gauge,
+  letGoGauge,
   type Level,
   type Looks,
   type Loop,
   type LoopState,
   mapCheckpoint,
   type MapReceipt,
+  pendingNative,
   type PendingShift,
   renderSessionFiles,
   type Replacement,
@@ -77,6 +79,7 @@ export type Session = {
   pendingNotes?: PendingNotes
   queuedMaps: (MapReceipt & { id: string; expires?: number })[]
   queuedHint?: PendingHint
+  nativeOffer?: Pick<WaitOffer, 'messageID' | 'prefix' | 'length' | 'digest'> & { expires?: number }
   receiving: Promise<void>
   gauge: Gauge
   looks: Looks
@@ -127,6 +130,9 @@ export function sessionStore(
     const saved = (await ctx.storage.get(`context:${sessionID}`)) as
       | {
           version?: number
+          native?: Gauge['native']
+          nativeOffer?: Session['nativeOffer']
+          lastEnd?: string
           block: Session['block']
           checkpoint: ReturnType<typeof mapCheckpoint>
           carried?: Suggestions
@@ -161,7 +167,9 @@ export function sessionStore(
       waitOffers: waitOffers.filter(offer => !offer.admitted),
       admitted: waitOffers.find(offer => offer.admitted) ?? null,
       receiving: Promise.resolve(),
-      gauge: FRESH_GAUGE,
+      ...(saved?.native && saved.nativeOffer && { nativeOffer: saved.nativeOffer }),
+      gauge: saved?.native ? letGoGauge(true, saved.native) : FRESH_GAUGE,
+      ...(saved?.lastEnd && { lastEnd: saved.lastEnd }),
       looks: { ...FRESH_LOOKS, ...saved?.checkpoint },
       ...(saved?.carried ? { carried: saved.carried } : {}),
       queuedMaps: saved?.queuedMaps ?? [],
@@ -235,7 +243,12 @@ export function sessionStore(
             ...(session.queuedMaps.length ? { queuedMaps: session.queuedMaps } : {}),
           }
         : null
-    const saving = session.updating.then(() => keep(`context:${sessionID}`, value ?? null))
+    const native = pendingNative(session.gauge)
+    const data =
+      session.lastEnd || native
+        ? { ...value, ...(native && { native, nativeOffer: session.nativeOffer }), ...(session.lastEnd && { lastEnd: session.lastEnd }) }
+        : value
+    const saving = session.updating.then(() => keep(`context:${sessionID}`, data))
     session.updating = saving.catch(() => undefined)
     await saving
   }

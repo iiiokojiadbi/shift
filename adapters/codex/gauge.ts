@@ -16,7 +16,7 @@ import { fields } from './protocol'
 const SAMPLE_BYTES = 256 * 1024
 
 type Offer = {
-  level?: 1 | 3
+  level?: 1 | 2
   transcript: string
   offset: number
   turn?: string
@@ -83,7 +83,7 @@ export function freshSample(): Sample {
   return { gauge: FRESH_GAUGE, reading: { tokens: undefined, window: 0, threshold: undefined }, offset: 0 }
 }
 
-export function status({ gauge, reading }: Sample, softHints = true, level: 1 | 3 = 3) {
+export function status({ gauge, reading }: Sample, softHints = true, level: 1 | 2 = 2) {
   return renderStatus(gauge, {
     ...reading,
     level,
@@ -100,7 +100,7 @@ export async function sample(
   reset: boolean,
   hints = DEFAULT_SETTINGS.hints,
   turn?: string,
-  level: 1 | 3 = 3,
+  level: 1 | 2 = 2,
 ) {
   const handle = await open(transcript, 'r').catch(() => null)
   if (!handle) return null

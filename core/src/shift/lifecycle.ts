@@ -1,7 +1,7 @@
 // A smaller fill or an accepted request is not evidence of a new history.
 // Each adapter observes its own session and translates only terminal events.
 export type Replacement =
-  | { outcome: 'replaced'; before?: number; after?: number; carried?: boolean }
+  | { outcome: 'replaced'; before?: number; after?: number }
   | { outcome: 'refused'; reason: string }
   | { outcome: 'unknown'; reason: string }
 
@@ -31,22 +31,6 @@ export async function awaitReplacement(start: (report: ReportReplacement) => voi
 // A host with a separate prompt hook persists these phases across calls.
 // Only a recorded offer is final. A later owner prompt can retry a lost one.
 export type DeliveryPhase = 'prepared' | 'ready' | 'offered' | 'delivered'
-
-export type PromptDelivery = {
-  // Both reads and the wake are scoped to the accepted shift and its session.
-  phase(): DeliveryPhase | undefined
-  // Return a promise when a competing turn can still claim the letter.
-  ownerTurn(): Promise<void> | undefined
-  wake(): Promise<void>
-}
-
-export async function wakeIfNeeded(prompt: PromptDelivery): Promise<void> {
-  while (prompt.phase() === 'ready') {
-    const owner = prompt.ownerTurn()
-    if (!owner) return prompt.wake()
-    await owner
-  }
-}
 
 // The host may wrap an offer in other context. Check the entire offered text,
 // including repeated prefixes, without persisting a second copy of the letter.

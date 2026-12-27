@@ -46,7 +46,7 @@ Read project files with any tool. Reading a document does not prompt a navigatio
 
 A new review warning still gets through after an earlier reminder. Use the affected path and heading if there is no usable short address. Compare the advice with the current source before trusting or changing it. [Shift preparation](concept.md#the-loop) lists pending reviews, missing descriptions, knowledge and source checks without confirming anything. These counts are not writing targets.
 
-The introduction includes the [board and letter formats](project-memory.md#board-and-project-tasks). When a shift is due, `shift(action="prepare")` repeats the letter format. Use `flow` for recovery and history and `migration` for the upgrade procedure. For the current storage layout call `shift_setup()`. Its two topics cover backup health and migration checks.
+The introduction includes the [board and letter formats](project-memory.md#board-and-project-tasks). For a user-requested shift, `shift(action="prepare")` repeats the letter format. Use `flow` for recovery and history and `migration` for the upgrade procedure. For the current storage layout call `shift_setup()`. Its two topics cover backup health and migration checks.
 
 ## Layout
 
@@ -218,6 +218,6 @@ Preparation takes only `action="prepare"`. Submitting a shift requires `review="
 
 A submission with `letter`, `about` or `action="execute"` is refused before acceptance. Use the opening paragraph of **Where I am** for the description (up to 400 characters).
 
-Before saving a letter, Shift checks its four sections, the board, user rules, glossary, knowledge files, settings and git exclusion. A refusal identifies the affected record. The archive compares the snapshot with the same chat's last completed shift to detect unchanged work. A failed attempt can be retried. `shift_setup` checks the current project records on demand.
+Before accepting an explicit wait, Shift checks its four sections, the board, user rules, glossary, knowledge files, settings and git exclusion. A refusal identifies the affected record. The archive compares the snapshot with the same chat's last completed explicit shift to detect unchanged work. A failed attempt can be retried. `shift_setup` checks the current project records on demand.
 
 Shift checks changed records individually during work. It uses database revisions or file modification stamps to identify candidates, then compares fingerprints to skip unchanged text. A validation warning names the record and the problem so the agent can finish an edit in several steps. Checks across records run before the shift. [Change notices](project-memory.md#decisions-glossary-and-map) separately tell each session which sources to reread, including when the author of an edit is unknown.

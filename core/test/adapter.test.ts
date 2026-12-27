@@ -92,7 +92,6 @@ test('a restricted caller reads only shared material, with stable context until 
     knowledge: { project: async () => project, role: 'worker', tools: true, notifyChanges: true },
     memory: unavailable,
     shift: unavailable,
-    continue: async () => {},
   })
   const names = (await sub.tools()).map(t => t.name)
   expect(names).toEqual(['shift_read', 'doc_outline', 'docs_mentioning'])
@@ -143,19 +142,17 @@ test('module prefixes gate the same tool independently of shared discovery', asy
   })
   const one = registerShift({ knowledge, memory })
   const two = registerShift({ knowledge, memory, shift })
-  const three = registerShift({ knowledge, memory, shift, continue: async () => {} })
-  expect([one.level, two.level, three.level]).toEqual([1, 2, 3])
+  expect([one.level, two.level]).toEqual([1, 2])
   expect(() => registerShift({ knowledge, shift } as never)).toThrow()
-  expect(() => registerShift({ knowledge, memory, continue: async () => {} } as never)).toThrow()
   expect((await one.tools()).some(t => t.name === 'shift')).toBe(false)
   expect(await one.run(tool('shift_status'), {})).toEqual({ result: 'measured' })
   const input = { after: 'continue', review: 'no_changes_needed' }
-  expect(await one.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('level 1'))
-  expect(await two.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('level 2'))
+  expect(await one.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('Full'))
+  expect(await two.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('wait'))
   const extended = registerShift({ knowledge, memory, shift: () => ({ ...shift(), level: 3 as const }) })
-  expect(await extended.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('level 2'))
+  expect(await extended.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('wait'))
   expect(state.pending).toBeNull()
-  expect(await three.run(tool('shift'), input)).toHaveProperty('result')
+  expect(await two.run(tool('shift'), { ...input, after: 'wait' })).toHaveProperty('result')
 })
 
 test('client ceilings default to auto and never promote a worker or hide a lookup failure', async () => {

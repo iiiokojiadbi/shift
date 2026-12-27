@@ -6,17 +6,17 @@ import type { LetGoHarness } from '../shift/loop'
 import type { SupportLevel } from '../types'
 import { type KnowledgeCall, mayUseShiftTool, type MemoryPorts, type ShiftPorts, shownTools, type Tool, type ToolDone } from './registry'
 
-export type ContinueWith = NonNullable<LetGoHarness['continueWith']>
+export type DeliverInput = NonNullable<LetGoHarness['deliverInput']>
 
 // Host events can arrive on a shared server. Bind these ports to the current caller, never the catalog owner.
 export type ShiftModules = { knowledge: KnowledgeCall & KnowledgeOptions } & (
-  | { memory?: never; shift?: never; continue?: never }
-  | { memory: () => MemoryPorts; shift?: never; continue?: never }
-  | { memory: () => MemoryPorts; shift: () => ShiftPorts; continue?: ContinueWith }
+  | { memory?: never; shift?: never }
+  | { memory: () => MemoryPorts; shift?: never }
+  | { memory: () => MemoryPorts; shift: () => ShiftPorts }
 )
 
-export function handoverModules(level: SupportLevel, shift: () => ShiftPorts, resume: ContinueWith) {
-  return level === 1 ? {} : { shift, continue: level === 3 ? resume : undefined }
+export function handoverModules(level: SupportLevel, shift: () => ShiftPorts) {
+  return level === 1 ? {} : { shift }
 }
 
 // Some tool callers fill every optional field, including an empty or repeated
@@ -87,16 +87,14 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
 
 export function registerShift(modules: ShiftModules) {
   const { knowledge, memory, shift } = modules
-  if ((modules.continue !== undefined && (!shift || typeof modules.continue !== 'function')) || (shift && !memory))
-    throw Error('Shift modules must be registered in order.')
+  if (shift && !memory) throw Error('Shift modules must be registered in order.')
   const { tools = false, notifyChanges = false, ...call } = knowledge
   const role = call.role === 'main' && (call.subagent || !memory) ? 'worker' : call.role
   const editShared = tools && role === 'worker' && call.role === 'worker' && !call.subagent && call.editShared === true
-  const level: SupportLevel | undefined = role !== 'main' ? undefined : !shift ? 1 : modules.continue ? 3 : 2
+  const level: SupportLevel | undefined = role !== 'main' ? undefined : shift ? 2 : 1
   return {
     role,
     level,
-    continueWith: level === 3 ? modules.continue : undefined,
     async context(saved?: WorkerMemory | WorkerWatch) {
       if (role !== 'worker') return null
       return workerMemory(await call.project(), saved, { tools, notifyChanges, editShared })

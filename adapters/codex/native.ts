@@ -141,7 +141,7 @@ function available(thread: Fields | undefined, root: string) {
   return thread && !childThread(thread) && thread.cwd === root && ['idle', 'active'].includes(String(fields(thread.status).type))
 }
 
-async function support(input: Fields, explicit: boolean): Promise<1 | 3 | undefined> {
+async function support(input: Fields, explicit: boolean): Promise<1 | 2 | undefined> {
   let daemon: Daemon | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -154,7 +154,7 @@ async function support(input: Fields, explicit: boolean): Promise<1 | 3 | undefi
       }),
     ])
     if (!thread) return undefined
-    return available(thread, String(input.cwd)) ? 3 : 1
+    return available(thread, String(input.cwd)) ? 2 : 1
   } catch {
     return 1
   } finally {
@@ -262,7 +262,7 @@ async function serve() {
           if (thread && thread.cwd !== root) throw new Error('The calling thread no longer matches the project from the session hook.')
           // The catalog is the same in every project, so each call is checked against the project it comes from: in one
           // that has not started Shift only the tool that starts it answers.
-          const level = available(thread, root) ? 3 : 1
+          const level = available(thread, root) ? 2 : 1
           if (name === TOOL && level === 1) throw new Error(MEMORY_ONLY + ' ' + SERVER_HINT)
           const project = await projectAt(root)
           if (!project.started && name !== START_TOOL) throw new Error(NOT_STARTED)
@@ -276,7 +276,7 @@ async function serve() {
                 {
                   type: 'text',
                   text: [
-                    'Shift level ' + level + '.',
+                    level === 1 ? 'Shift Full.' : 'Shift Full + Exp.',
                     status(state.usage, project.settings.hints.soft, level),
                     level === 1 ? SERVER_HINT : '',
                   ]

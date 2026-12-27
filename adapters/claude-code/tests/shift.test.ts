@@ -275,12 +275,12 @@ test('the shift tool snapshots the letter and the project records, and accepts o
   const plan = await $.tool.call({ tool: 'mcp__shift__shift', action: 'prepare' })
   expect(String(plan.result)).toContain('Shift preparation only')
   expect(archive.entries).toHaveLength(0)
-  const invalid = await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue' } as never)
+  const invalid = await $.tool.call({ tool: 'mcp__shift__shift', after: 'wait' } as never)
   expect(invalid.deny).toContain('Pass review')
   expect(archive.entries).toHaveLength(0)
   const answer = await $.tool.call({
     tool: 'mcp__shift__shift',
-    after: 'continue',
+    after: 'wait',
     review: 'no_changes_needed',
   })
   expect(answer.deny).toBeUndefined()
@@ -340,180 +340,10 @@ test('records the project would commit go to its local exclude file, and the shi
   expect(files.get('/proj/.git/info/exclude')).toBe('.shift/\n')
 })
 
-test('continue: after the turn the history is let go with the hold, and the letter and the work start a turn', async ($, on) => {
-  const files = project()
-  const compacted: string[] = []
-  const submitted: string[] = []
-  const archive = stubSession(on, files)
-  const clock = mock.clock(on, { now: AT })
-  on('command.run', () => ({ text: undefined }))
-  on('session.compact', (_$: unknown, e: { instructions?: string }) => {
-    compacted.push(e.instructions ?? '')
-    return { messages: [{ role: 'user', text: 'SUMMARY', toolUses: [], toolResults: [] }], tokensBefore: 120000, tokensAfter: 9000 }
-  })
-  on('prompt.submit', (_$: unknown, e: { text: string }) => {
-    submitted.push(e.text)
-    return { text: e.text }
-  })
-  on('turn.complete', () => ({ text: '' }))
-
-  await $.tool.call({
-    tool: 'mcp__shift__shift',
-    after: 'continue',
-    review: 'no_changes_needed',
-  })
-  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
-  expect(compacted).toEqual([])
-  await clock.advance(500)
-
-  expect(compacted.length).toBe(1)
-  expect(compacted[0]).toContain('HOLD-THIS')
-  expect(submitted.length).toBe(1)
-  expect(submitted[0]).toContain('Shift done')
-  expect(submitted[0]).toContain('fixing tests')
-  expect(submitted[0]).not.toContain('.shift/tasks/')
-  expect(submitted[0]).not.toContain('«тесты зеленые перед коммитом»')
-  expect(submitted[0]).not.toContain('knowledge/experience-edits.md')
-  expect(archive.entries[0]?.files['map']).toBeUndefined()
-  expect(archive.entries[0]?.files['experience:edits']).toBe(EXPERIENCE_EDITS)
-  expect(submitted[0]).not.toContain('third replacement')
-  expect(archive.entries[0]?.files['summary.md']).toBeUndefined()
-  expect(archive.entries[0]?.about).not.toContain('summary_chars:')
-  expect(archive.entries[0]?.about).toContain('continuing')
-  expect(archive.entries[0]?.about).toContain('tokens: 120K → 50K')
-})
-
-test('continue: the message rides in the compaction history, and one line starts the turn', async ($, on) => {
-  const files = project()
-  const submitted: string[] = []
-  const archive = stubSession(on, files)
-  const clock = mock.clock(on, { now: AT })
-  // The /compact the let-go runs waits here: the compaction itself is raised from the test, as the engine's command
-  // raises it, while the let-go stands with the message ready to be appended.
-  let release: (() => void) | undefined
-  const commands: { command: string; args: string }[] = []
-  on('command.run', (_$: unknown, e: { command: string; args: string }) => {
-    commands.push({ command: e.command, args: e.args })
-
-    return new Promise(resolve => {
-      release = () => resolve({ text: 'Compacted' })
-    })
-  })
-  on('session.compact', () => ({
-    messages: [{ role: 'user', text: 'SUMMARY', toolUses: [], toolResults: [] }],
-    tokensBefore: 120000,
-    tokensAfter: 9000,
-  }))
-  on('prompt.submit', (_$: unknown, e: { text: string }) => {
-    submitted.push(e.text)
-    return { text: e.text }
-  })
-  on('turn.complete', () => ({ text: '' }))
-
-  await $.tool.call({
-    tool: 'mcp__shift__shift',
-    after: 'continue',
-    review: 'no_changes_needed',
-  })
-  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
-  await clock.advance(500)
-  expect(commands.map(one => one.command)).toEqual(['compact'])
-  expect(commands[0]?.args).toContain('HOLD-THIS')
-  // The engine's own compaction, with the instructions the command was asked with: the message goes into the history.
-  const replaced = await $.session.compact({
-    trigger: 'manual',
-    instructions: commands[0]?.args,
-    messages: [{ role: 'user', text: 'OLD', toolUses: [] }],
-  })
-  expect(replaced.messages?.at(-1)).toMatchObject({ text: expect.stringContaining('<letter shift=') })
-  release?.()
-  for (let waited = 0; waited < 20 && submitted.length === 0; waited++) await clock.advance(5)
-
-  // The letter and the board went into the replacement history: the turn starts from one line, never the
-  // whole message told twice.
-  expect(submitted).toHaveLength(1)
-  expect(submitted[0]).not.toContain('<letter shift=')
-  expect(submitted[0]).toContain('report the missing letter')
-  expect(submitted[0]).toContain(ID)
-  expect(replaced.messages?.[0]).toMatchObject({ text: 'SUMMARY' })
-  expect(archive.entries[0]?.files['summary.md']).toBeUndefined()
-  expect(archive.entries[0]?.about).toContain('continuing')
-  expect(archive.entries[0]?.about).toContain('tokens: 120K → 50K')
-})
-
-test('continue: an unrelated compaction neither takes the message nor settles the shift', async ($, on) => {
-  const files = project()
-  const submitted: string[] = []
-  const archive = stubSession(on, files)
-  const clock = mock.clock(on, { now: AT })
-  let release: (() => void) | undefined
-  on(
-    'command.run',
-    () =>
-      new Promise(resolve => {
-        release = () => resolve({ text: undefined })
-      }),
-  )
-  const triggers: (string | undefined)[] = []
-  on('session.compact', (_$: unknown, e: { trigger?: string }) => {
-    triggers.push(e.trigger)
-    return { messages: [{ role: 'user', text: `T-${e.trigger}`, toolUses: [], toolResults: [] }] }
-  })
-  on('prompt.submit', (_$: unknown, e: { text: string }) => {
-    submitted.push(e.text)
-    return { text: e.text }
-  })
-  on('turn.complete', () => ({ text: '' }))
-
-  await $.tool.call({
-    tool: 'mcp__shift__shift',
-    after: 'continue',
-    review: 'no_changes_needed',
-  })
-  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
-  await clock.advance(500)
-
-  // An unasked compaction while the let-go waits for its own: it takes nothing from the shift.
-  const auto = await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'OLD', toolUses: [] }] })
-  expect(auto.messages).toHaveLength(1)
-  expect(auto.messages?.[0]).toMatchObject({ text: 'T-auto' })
-  release?.()
-  for (let waited = 0; waited < 20 && submitted.length === 0; waited++) await clock.advance(5)
-
-  // Nothing stood for the shift's own compaction: the history is let go the plain way and the letter goes as the prompt.
-  expect(submitted).toHaveLength(1)
-  expect(submitted[0]).toContain('<letter shift=')
-  expect(triggers).toEqual(['auto', undefined])
-  expect(archive.entries[0]?.about).toContain('continuing')
-})
-
-test('continue: a lost command response never causes a second let-go or an automatic wake', async ($, on) => {
-  const archive = stubSession(on, project())
-  const clock = mock.clock(on, { now: AT })
-  const calls: string[] = []
-  // No command handler. The test host rejects the request.
-  on('session.compact', () => {
-    calls.push('compact')
-    return { skip: 'unexpected' }
-  })
-  on('prompt.submit', () => {
-    calls.push('prompt')
-    return { text: '' }
-  })
-  on('turn.complete', () => ({ text: '' }))
-  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', review: 'updated' })
-  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
-  await clock.advance(500)
-  expect(calls).toEqual([])
-  expect(archive.entries[0]?.state).toBe('unsettled')
-  expect(archive.entries[0]?.about).toContain('history replacement unconfirmed')
-})
-
 test('only an explicit headless refusal before any command proves history intact', async () => {
   const refusal = new Error('shift: $.session.compact: not available in a headless (-p / SDK) session yet')
-  expect(directRefusal(refusal, undefined)).toBe(true)
-  expect(directRefusal(refusal, 'letter')).toBe(false)
-  expect(directRefusal(new Error('lost contact'), undefined)).toBe(false)
+  expect(directRefusal(refusal)).toBe(true)
+  expect(directRefusal(new Error('lost contact'))).toBe(false)
 })
 
 test('a noninteractive launch leaves project records and the prompt alone, including child prompts', async ($, on) => {
@@ -549,33 +379,6 @@ test('wait: a host skip leaves history intact', async ($, on) => {
   expect(archive.entries[0]?.about).toContain('unavailable')
 })
 
-test('continue: a /compact that does not compact lets the history go the plain way, the letter as the prompt', async ($, on) => {
-  const files = project()
-  const submitted: string[] = []
-  const archive = stubSession(on, files)
-  const clock = mock.clock(on, { now: AT })
-  on('command.run', () => ({ text: undefined }))
-  on('session.compact', () => ({ messages: [{ role: 'user', text: 'SUMMARY', toolUses: [], toolResults: [] }] }))
-  on('prompt.submit', (_$: unknown, e: { text: string }) => {
-    submitted.push(e.text)
-    return { text: e.text }
-  })
-  on('turn.complete', () => ({ text: '' }))
-
-  await $.tool.call({
-    tool: 'mcp__shift__shift',
-    after: 'continue',
-    review: 'no_changes_needed',
-  })
-  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
-  await clock.advance(500)
-
-  expect(submitted).toHaveLength(1)
-  expect(submitted[0]).toContain('Shift done')
-  expect(submitted[0]).toContain('<letter shift=')
-  expect(archive.entries[0]?.about).toContain('continuing')
-})
-
 test("the user's message while a shift is under way is held and goes after the letter", async ($, on) => {
   const files = project()
   const submitted: string[] = []
@@ -591,7 +394,7 @@ test("the user's message while a shift is under way is held and goes after the l
 
   await $.tool.call({
     tool: 'mcp__shift__shift',
-    after: 'continue',
+    after: 'wait',
     review: 'no_changes_needed',
   })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
@@ -602,7 +405,7 @@ test("the user's message while a shift is under way is held and goes after the l
   await clock.advance(1500)
 
   expect(submitted).toHaveLength(1)
-  expect(submitted[0]).toContain('Shift done')
+  expect(submitted[0]).toContain('You shifted and waited')
   expect(submitted[0]).toEndWith('DECISIONS WORDS')
   // The shift is over: the next message goes as it is.
   await $.prompt.submit({ text: 'NEXT', origin: { kind: 'composer' }, wait: false })
@@ -626,7 +429,7 @@ test('commands cannot compete with an accepted shift and input during replacemen
     sent.push(e.text)
     return { text: e.text }
   })
-  const args = { tool: 'mcp__shift__shift', after: 'continue', review: 'updated' } as const
+  const args = { tool: 'mcp__shift__shift', after: 'wait', review: 'updated' } as const
   await $.tool.call(args)
   expect(archive.entries[0]?.about).toContain('description: fixing tests')
   for (const command of ['shift', 'unshift']) {
@@ -667,7 +470,7 @@ test('idle recovery cannot compact an aborted turn while the first timer is load
     sent.push(e.text)
     return { text: e.text }
   })
-  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', review: 'updated' })
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'wait', review: 'updated' })
   await $.turn.complete({ turnId: 'first', answer: '', durationMs: 1, isAborted: true, reason: 'aborted' })
   const typed = await $.prompt.submit({ text: 'Keep the request', origin: { kind: 'composer' }, wait: false })
   expect(typed.drop).toContain('waits for the shift')
@@ -830,16 +633,33 @@ test('precompute guides only the main summary and leaves the stretch and session
   await $.session.compact({ trigger: 'precompute', messages, instructions: 'prior' })
   await $.session.compact({ trigger: 'precompute', messages, instructions: 'child', agentId: 'child' })
   await $.session.compact({ trigger: 'auto', messages, instructions: 'prior' })
-  expect(instructions[0]).toContain('prior\n\nThe agent did not shift')
+  expect(instructions[0]).toContain('prior\n\nThe host is replacing the history.')
   expect(instructions[1]).toBe('child')
   expect(instructions[2]).toBe(instructions[0])
   expect(await block()).toBe(original)
-  expect(await prompt()).not.toContain('without your shift')
+  expect(await prompt()).not.toContain('The host replaced the history')
   expect(String((await $.tool.call({ tool: 'mcp__shift__shift_status' })).result)).toContain('Since the last shift: +230K.')
   await $.session.compact({ trigger: 'manual', messages, instructions: 'my focus' })
   expect(instructions[3]).toBe('my focus')
   expect(await block()).toContain('FRESH RULE')
-  expect(await prompt()).not.toContain('without your shift')
+  expect(await prompt()).not.toContain('The host replaced the history')
+})
+
+test('a precomputed summary leaves the letter alone until the host installs it', async ($, on) => {
+  const files = project()
+  const archive = stubSession(on, files)
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'Digest', toolUses: [] }] }))
+  on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+  const prompt = async () => JSON.stringify(await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false }))
+  const messages = [{ role: 'user' as const, text: 'prior', toolUses: [] }]
+  await prompt()
+  await $.session.compact({ trigger: 'precompute', messages })
+  expect(archive.entries).toHaveLength(0)
+  await $.session.compact({ trigger: 'auto', messages })
+  expect(archive.entries).toHaveLength(1)
+  expect(archive.waiting).toEqual({})
+  expect(await prompt()).toContain('HOLD-THIS')
+  expect(await prompt()).not.toContain('HOLD-THIS')
 })
 
 test('automatic installation without a new compact call needs both cause and a stored main boundary', async ($, on) => {
@@ -866,22 +686,22 @@ test('automatic installation without a new compact call needs both cause and a s
   await post('auto', 'child')
   await post('auto', undefined, 'other')
   await boundary('a')
-  expect(await prompt()).not.toContain('without your shift')
+  expect(await prompt()).not.toContain('The host replaced the history')
   await post('auto')
   await post('manual')
   await boundary('b')
-  expect(await prompt()).not.toContain('without your shift')
+  expect(await prompt()).not.toContain('The host replaced the history')
   await post('auto')
   await boundary('c', 'child')
   tokens = 45_000
-  expect(await prompt()).not.toContain('without your shift')
+  expect(await prompt()).not.toContain('The host replaced the history')
   await boundary('d')
   const first = await prompt()
-  expect(first).toContain('without your shift')
+  expect(first).toContain('The host replaced the history')
   expect(first).toContain('Your working letter differs')
   expect(first).not.toContain('private summary')
   await boundary('e')
-  expect(await prompt()).not.toContain('without your shift')
+  expect(await prompt()).not.toContain('The host replaced the history')
   expect(String((await $.tool.call({ tool: 'mcp__shift__shift_status' })).result)).toContain('Since the last shift: +0.')
 })
 
@@ -923,7 +743,7 @@ test('a hint goes with a tool result and with a prompt, and a let-go starts a ne
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'long history', toolUses: [], toolResults: [] }] })
   tokens = 30000
   await $.prompt.submit({ text: 'owner', origin: { kind: 'composer' }, wait: false })
-  expect(String(prompts[1])).toContain('without your shift')
+  expect(String(prompts[1])).toContain('The host replaced the history')
   const status = await $.tool.call({ tool: 'mcp__shift__shift_status' })
   expect(String(status.result)).toContain('Since the last shift: +0.')
 })
@@ -1160,7 +980,7 @@ test('a shift accepted before the restore timer suppresses the wake but keeps ty
     expect(result.context?.[0]).toContain('fixing tests')
   }
   files.set('/proj/.shift/letter', LETTER.replace('fixing tests', 'Current snapshot'))
-  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', review: 'updated' })
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'wait', review: 'updated' })
   await clock.advance(200)
   expect(submitted).toEqual([])
   // The argument timer already held input but the accepting turn's end was missed.
@@ -1830,7 +1650,7 @@ test('context progress on a tool result leaves the final shift reminder intact',
   expect(await output()).toContain('<shift note="context usage">\nContext estimate: ~430K tokens left')
   expect(await output()).not.toContain('Context estimate:')
   tokens = 420_000
-  expect(await output()).toContain('Shift now')
+  expect(await output()).toContain('save your working letter now')
 })
 
 for (const profile of ['sub', 'off'])
@@ -2055,9 +1875,9 @@ test('a cached threshold cannot outlive invalidation during the last model looku
   threshold = 190_000
   await $.session.measure({ context: { tokens, window: 200_000 }, rateLimits: [], changed: ['context'] })
   release()
-  expect(await delayed).not.toContain('Shift now')
+  expect(await delayed).not.toContain('save your working letter now')
   tokens = 159_600
-  expect(await run()).toContain('Shift now')
+  expect(await run()).toContain('save your working letter now')
 })
 
 for (const outcome of ['dropped', 'stripped']) {
@@ -2074,9 +1894,9 @@ for (const outcome of ['dropped', 'stripped']) {
     await run()
     tokens = 170_000
     await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })
-    expect(offered).toContain('Shift now')
-    expect(await run()).toContain('Shift now')
-    expect(await run()).not.toContain('Shift now')
+    expect(offered).toContain('save your working letter now')
+    expect(await run()).toContain('save your working letter now')
+    expect(await run()).not.toContain('save your working letter now')
   })
 }
 
@@ -2089,16 +1909,16 @@ test('keeping only the final reminder leaves the record notice for the next tool
   let offered: readonly string[] = []
   on('prompt.submit', (_$, e) => {
     offered = e.context ?? []
-    return { text: e.text, context: offered.filter(entry => entry.includes('Shift now')) }
+    return { text: e.text, context: offered.filter(entry => entry.includes('save your working letter now')) }
   })
   await run()
   files.set('/proj/.shift/decisions', DECISIONS + '\n- Changed\n  Permanent')
   tokens = 170_000
   await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })
-  expect(offered.some(entry => entry.includes('decisions') && !entry.includes('Shift now'))).toBe(true)
-  expect(offered.some(entry => entry.includes('Shift now'))).toBe(true)
+  expect(offered.some(entry => entry.includes('decisions') && !entry.includes('save your working letter now'))).toBe(true)
+  expect(offered.some(entry => entry.includes('save your working letter now'))).toBe(true)
   const result = await run()
-  expect(result).not.toContain('Shift now')
+  expect(result).not.toContain('save your working letter now')
   expect(result).toContain('decisions')
   expect(await run()).not.toContain('decisions')
 })
@@ -2142,6 +1962,6 @@ test('summary readings refresh on demand and across models without a breakdown o
   expect(await status()).not.toContain('by itself at 100K')
   switchTo = undefined
   tokens = 84_000
-  expect(String((await bash()).context)).toContain('Shift now')
+  expect(String((await bash()).context)).toContain('save your working letter now')
   expect(String((await bash()).context)).not.toContain('Shift hint')
 })

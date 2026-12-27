@@ -12,7 +12,11 @@ export function waitNoteDigest(note: WaitNote | null): string | null {
   return note === null ? null : promptDigest(JSON.stringify(note))
 }
 
-export function matchesWaitOffer(offer: WaitOffer, messageID: string, text: string): boolean {
+export function matchesWaitOffer(
+  offer: Pick<WaitOffer, 'messageID' | 'prefix' | 'length' | 'digest'>,
+  messageID: string,
+  text: string,
+): boolean {
   return offer.messageID === messageID && containsOffer(text, offer.prefix, offer.length, offer.digest, promptDigest)
 }
 
@@ -75,7 +79,7 @@ export function deliveryOffers(
   }
 
   async function confirmNotes(sessionID: string, session: Session) {
-    if (!session.pendingNotes && !session.queuedHint && !session.queuedMaps.length) return
+    if (!session.pendingNotes && !session.queuedHint && !session.nativeOffer && !session.queuedMaps.length) return
     const messages = await ctx.session.context({ sessionID }).catch(() => undefined)
     if (!messages) return
     const queuedMaps = session.queuedMaps
@@ -85,18 +89,39 @@ export function deliveryOffers(
       else if (map.expires !== undefined && Date.now() >= map.expires) finishMap(session, map, false)
     }
     if (queuedMaps !== session.queuedMaps) await saveContext(sessionID, session)
+    // Only the fingerprint survives a reload. Enqueue alone is reversible.
+    const native = session.nativeOffer
     const queued = session.queuedHint
+    if (native && !queued) {
+      const promoted = messages.find(m => m.type === 'user' && m.id === native.messageID)
+      if (promoted?.type === 'user' || (native.expires !== undefined && Date.now() >= native.expires)) {
+        if (promoted?.type === 'user' && matchesWaitOffer(native, promoted.id, promoted.text)) {
+          session.gauge = { ...session.gauge, unassisted: false }
+        } else if (!promoted) {
+          // An absent inbox item can still be queued on the server. Retire
+          // automatic insertion, leaving a read cue and the saved snapshot.
+          const { native: _snapshot, ...rest } = session.gauge
+          session.gauge = { ...rest, unassisted: true }
+        }
+        session.nativeOffer = undefined
+        await saveContext(sessionID, session)
+      }
+    }
     if (queued) {
       const message = messages.find(m => m.type === 'user' && m.id === queued.id)
       if (message?.type === 'user') {
         session.queuedHint = undefined
+        session.nativeOffer = undefined
         if (message.text.includes(queued.text)) await queued.confirm()
         else if (message.text.includes(queued.hint.text)) await queued.hint.confirm()
         else await queued.hint.cancel()
+        if (native) await saveContext(sessionID, session)
       } else if (queued.expires !== undefined && Date.now() >= queued.expires) {
         // Preparation can fail without an inbox event. Only an admitted message can wait indefinitely.
         session.queuedHint = undefined
+        session.nativeOffer = undefined
         await queued.hint.cancel()
+        if (native) await saveContext(sessionID, session)
       }
     }
     const pending = session.pendingNotes

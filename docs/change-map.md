@@ -66,7 +66,7 @@ The [backup writer](../storage/backup/data.mjs) produces readable Markdown and k
 
 ### Prompt assembly and history replacement
 
-**Start with** [Instruction profiles](../core/src/context/instructions.ts), [templates](../core/src/texts/), [session files](../core/src/context/session.ts), [tool definitions](../core/src/tools/registry.ts) and [delivery](../core/src/context/delivery.ts).
+**Start with** [Instruction profiles](../core/src/context/instructions.ts), [templates](../core/src/texts/), [session files](../core/src/context/session.ts), [tool definitions](../core/src/tools/registry.ts) and [delivery](../core/src/context/delivery.ts), [native snapshots](../core/src/shift/native.ts), [archive transactions](../storage/operations.mjs) and [explicit waits](../core/src/shift/loop.ts).
 
 Check the shared terms in main and worker instructions, `shift_start`, `shift_guide` and the context size report. The [workspace preview](../workspace/project.ts) uses `sessionDoctrine`, `renderWorkerContext` and `guideText` to show [instructions](../workspace/web/components/instructions.tsx) without starting a session or recording tool use. Follow the [prompt cache checks](prompt-cache-checks.md#prompt-cache-checks) through each affected [host adapter](adapters.md#slots), including worker and child requests.
 
@@ -84,7 +84,7 @@ Check `shift_status`, prompt offers and tool results for main. The [terminal](..
 
 **Start with** [Profile text](../core/src/texts/user.ts), [session files](../core/src/context/session.ts) and [decision budgets](../core/src/records/decision-budget.ts).
 
-Compare main levels, worker access on resume, `shift_start`, `shift_guide()` and the [read-only preview](../workspace/web/components/instructions.tsx). Count built-in rules once in instructions, never in user decisions or their change tracking.
+Compare Full and Full + Exp, worker access on resume, `shift_start`, `shift_guide()` and the [read-only preview](../workspace/web/components/instructions.tsx). Count built-in rules once in instructions, never in user decisions or their change tracking.
 
 **Tests** — [Role delivery](../core/test/tools.test.ts), [decision pages](../workspace/test/browser/decisions.test.mjs) and the [prompt cache checks](prompt-cache-checks.md).
 

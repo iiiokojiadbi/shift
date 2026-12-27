@@ -14,6 +14,8 @@ import {
   mayUseShiftTool,
   MEMORY_ONLY,
   missedShift,
+  nativeContext,
+  nativeShift,
   observeContext,
   observeStart,
   OWNER_NOT_STARTED,
@@ -41,7 +43,7 @@ import {
 import { projectAt } from '../../npm/store'
 import { bindRole, checkpoint, checkpointRole, forkRole, saveCheckpoint, sessionState } from '../checkpoint'
 import { freshSample, sample } from '../gauge'
-import { queuedShift, readHandover, readyHandover, replacedSince } from '../handover'
+import { readHandover, readyHandover, replacedSince } from '../handover'
 import { checkpointHash } from '../map'
 import { stateFile } from '../profile'
 import { type Fields, fields } from '../protocol'
@@ -92,7 +94,7 @@ export async function runHook(
   dir: string,
   file: string,
   port?: StartupRolePort,
-  support?: (explicit: boolean) => Promise<1 | 3 | undefined>,
+  support?: (explicit: boolean) => Promise<1 | 2 | undefined>,
 ) {
   const event = input.hook_event_name
   const child = event === 'SubagentStart' || (typeof input.agent_id === 'string' && input.agent_id !== '')
@@ -137,7 +139,7 @@ export async function runHook(
                 : MAIN_SHIFT_TOOLS,
         },
       }
-    if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command) || queuedShift(prompt)))
+    if (!child && [SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
     const start = event === 'SessionStart' || event === 'SubagentStart' || (!child && role === 'worker' && known?.role !== 'worker')
     if (role === 'worker' && (start || event === 'UserPromptSubmit' || event === 'PreToolUse')) {
@@ -231,8 +233,6 @@ export async function runHook(
   if (!project.started) {
     if ([SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command))
       return { continue: false, stopReason: OWNER_NOT_STARTED }
-    // A continuation queued by a shift in another project is not the owner's word here: it never reaches the model.
-    if (queuedShift(prompt)) return { continue: false, stopReason: 'The queued shift belongs to a different project or an earlier shift.' }
 
     return {}
   }
@@ -244,7 +244,7 @@ export async function runHook(
     support && probe && project.settings.enabled
       ? await support(command === SHIFT_COMMAND || !known?.level || known.root !== root)
       : undefined
-  const level = detected ?? (known?.root === root ? known.level : undefined) ?? (support ? 1 : 3)
+  const level = detected ?? (known?.root === root ? known.level : undefined) ?? (support ? 1 : 2)
   const preparing = shifting && fields(input.tool_input).action === 'prepare'
   if (shifting && (detected === 1 || (!preparing && !isShiftReview(fields(input.tool_input).review)))) {
     return {
@@ -299,13 +299,6 @@ export async function runHook(
     }
     const submit = input.hook_event_name === 'UserPromptSubmit'
     const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined
-    const queued = queuedShift(prompt)
-    const wake = queued && row && queued.dir === row.dir && queued.matches(project.root)
-    if (queued && !wake) {
-      saveCheckpoint(db, state)
-      db.exec('COMMIT')
-      return { continue: false, stopReason: 'The queued shift belongs to a different project or an earlier shift.' }
-    }
     const offer = state.offered
     const retry =
       (input.hook_event_name === 'SessionStart' && input.source === 'resume') ||
@@ -325,14 +318,6 @@ export async function runHook(
       }
       delete state.offered
     }
-    // The server queue admits a wake only to a new idle turn. The owner may
-    // already have continued in a different turn while this wake was queued.
-    if (wake && row.phase !== 'ready') {
-      saveCheckpoint(db, state)
-      db.exec('COMMIT')
-      const stopReason = row.phase === 'delivered' ? 'The shift already continued with the user.' : 'The shift letter is not ready.'
-      return { continue: false, stopReason }
-    }
     let handover = submit && row?.phase === 'ready' ? row : null
     let ready: Awaited<ReturnType<typeof deliveryStatus>>['saved']
     if (handover && project.settings.enabled) {
@@ -342,11 +327,6 @@ export async function runHook(
         db.query('DELETE FROM handover WHERE root = ? AND dir = ?').run(project.root, handover.dir)
         if (status.notice) state.discardedId = status.notice.id
         handover = null
-        if (wake) {
-          saveCheckpoint(db, state)
-          db.exec('COMMIT')
-          return { continue: false, stopReason: 'This shift is no longer awaiting delivery.' }
-        }
       }
     }
     const firstSubmit = submit && (!state.map || state.mapOnly)
@@ -388,6 +368,16 @@ export async function runHook(
       counts = await taskCounts(project)
       if (counts) notes.push(counts)
     }
+    const previous = state.nativeOffer
+    if (
+      previous &&
+      (letter ||
+        !project.settings.enabled ||
+        previous.path !== transcript ||
+        (row && row.phase !== 'delivered') ||
+        (transcript && (await retainedContext(transcript, previous, previous.marker))))
+    )
+      delete state.nativeOffer
     if (letter) notes.push(letter)
     else if (
       input.hook_event_name === 'SessionStart' &&
@@ -403,10 +393,41 @@ export async function runHook(
         : 0
       const boundary = JSON.stringify([transcript, size, input.turn_id])
       if (state.lastRecovery !== boundary) {
-        const recovery = await workingLetterHint(project)
-        if (recovery) {
-          notes.push(wrap({ kind: 'hint', body: recovery }))
-          state.lastRecovery = boundary
+        delete state.nativeOffer
+        const snapshot = await nativeShift(project, boundary).catch(() => undefined)
+        const context = await nativeContext(project, snapshot).catch(() => undefined)
+        const recovery = context || (await workingLetterHint(project))
+        if (recovery) notes.push(context ?? wrap({ kind: 'hint', body: recovery }))
+        state.lastRecovery = boundary
+        if (context && snapshot && transcript) {
+          state.nativeOffer = {
+            snapshot,
+            path: transcript,
+            marker: context.split('\n', 1)[0] ?? context,
+            offset: size,
+            length: context.length,
+            hash: checkpointHash(context),
+          }
+        }
+      }
+    } else if (state.nativeOffer && transcript && (submit || (event === 'SessionStart' && input.source === 'resume'))) {
+      const active = state.nativeOffer
+      // A hook return can disappear before it becomes a developer message.
+      // Retry only this snapshot, never the newest letter of a different chat.
+      if (!active.turn || input.turn_id !== active.turn) {
+        const context = await nativeContext(project, active.snapshot).catch(() => undefined)
+        if (context && !(await replacedSince(transcript, active.offset, true))) {
+          notes.push(context)
+          state.nativeOffer = {
+            ...active,
+            hash: checkpointHash(context),
+            length: context.length,
+            ...(typeof input.turn_id === 'string' && { turn: input.turn_id }),
+          }
+        } else {
+          delete state.nativeOffer
+          const recovery = await workingLetterHint(project)
+          if (recovery) notes.push(wrap({ kind: 'hint', body: recovery }))
         }
       }
     }
@@ -459,7 +480,7 @@ export async function runHook(
     }
     const context = notes.filter(Boolean).join('\n\n')
     return {
-      ...(notify ? { systemMessage: 'Shift level 1 (project knowledge and working records). ' + SERVER_HINT } : {}),
+      ...(notify ? { systemMessage: 'Shift Full. ' + SERVER_HINT } : {}),
       ...(context ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: context } } : {}),
     }
   } finally {

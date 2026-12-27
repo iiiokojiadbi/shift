@@ -145,7 +145,7 @@ test('interruption releases the owner request without compacting and a retry del
     () => {},
   )
   try {
-    const args = { after: 'continue', review: 'updated' }
+    const args = { after: 'wait', review: 'updated' }
     session.event('turn/started', { turn: { id: 'first' } })
     await session.tool('shift', args, 'first')
     const input = [
@@ -164,6 +164,9 @@ test('interruption releases the owner request without compacting and a retry del
     session.event('turn/completed', { turn: { id: 'retry', status: 'completed' } })
     await expect.poll(() => session.shifting, { interval: 10, timeout: 2000 }).toBe(false)
     expect(compactions).toEqual(['cid'])
+    expect(prompts.filter(row => row.input)).toHaveLength(0)
+    expect(JSON.stringify(prompts)).not.toContain('Retry with owner edits')
+    await session.ownerRequest('turn/start', { input })
     expect(prompts.filter(row => row.input)).toHaveLength(1)
     const restored = JSON.stringify(prompts)
     expect(restored.split('Retry with owner edits')).toHaveLength(2)
@@ -172,6 +175,42 @@ test('interruption releases the owner request without compacting and a retry del
     session.close()
   }
 })
+
+test('a rejected native injection is offered again only on real input', async () => {
+  const root = await scratch('native-inject')
+  const records = join(root, '.shift')
+  await mkdir(records)
+  await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
+  await writeFixture(join(records, 'board'), BOARD)
+  await writeFixture(join(records, 'letter'), LETTER, { session: 'cid' })
+  await writeFixture(join(records, 'decisions'), DECISIONS)
+  const seen: string[] = []
+  let reject = true
+  const session = new Session(
+    'cid',
+    root,
+    undefined,
+    async (method, params) => {
+      const payload = JSON.stringify(params)
+      if (method === 'thread/inject_items' && payload.includes('HOLD-THIS') && reject) {
+        reject = false
+        throw Error('Rejected before insertion')
+      }
+      seen.push(payload)
+      return {}
+    },
+    () => {},
+  )
+  try {
+    await session.ownerRequest('turn/start', { input: [] })
+    session.event('item/completed', { item: JSON.parse('{"type":"contextCompaction","id":"first"}') })
+    await expect.poll(() => reject).toBe(false)
+    for (let i = 0; i < 2; i++) await session.ownerRequest('turn/start', { input: [] })
+    expect(seen.filter(text => text.includes('HOLD-THIS'))).toHaveLength(1)
+  } finally {
+    session.close()
+  }
+}, 12000)
 
 test('a late RPC error cannot turn a completed replacement into a refusal', async () => {
   const root = await scratch('codex-conflict')
@@ -201,7 +240,7 @@ test('a late RPC error cannot turn a completed replacement into a refusal', asyn
     join(root, 'session'),
   )
   session.event('turn/started', { turn: { id: 't1' } })
-  await session.tool('shift', { after: 'continue', review: 'updated' }, 't1')
+  await session.tool('shift', { after: 'wait', review: 'updated' }, 't1')
   session.event('turn/completed', { turn: { id: 't1', status: 'completed' } })
   await expect.poll(() => session.shifting, { interval: 10, timeout: 2000 }).toBe(false)
   expect(calls).toContain('thread/compact/start')
@@ -223,7 +262,7 @@ test('a queued tool must still have the same caller role when it starts', async 
     () => (restricted ? 'worker' : 'main'),
   )
   try {
-    const queued = session.tool('shift_guide', {}, 'turn', 'main', 3)
+    const queued = session.tool('shift_guide', {}, 'turn', 'main', 2)
     restricted = true
     await expect(queued).rejects.toThrow('Only the main')
   } finally {

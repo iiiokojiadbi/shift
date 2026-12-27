@@ -17,13 +17,13 @@ beforeAll(async () => {
   archive = await historyRuntime()
 }, 60000)
 afterAll(cleanup)
-for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner', 'wait with owner', 'continue with display command'])
+for (const mode of ['wait', 'wait twice', 'wait with owner', 'wait with display command'])
   test.skipIf(!Bun.which('codex'))(
     `installed marketplace plugin returns the map and letter on ${mode}`,
     async () => {
-      const twice = mode === 'continue twice'
+      const twice = mode === 'wait twice'
       const racing = mode.endsWith('with owner')
-      const display = mode === 'continue with display command'
+      const display = mode === 'wait with display command'
       const ownerText = 'Owner reply at the end of the shift.'
       const png =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFUlEQVR4nGNgYPhPIhrVMKph2GoAAJLb/wFh5Z4RAAAAAElFTkSuQmCC'
@@ -68,7 +68,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
                   call_id: `fixture-call-${step}`,
                   namespace: 'mcp__shift',
                   name: shiftCall ? 'shift' : 'shift_status',
-                  arguments: JSON.stringify(shiftCall ? { after: mode.startsWith('wait') ? 'wait' : 'continue', review: 'updated' } : {}),
+                  arguments: JSON.stringify(shiftCall ? { after: 'wait', review: 'updated' } : {}),
                 }
               : {
                   type: 'message',
@@ -138,13 +138,13 @@ trust_level = "trusted"
         ws.onmessage = e => {
           const packet: Packet = JSON.parse(String(e.data))
           if (rpc.take(packet)) return
-          if ((racing || display) && packet.method === 'item/completed' && fields(packet.params?.item).type === 'contextCompaction')
+          if (racing && packet.method === 'item/completed' && fields(packet.params?.item).type === 'contextCompaction')
             compactTurn = packet.params?.turnId
           if (packet.method === 'turn/completed') {
             reportDone.resolve()
             if (compactTurn && fields(packet.params?.turn).id === compactTurn) {
               compactTurn = undefined
-              const input = display ? pick('tasks') : [textInput(ownerText), { type: 'image', url: png }]
+              const input = [textInput(ownerText), { type: 'image', url: png }]
               void rpc.call('turn/start', { threadId, input }).catch(end.reject)
             }
           }
@@ -184,16 +184,22 @@ trust_level = "trusted"
         expect(requests).toHaveLength(0)
         expect(notices.join('\n')).toContain('to see your cases or sft web to open the Shift board')
         await rpc.call('turn/start', { threadId, input: pick('shift') })
-        if (mode === 'wait') {
-          const deadline = Date.now() + 6000
-          let waiting = false
-          while (!waiting && Date.now() < deadline) {
-            waiting = archive.latest(root)?.about.includes('waiting for the user') ?? false
-            if (!waiting) await Bun.sleep(25)
+        if (!racing) {
+          for (let n = 0; n < (twice ? 2 : 1); n++) {
+            const deadline = Date.now() + 8000
+            const expected = 3 * (n + 1)
+            while (Date.now() < deadline && (requests.length < expected || !archive.latest(root)?.about.includes('waiting for the user')))
+              await Bun.sleep(25)
+            expect(requests).toHaveLength(expected)
+            expect(archive.latest(root)?.about).toContain('waiting for the user')
+            if (display) {
+              await rpc.call('turn/start', { threadId, input: pick('tasks') })
+              const until = Date.now() + 3000
+              while (!notices.join('\n').includes('to see your cases') && Date.now() < until) await Bun.sleep(10)
+              expect(requests).toHaveLength(expected)
+            }
+            await rpc.call('turn/start', { threadId, input: twice && !n ? pick('shift') : [textInput('Owner reply.')] })
           }
-          expect(waiting).toBe(true)
-          expect(requests).toHaveLength(3)
-          await rpc.call('turn/start', { threadId, input: [textInput('Owner reply.')] })
         }
         // The second shift and the status probes start only after the first letter arrives.
         // Give each phase its own deadline within the overall test timeout.

@@ -12,7 +12,7 @@ import type { Project } from '../project/load'
 import { decisionGroups, textCounts } from '../records/decision-budget'
 import { recordLabel } from '../records/names'
 import { handBack } from '../shift/flows'
-import { continuePrompt, fileBlock, renderHistoryEntry, renderRecent, renderSessionFiles, waitContext } from '../texts/prompts'
+import { fileBlock, nativePrompt, renderHistoryEntry, renderRecent, renderSessionFiles, waitContext } from '../texts/prompts'
 import type { SupportLevel } from '../types'
 import { sessionDoctrine, workerContext, type WorkerProfile } from './instructions'
 import { sessionSnapshot } from './session'
@@ -21,7 +21,7 @@ import { taskCounts } from './tasks'
 const labels = {
   session: 'Session',
   doctrine: 'Instructions',
-  continuation: 'Continue message',
+  continuation: 'Native recovery',
   recent: 'Recent shifts',
   activeCases: 'Cases in progress',
   remarks: 'Document remarks',
@@ -170,7 +170,7 @@ async function measure(
 
 export async function contextSizes(
   project: Project,
-  { level, role = 'main', workerProfile = 'read', details = true }: Options = {},
+  { level = 1, role = 'main', workerProfile = 'read', details = true }: Options = {},
 ): Promise<SizeTree> {
   const { files, shadow, presentation } = await sessionSnapshot(project, {
     refresh: false,
@@ -259,7 +259,6 @@ export async function contextSizes(
       if (letter !== undefined) saved.push({ kind: 'file', path: e.id, text: letter, target: 'letter' })
     }
     if (saved.length) outside.push({ kind: 'saved', children: saved })
-    if (level === 1) return measure(project, role, included, outside, documents)
     const draft = project.actor ? await project.store.read(`${project.root}/${LETTER}`) : null
     const back = await handBack(project, NEXT_SAVED, project.actor)
     const letter = draft ?? latest?.files?.[NAMES.letter] ?? ''
@@ -282,7 +281,7 @@ export async function contextSizes(
     else children.push({ kind: draft !== null ? 'draft' : 'missing', text: letter.trim() })
     included.push({
       kind: 'continuation',
-      text: level === 2 ? waitContext(letter, back) : continuePrompt(letter, back),
+      text: level === 2 ? waitContext(letter, back) : nativePrompt(letter, back),
       children,
       remainder: 'framing',
     })
@@ -297,13 +296,7 @@ export async function sizeReport(project: Project, options: Options = {}): Promi
   const lines = [
     report.method === 'estimate' ? 'Estimated text tokens (4 characters per token).' : 'Text tokens (o200k_base).',
     row(
-      report.role === 'worker'
-        ? 'Worker session'
-        : options.level === 1
-          ? 'Session'
-          : options.level === 2
-            ? 'Session + resume'
-            : 'Session + continue',
+      report.role === 'worker' ? 'Worker session' : options.level === 2 ? 'Session + explicit wait' : 'Session + native recovery',
       report.total,
     ),
   ]

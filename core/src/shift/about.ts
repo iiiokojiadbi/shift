@@ -9,7 +9,7 @@ import type { AboutMeta, ShiftAfter, ShiftReview } from '../types'
 // What became of a shift, as its `result:` line says it.
 export const OUTCOME = {
   pending: 'pending',
-  continuing: (shrank: string) => `shifted (${shrank}), continuing`,
+  native: 'shifted by the host',
   waiting: (shrank: string, why: string) => `shifted (${shrank}), ${why}`,
   notShifted: (why: string) => `not shifted: ${why}`,
   unknown: (why: string) => `history replacement unconfirmed: ${why}`,
@@ -18,7 +18,7 @@ export const OUTCOME = {
 
 export type About = {
   description: string | null
-  after: ShiftAfter | null
+  after: ShiftAfter | 'native' | null
   review: ShiftReview | null
   result: string | null
   session: string | null
@@ -59,7 +59,7 @@ export function readAbout(text: string): About {
 
   return {
     description: meta.get('description') ?? null,
-    after: isOneOf(AFTER, after) ? after : null,
+    after: after === 'native' || isOneOf(AFTER, after) ? after : null,
     review: isOneOf(SHIFT_REVIEWS, review) ? review : null,
     result,
     session: meta.get('session') ?? null,

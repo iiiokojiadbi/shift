@@ -88,7 +88,7 @@ test('saving a native shift uses only its own board and the configured owner fil
     }),
   )
   const result = await acceptShift(project, {
-    input: { after: 'continue', review: 'no_changes_needed' },
+    input: { after: 'wait', review: 'no_changes_needed' },
     sessionId: 's',
     at: 0,
   })

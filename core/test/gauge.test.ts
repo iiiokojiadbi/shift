@@ -57,7 +57,7 @@ test('a restart before the first step leaves no hint behind it', () => {
 test('after a let-go the count is whole from its start; one the agent did not ask for is told at its next look', async () => {
   const { port, kept } = keeper({ tokens: 20_000, window: 200_000, threshold: undefined })
   kept.gauge = letGoGauge(true)
-  expect(await takeHint(port)).toContain('let the history go by itself')
+  expect(await takeHint(port)).toContain('The host replaced the history')
   expect(kept.gauge).toMatchObject({ base: 20_000, unassisted: false })
   expect(await takeHint(port)).toBeNull()
   expect(kept.restores).toBe(0)
@@ -67,12 +67,12 @@ test('a confirmed reset can warn before usage is known, retry a dropped prompt a
   const reading: Reading = { tokens: undefined, window: 500_000, threshold: undefined }
   const { port, kept } = keeper(reading)
   kept.gauge = letGoGauge(true)
-  expect((await offerHint(port))?.text).toContain('without your shift')
+  expect((await offerHint(port))?.text).toContain('The host replaced the history')
   expect(await takeHint(port)).toBeNull()
   reading.tokens = 45_000
   expect(await takeHint(port)).toBeNull()
   const retry = await offerHint(port)
-  expect(retry?.text).toContain('without your shift')
+  expect(retry?.text).toContain('The host replaced the history')
   await retry?.take()
   expect(kept.gauge).toMatchObject({ base: 45_000, unassisted: false })
   expect(await offerHint(port)).toBeNull()
@@ -142,7 +142,7 @@ test('context estimates are opt-in, coalesce jumps and never claim either shift 
   reading.tokens = 570_000
   expect(await takeHint(port)).toContain('~330K tokens left')
   reading.tokens = 760_000
-  expect(await takeHint(port)).toContain('Shift now')
+  expect(await takeHint(port)).toContain('save your working letter now')
   reading.tokens = 830_000
   expect(await takeHint(port)).toBeNull()
   reading.tokens = 10_000
@@ -202,7 +202,7 @@ test('a lower threshold after a soft hint still triggers a final, including afte
   expect(dropped?.text).toContain('601K of 690K')
   expect(await takeHint(port)).toBeNull()
   const retry = await offerHint(port)
-  expect(retry?.text).toContain('Shift now')
+  expect(retry?.text).toContain('save your working letter now')
   await dropped?.cancel()
   await dropped?.take()
   expect(kept.gauge?.milestone).toBe('soft')
@@ -233,11 +233,11 @@ test('an old prompt receipt cannot claim a final in a new stretch with the same 
   const { port, kept } = keeper(reading)
   kept.gauge = { ...letGoGauge(false), base: 10_000 }
   const old = await offerHint(port)
-  expect(old?.text).toContain('Shift now')
+  expect(old?.text).toContain('save your working letter now')
   expect(await takeHint(port)).toBeNull()
   kept.gauge = { ...letGoGauge(false), base: 10_000 }
   await old?.take()
-  expect(await takeHint(port)).toContain('Shift now')
+  expect(await takeHint(port)).toContain('save your working letter now')
 })
 
 test('a final survives missing or disabled automation, but a new stretch resets both milestones', async () => {
@@ -245,7 +245,7 @@ test('a final survives missing or disabled automation, but a new stretch resets 
   const { port, kept } = keeper(reading)
   await takeHint(port)
   reading.tokens = 579_600
-  expect(await takeHint(port)).toContain('Shift now')
+  expect(await takeHint(port)).toContain('save your working letter now')
   reading.threshold = undefined
   reading.tokens = 650_000
   expect(await gaugeStatus(port)).toContain('Final reminder already given')
@@ -270,7 +270,7 @@ test('a delivered soft reminder retains its identity when status runs before a t
   kept.gauge = { ...letGoGauge(false), base: 10_000, hinted: 600_000, milestone: 'soft' }
   await gaugeStatus(port)
   reading.threshold = 690_000
-  expect(await takeHint(port)).toContain('Shift now')
+  expect(await takeHint(port)).toContain('save your working letter now')
   reading.threshold = undefined
   reading.tokens = 840_000
   expect(await takeHint(port)).toBeNull()

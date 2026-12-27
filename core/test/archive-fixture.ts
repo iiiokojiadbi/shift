@@ -32,6 +32,14 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
       }
       return JSON.stringify(state.working)
     }
+    case 'native-current':
+      return JSON.stringify(!!entry && entry.files.board === query.board && !state.waiting[query.delivery])
+    case 'native-shift': {
+      if (state.waiting[query.delivery]) return '""'
+      const id = `s-${(state.entries.length + 1).toString(16).padStart(16, '0')}`
+      state.entries.push({ id, about: query.about, state: 'complete', files: query.files })
+      return JSON.stringify(id)
+    }
     case 'begin': {
       const prior = state.entries.find(item => item.id === query.compare)
       if (

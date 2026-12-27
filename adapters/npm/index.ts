@@ -22,9 +22,9 @@ import {
   beforeTool,
   checkpointChanged,
   contentChars,
-  type ContinueWith,
   countGrowth,
   type Courier,
+  type DeliverInput,
   dropWaiting,
   FRESH_GAUGE,
   FRESH_LOOKS,
@@ -51,6 +51,7 @@ import {
   mayUseShiftTool,
   measuredThreshold,
   MOD,
+  nativeShift,
   nestedResult,
   normalizeReadInput,
   type Note,
@@ -58,9 +59,11 @@ import {
   observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
+  pendingNative,
   type Project,
   registerShift,
   renderSessionFiles,
+  restoredNative,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
@@ -107,6 +110,7 @@ import {
 import { piWorker } from './pi/worker'
 import { startupPort, toolPath } from './store'
 
+const nativeEntry = 'shift:native'
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
 
 // pi's tools that only read: nothing to look at after them.
@@ -128,8 +132,15 @@ export default function shift(pi: ExtensionAPI): void {
   let carried: Suggestions | undefined
   const worker = piWorker(pi, child, () => ({ role, editShared }))
   let acceptPrompt: (() => Promise<void>) | undefined
+  let nativeMessage: string | undefined
   pi.on('context_with_system', async (event, ctx) => {
-    if (role === 'main' && acceptPrompt) {
+    if (
+      role === 'main' &&
+      acceptPrompt &&
+      (!nativeMessage ||
+        event.messages.some(message => message.role === 'custom' && message.customType === MOD && message.content === nativeMessage))
+    ) {
+      nativeMessage = undefined
       const confirm = acceptPrompt
       acceptPrompt = undefined
       await confirm()
@@ -186,6 +197,7 @@ export default function shift(pi: ExtensionAPI): void {
   // Old callbacks can settle the archive but cannot write or wake the new tip.
   let generation = 0
   let gauge: Gauge = FRESH_GAUGE
+  let installed: string | undefined
   // Set by the owner's own input, consumed by the run it starts.
   let ownerTyped = false
   // false when the project's settings turn the mod off, and false until the project starts Shift; read at each
@@ -244,7 +256,8 @@ export default function shift(pi: ExtensionAPI): void {
               .map(part => part.text)
               .join('')
       if (hashText(text) !== pending.hash) continue
-      await dropWaiting(active, pending.localOnly ? undefined : await branchProject(ctx), pending.id, pending.cached)
+      if (pending.localOnly && pending.id === pendingNative(gauge)?.id) await restoredNative(keeperOf(ctx, once(ctx)), pending.id)
+      else await dropWaiting(active, pending.localOnly ? undefined : await branchProject(ctx), pending.id, pending.cached)
       if (pending === offer) {
         pi.appendEntry(OFFER_ENTRY, null)
         offer = null
@@ -262,6 +275,12 @@ export default function shift(pi: ExtensionAPI): void {
     worker.invalidate()
     acceptPrompt = undefined
     generation++
+    const branch = ctx.sessionManager.getBranch()
+    const last = branch.findLastIndex(e => e.type === 'compaction')
+    installed = branch[last]?.id
+    const marker = branch.findLast((entry, index) => index > last && entry.type === 'custom' && entry.customType === nativeEntry)
+    const snapshot = marker?.type === 'custom' ? (marker.data as Gauge['native']) : undefined
+    gauge = snapshot && snapshot.root === ctx.cwd ? letGoGauge(true, snapshot) : FRESH_GAUGE
     const offered = ctx.sessionManager.getBranch().findLast(entry => entry.type === 'custom' && entry.customType === OFFER_ENTRY)
     offer = offered?.type === 'custom' ? (offered.data as LetterOffer | null) : null
     looks = FRESH_LOOKS
@@ -355,7 +374,6 @@ export default function shift(pi: ExtensionAPI): void {
             loop: loopOf(ctx),
             cannotLetGo: async () => cannotLetGo(ctx, compaction(ctx).keepRecentTokens),
           }),
-          continue: resumeOn(generation),
         }).run(tool, normalizeReadInput(tool.name, params as Record<string, unknown>))
         if ('deny' in done) throw new Error(done.deny)
         // The project has Shift now — started here or found started: its tools are active from here on, and its
@@ -477,7 +495,7 @@ export default function shift(pi: ExtensionAPI): void {
       // Typed mid-run, both wait for the run to end.
       const busy = ctx.isIdle() ? {} : { deliverAs: 'followUp' as const }
       const queued = offerLetter(
-        resumed.waiting ?? resumed.cached,
+        resumed.waiting ?? resumed.cached ?? (pendingNative(gauge)?.id === resumed.restored ? resumed.restored : undefined),
         resumed.prompt,
         resumed.cached,
         !resumed.waiting,
@@ -627,6 +645,7 @@ export default function shift(pi: ExtensionAPI): void {
     if (told.notes.length === 0) return told.delivered()
 
     const content = withImages(told.notes.join('\n\n'), told.attachments)
+    nativeMessage = gauge.offeredRecovery !== undefined && gauge.native && told.hint ? told.notes.join('\n\n') : undefined
     const queued = offerLetter(told.waiting, told.notes.join('\n\n'))
     acceptPrompt = () => told.delivered(!queued)
     return { message: { customType: MOD, content, display: true } }
@@ -727,17 +746,32 @@ export default function shift(pi: ExtensionAPI): void {
   })
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
-  pi.on('session_compact', (event, ctx) => {
+  pi.on('session_compact', async (event, ctx) => {
+    const id = event.compactionEntry?.id
+    if (id && (installed === id || id !== ctx.sessionManager.getBranch().findLast(entry => entry.type === 'compaction')?.id)) return
+    installed = id
     admitted = undefined
     acceptPrompt = undefined
     const suggested = role === 'worker' ? worker.suggestions() : (looks.map?.suggested ?? carried)
     if (suggested) pi.appendEntry(SUGGESTION_ENTRY, { root: ctx.cwd, session: ctx.sessionManager.getSessionId(), role, suggested })
     if (role === 'worker') worker.clear()
     if (!enabled) return
-    gauge = letGoGauge(event.reason !== 'manual')
+    const automatic = event.reason !== 'manual'
+    const next = letGoGauge(automatic)
+    gauge = next
     carried = suggested
     mapFile = undefined
     looks = { ...looks, map: undefined, mapNotes: [] }
+    if (role !== 'main' || !automatic || loop.pending || loop.letting) return
+    const branch = generation
+    if (event.fromExtension) return
+    const project = await branchProject(ctx)
+    if (branch !== generation || gauge !== next || role !== 'main') return
+    const saved = await nativeShift(project, id).catch(() => undefined)
+    if (saved && branch === generation && gauge === next) {
+      gauge = letGoGauge(true, saved)
+      pi.appendEntry(nativeEntry, saved)
+    }
   })
 
   // The notes to the agent over the extension's runtime: the looks at the records, the loop and the gauge.
@@ -779,7 +813,7 @@ export default function shift(pi: ExtensionAPI): void {
     }
   }
 
-  function resumeOn(branch: number, start?: ShiftStart): ContinueWith {
+  function resumeOn(branch: number, start?: ShiftStart): DeliverInput {
     return async (prompt, attachments, receipt) => {
       if (branch !== generation) throw new Error('The active branch changed.')
       // The images of the owner's held messages go with it as pi gave them.
@@ -789,7 +823,7 @@ export default function shift(pi: ExtensionAPI): void {
     }
   }
 
-  // pi compacts with callbacks; the next turn starts from a custom message.
+  // A custom message is needed only for input held across an explicit wait.
   function letGoOf(ctx: ExtensionContext, branch: number): LetGoHarness {
     let starting: ShiftStart | undefined
     return {
@@ -823,7 +857,7 @@ export default function shift(pi: ExtensionAPI): void {
       starting: start => {
         if (branch === generation) starting = start
       },
-      continueWith: (...args) => resumeOn(branch, starting)(...args),
+      deliverInput: (...args) => resumeOn(branch, starting)(...args),
     }
   }
 
@@ -835,10 +869,14 @@ export default function shift(pi: ExtensionAPI): void {
   // The gauge in the extension's runtime; the history and the base read from the session. pi compacts by itself once
   // the free room falls under `reserveTokens`.
   function keeperOf(ctx: ExtensionContext, project: () => Promise<Project>): GaugeKeeper {
+    const branch = generation
     return {
-      read: async () => gauge,
+      read: async () => (branch === generation ? gauge : FRESH_GAUGE),
       update: async change => {
+        if (branch !== generation) return
+        const before = pendingNative(gauge)
         gauge = change(gauge)
+        if (before && !pendingNative(gauge)) pi.appendEntry(nativeEntry, null)
       },
       history: async () => {
         let counted = FRESH_GAUGE

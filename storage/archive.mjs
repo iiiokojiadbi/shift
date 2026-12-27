@@ -30,6 +30,8 @@ function request(raw) {
     'compare',
     'session',
     'letterSession',
+    'delivery',
+    'board',
     'query',
     'topic',
     'document',

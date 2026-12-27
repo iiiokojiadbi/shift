@@ -26,7 +26,7 @@ const EXPERIENCE_EDITS = [
   '',
   '**Do.** d.',
 ].join('\n')
-const INPUT: ShiftInput = { after: 'continue', review: 'updated' }
+const INPUT: ShiftInput = { after: 'wait', review: 'updated' }
 
 function project(extra: Record<string, string> = {}, ignored = true) {
   return memoryProject(
@@ -187,7 +187,7 @@ test('restore separates earlier descriptions and instructions from the matching 
   for (const [i, [opening, next]] of letters.entries()) {
     store.files.set(`${R}/letter`, LETTER.replace('fixing tests', opening + '\n\nProcess log ' + i).replace('claude plugin test', next))
     const shift = await accepted(store, AT + i)
-    await settleShift(store, { shift, before: 100, after: 10, carried: true })
+    await settleShift(store, { shift, before: 100, after: 10 })
   }
   const { prompt = '', restored } = await resumeShift(store)
   expect(prompt).toContain('historical context only')
@@ -213,7 +213,7 @@ test('resume restores the saved letter last', async () => {
   expect(resumed.prompt).toContain('recovery and saved shifts — shift_guide(section="flow")')
   expect(resumed.prompt?.indexOf('<shift-record name="board">')).toBeLessThan(resumed.prompt?.indexOf('<letter shift=') ?? 0)
 })
-test('after the let-go: continue goes on from the letter, however many came before; a wait leaves the note', async () => {
+test('an explicit wait preserves the accepted snapshot and parks the letter', async () => {
   const store = await project()
   const shift = await accepted(store)
   const letGo = { shift, before: 300_000, after: 20_000 }
@@ -223,19 +223,18 @@ test('after the let-go: continue goes on from the letter, however many came befo
   expect(pending.files).not.toHaveProperty('summary.md')
   const going = await settleShift(store, letGo)
   expect(going).toMatchObject({
-    after: 'continue',
-    row: `shift s-0000000000000001 done (300K → 20K), continuing from the letter — shift_history ${DIR}`,
+    after: 'wait',
+    row: `shift s-0000000000000001 done (300K → 20K) — waiting for you, the letter goes with your next message`,
   })
   const saved = await readSaved(store, DIR)
   expect(saved.files).toEqual(pending.files)
   const meta = frontmatter(saved.about)
   expect(meta.has('summary_chars')).toBe(false)
   expect(meta.get('tokens')).toBe('300K → 20K')
-  expect(meta.get('result')).toBe('shifted (300K → 20K), continuing')
+  expect(meta.get('result')).toBe('shifted (300K → 20K), waiting for the user')
   expect(meta.get('review')).toBe('updated')
 
-  // No count of shifts without the owner: the agent works on through as many as the work takes.
-  for (let n = 0; n < 5; n++) expect((await settleShift(store, letGo)).after).toBe('continue')
+  expect((await settleShift(store, letGo)).note.dir).toBe(going.note.dir)
 
   const other = await project()
   const waiting = await settleShift(other, { ...letGo, shift: { ...(await accepted(other)), after: 'wait' } })

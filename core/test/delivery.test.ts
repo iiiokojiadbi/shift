@@ -421,7 +421,7 @@ test('a failed waiting letter lookup leaves the final reminder available to the 
     return '[]'
   }
   await expect(atPrompt(courier, { runStarts: true, owner: true })).rejects.toThrow('Cannot check letter')
-  expect((await afterTool(courier, [], TOOL)).join('')).toContain('Shift now')
+  expect((await afterTool(courier, [], TOOL)).join('')).toContain('save your working letter now')
 })
 
 test('a failed record checkpoint after delivery cannot undo a final reminder', async () => {
@@ -430,7 +430,7 @@ test('a failed record checkpoint after delivery cannot undo a final reminder', a
   kept.reading.tokens = 850_000
   await put('decisions', DECISIONS + '\n- Changed\n  Permanent')
   const told = await atPrompt(courier, { runStarts: true, owner: true })
-  expect(told.hint?.text).toContain('Shift now')
+  expect(told.hint?.text).toContain('save your working letter now')
   const update = courier.updateLooks.bind(courier)
   courier.updateLooks = async () => {
     throw Error('Checkpoint failed')
@@ -462,7 +462,7 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
   }
   expect((await sessionFiles(project)).map(f => f.path)).not.toContain('beads:claimed')
   const accepted = await acceptShift(project, {
-    input: { after: 'continue', review: 'no_changes_needed' },
+    input: { after: 'wait', review: 'no_changes_needed' },
     sessionId: 'writer',
     at: 1,
   })
@@ -471,7 +471,7 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
   expect(settled.note.context).toContain(`<letter shift="${id}">\n${LETTER.trim()}`)
   expect(settled.note.context).not.toMatch(/task cards|No task is in progress|Tracker ·/)
   await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
-  expect(await sizeReport(project)).toContain('Continue message')
+  expect(await sizeReport(project)).toContain('Native recovery')
   expect(await historyAction(project, { action: 'search', query: 'needle' })).toBe('No matches.')
   expect(calls).toContain('finish')
 })

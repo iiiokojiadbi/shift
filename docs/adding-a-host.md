@@ -12,7 +12,7 @@ Use this checklist when adding a client or extending an adapter to a new launch 
 
 - [ ] Trace how the host identifies the project, session, branch and caller at launch, on resume and after a fork. Test interactive and noninteractive launches, shared services and native children against the [launch rules](adapters.md#slots).
 - [ ] Apply the [client profile](workflow.md#client-profiles) before initializing main state. Verify access again at each tool call. Check that a shared catalog cannot give a child main tools or turn a read-only worker into an editor.
-- [ ] Locate the hooks for context, tools, turn completion, history replacement and queued input. Choose the highest [support level](architecture.md#core-and-adapters) the session can demonstrate. A context-only Sub has no reminder gauge. For every main session, investigate automatic compaction before wiring reminders, including at level 1.
+- [ ] Locate the hooks for context, tools, turn completion, history replacement and queued input. Choose the highest [support level](architecture.md#core-and-adapters) the session can demonstrate. A context-only Sub has no reminder gauge. For every main session, investigate automatic compaction before wiring reminders.
 
 ## Find the automatic compaction threshold
 
@@ -34,9 +34,9 @@ For a concrete check, use the [1M window and 690K threshold example](hints.md#th
 
 - [ ] Bind [`registerShift`](../core/src/tools/adapter.ts) to the current caller. Load one project per hook or tool call. Check [first use](adapters.md#before-a-project-starts) in an untouched project. Only main can start Shift. Before startup, verify no project writes, injected records or reminders.
 - [ ] **Sub and workers.** Check the filtered context and permitted tools. Recheck role and edit rights on resume. Keep the board, letters, history and reminders private to main.
-- [ ] **Main 1 and above.** Connect the session block, status, [gauge](hints.md#the-gauge) and change notices. Compare `shift_status` with the host reading. Check the [reminder sequence](hints.md#delivery) on prompts and tool results, including an automatic replacement the agent never requested.
-- [ ] **Main 2 and above.** Follow the [shift lifecycle](architecture.md#how-a-shift-runs). Prove that replacement completed before reporting success. Test Hold, waiting for user input and delivery of the matching letter after restart. Verify level 1 refuses shifts and level 2 refuses automatic continuation.
-- [ ] **Main 3.** Exercise both continuation and wait. Race the wake with user input and attachments. Preserve the input and verify only one continuation with the matching letter. Stop automatic work if the letter is missing.
+- [ ] **Full.** Connect the session block, status, [gauge](hints.md#the-gauge) and change notices. Compare `shift_status` with the host reading. Check the [reminder sequence](hints.md#delivery) on prompts and tool results, including an automatic replacement the agent never requested.
+- [ ] **Full + Exp.** Follow the [shift lifecycle](architecture.md#how-a-shift-runs). Prove that replacement completed before reporting success. Test Hold, waiting for user input and delivery of the matching letter after restart. Verify that Full refuses explicit shifts.
+- [ ] **All main sessions.** Replace the history mid-turn and while idle. Test a changed letter, a duplicate event, cancellation, a fork and competing input with attachments. Check that no new turn starts without input. Distinguish a request to the model from an auxiliary request such as a suggested reply.
 
 ## Verify delivery and recovery
 

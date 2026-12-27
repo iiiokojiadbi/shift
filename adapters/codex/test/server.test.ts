@@ -20,11 +20,11 @@ beforeAll(async () => {
 afterAll(cleanup)
 
 // An isolated real app server with deterministic model responses. Inspect the actual model inputs.
-for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with user input'])
+for (const scenario of ['wait with long map', 'wait with steering', 'wait', 'wait with user input'])
   test.skipIf(!Bun.which('codex'))(
     `app server returns the map and letter on ${scenario}`,
     async () => {
-      const mode = scenario.startsWith('continue') ? 'continue' : 'wait'
+      const mode = 'wait'
       const dir = await scratch('codex')
       const project = join(dir, 'project')
       const home = join(dir, 'config')
@@ -38,7 +38,7 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
         writeFixture(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## Original heading\n'),
       ])
       await describeFixture(project, 'docs/guide.md', 'First section')
-      const checkLongMap = scenario === 'continue'
+      const checkLongMap = scenario === 'wait with long map'
       if (checkLongMap) {
         await writeFixture(join(records, 'workspace-id'), crypto.randomUUID())
         await writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
@@ -106,7 +106,7 @@ trust_level = "trusted"
 `,
       )
       const env = { ...outsideTerminalEnv(), CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
-      if (scenario === 'continue') {
+      if (scenario === 'wait with long map') {
         const options = { cwd: project, env, stdio: 'pipe' as const }
         execFileSync('codex', ['plugin', 'marketplace', 'add', archive.marketplace], options)
         execFileSync('codex', ['plugin', 'add', 'shift@shift'], options)
@@ -133,7 +133,7 @@ trust_level = "trusted"
       try {
         await rpc.call('initialize', { clientInfo: { name: 'shift_test', version: '1' }, capabilities: { experimentalApi: true } })
         child.stdin.write('{"method":"initialized"}\n')
-        if (scenario === 'continue') {
+        if (scenario === 'wait with long map') {
           const inventory = await rpc.call('hooks/list', { cwds: [project] })
           expect(fields((inventory.data as unknown[])[0]).hooks).toEqual([])
         }
@@ -151,11 +151,10 @@ trust_level = "trusted"
         await describeFixture(project, 'docs/guide.md', 'Revised section')
         const ownerInput = { threadId, input: [textInput('Owner follow-up.')] }
         let owner: ReturnType<typeof rpc.call> | undefined
-        if (scenario === 'continue with steering')
-          owner = rpc.call('turn/steer', { ...ownerInput, expectedTurnId: fields(initial.turn).id })
+        if (scenario === 'wait with steering') owner = rpc.call('turn/steer', { ...ownerInput, expectedTurnId: fields(initial.turn).id })
         if (scenario === 'wait with user input') owner = rpc.call('turn/start', ownerInput)
         release.resolve()
-        if (scenario === 'wait') {
+        if (scenario === 'wait' || checkLongMap) {
           const until = Date.now() + 3000
           while (Date.now() < until && !errors.join('').includes('waiting')) await Bun.sleep(20)
           expect(inputs).toHaveLength(3)

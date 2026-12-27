@@ -16,10 +16,15 @@ export type Gauge = {
   offeredHint?: { id: number; milestone?: 'soft' | 'final' }
   offeredProgress?: number
   offeredRecovery?: number
+  native?: NativeSnapshot
+  nativeCue?: boolean
   unassisted: boolean
   growth: Record<string, number>
   whole: boolean
 }
+
+// Keep the identity on the host checkpoint. Private text stays in the archive.
+export type NativeSnapshot = { id: string; root: string; session: string; delivery: string; revision: string }
 
 export type ShiftInput = { after: ShiftAfter; review: ShiftReview }
 
@@ -55,7 +60,7 @@ export type AboutMeta = {
   about: string
   sessionId: string
   at: number
-  after: ShiftAfter
+  after: ShiftAfter | 'native'
   review?: ShiftReview
   tokensBefore?: number | undefined
   tokensAfter?: number | undefined
@@ -64,7 +69,7 @@ export type AboutMeta = {
 
 export type HintTargets = { soft: number | null; final: number }
 // A capability of the current main session, independent of role and project settings.
-export type SupportLevel = 1 | 2 | 3
+export type SupportLevel = 1 | 2
 export type Reading = {
   level?: SupportLevel
   tokens: number | undefined
@@ -101,6 +106,5 @@ export type WaitNote = {
   held?: readonly { text: string; attachments?: readonly unknown[] }[]
 }
 
-// What follows a let-go: the agent goes on from the prompt, or the note waits for the owner; the row tells the owner.
-// `note`, for a continue: the same letter as a wait note, kept for the owner's next message when the turn does not start.
-export type Settled = { after: 'continue'; prompt: string; note: WaitNote; row: string } | { after: 'wait'; note: WaitNote; row: string }
+// Only explicit waits use the handover loop.
+export type Settled = { after: 'wait'; note: WaitNote; row: string }

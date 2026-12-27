@@ -19,13 +19,13 @@ import {
   shiftNow,
   waitingNote,
 } from '../src/shift/loop'
-import { ourWords, wakeFor } from '../src/texts/prompts'
+import { ourWords } from '../src/texts/prompts'
 import type { Gauge } from '../src/types'
 import { BOARD, LETTER, R, ROOT } from './fixtures'
 import { memoryProject } from './memory'
 
 // A loop over a variable that keeps its rows, and a project with one shift accepted and held.
-async function setUp(after: 'continue' | 'wait' = 'continue') {
+async function setUp(after: 'wait' = 'wait') {
   const project = await memoryProject(
     {
       [`${R}/letter`]: LETTER,
@@ -51,7 +51,7 @@ async function setUp(after: 'continue' | 'wait' = 'continue') {
   if ('deny' in accepted) throw new Error(accepted.deny)
   await holdShift(loop, accepted.shift)
 
-  expect(accepted.result).toContain(after === 'continue' ? 'one-line final answer now' : 'complete final answer to the user now')
+  expect(accepted.result).toContain('complete final answer to the user now')
   expect(accepted.result).toContain('No progress messages, tool calls or further work this turn')
   return { project, loop, kept, rows, dir: accepted.shift.dir }
 }
@@ -59,7 +59,7 @@ async function setUp(after: 'continue' | 'wait' = 'continue') {
 const harness = (letGo: LetGoHarness['letGo'], prompts: string[] = []): LetGoHarness => ({
   fill: async () => 300_000,
   letGo,
-  continueWith: async prompt => {
+  deliverInput: async prompt => {
     prompts.push(prompt)
   },
 })
@@ -71,7 +71,7 @@ test('a delayed end from an aborted shift cannot claim the retry', async () => {
   const host = harness(completed, prompts)
   await afterTurn(project, loop, host, true, dir)
   const retry = await acceptShift(project, {
-    input: { after: 'continue', review: 'updated' },
+    input: { after: 'wait', review: 'updated' },
     at: 1,
     sessionId: 's',
   })
@@ -80,7 +80,8 @@ test('a delayed end from an aborted shift cannot claim the retry', async () => {
   await afterTurn(project, loop, host, false, dir)
   expect(prompts).toEqual([])
   await afterTurn(project, loop, host, false, retry.shift.dir)
-  expect(prompts).toEqual([expect.stringContaining(`<letter shift="${retry.shift.dir}">`)])
+  expect(prompts).toHaveLength(0)
+  expect((await waitingNote(loop))?.context).toContain(`<letter shift="${retry.shift.dir}">`)
 })
 
 test('an aborted turn lets nothing go; a failed let-go is told as an error; both are written down', async () => {
@@ -101,19 +102,8 @@ test('an aborted turn lets nothing go; a failed let-go is told as an error; both
     false,
   )
   expect(failed.rows).toEqual([['error', expect.stringContaining('not made — busy')]])
-  // To continue: the agent goes on at once, its history whole.
-  expect(prompts).toEqual([expect.stringContaining('<shift note="from the mod: the shift was not made">')])
-  expect(failed.kept.state.note).toBeNull()
-
-  // To wait: the note goes with the owner's next message.
-  const waiting = await setUp('wait')
-  await afterTurn(
-    waiting.project,
-    waiting.loop,
-    harness(async () => ({ outcome: 'refused', reason: 'busy' }), prompts),
-    false,
-  )
-  expect(prompts).toHaveLength(1)
+  expect(prompts).toEqual([])
+  const waiting = failed
   expect(waiting.kept.state.note).toMatchObject({ files: ['the note that the shift failed'] })
 })
 
@@ -121,7 +111,7 @@ test('a failure note that cannot start the next turn waits for the user instead'
   const { project, loop, kept } = await setUp()
   const stuck: LetGoHarness = {
     ...harness(async () => ({ outcome: 'refused', reason: 'busy' })),
-    continueWith: async () => Promise.reject(new Error('dropped')),
+    deliverInput: async () => Promise.reject(new Error('dropped')),
   }
   await afterTurn(project, loop, stuck, false)
   expect(kept.state.note).toMatchObject({ files: ['the note that the shift failed'] })
@@ -144,19 +134,15 @@ test('a failure after the let-go is told and written as let go but not settled',
   await afterTurn(broken.project, broken.loop, throwing, false)
   expect(broken.rows).toEqual([['error', expect.stringContaining('the history was let go, but the message after it failed')]])
   // The agent lost its history and got nothing back: it is sent to its records.
-  expect(broken.kept.state.note).toBeNull()
+  expect(broken.kept.state.note?.context).toContain('shift_history')
   expect(frontmatter((await readSaved(broken.project, broken.dir)).about).get('result')).toBe('let go, not settled: Error: disk')
 })
 
-test('continue starts the next turn; on wait the note waits for the user', async () => {
+test('an explicit wait never starts a new turn', async () => {
   const prompts: string[] = []
-  const going = await setUp()
-  await afterTurn(going.project, going.loop, harness(completed, prompts), false)
-  expect(prompts[0]).toContain('Shift done')
-  expect(going.rows[0]?.[1]).toContain('continuing from the letter')
-
   const waiting = await setUp('wait')
-  await afterTurn(waiting.project, waiting.loop, harness(completed), false)
+  await afterTurn(waiting.project, waiting.loop, harness(completed, prompts), false)
+  expect(prompts).toEqual([])
   expect(waiting.kept.state.note?.context).toContain('HOLD-THIS')
   const note = await waitingNote(waiting.loop)
   expect(waiting.kept.state.note).not.toBeNull()
@@ -180,58 +166,7 @@ test('no hint while a shift is pending', async () => {
   }
   expect(await loopHint(loop, keeper)).toBeNull()
   await loop.update(state => ({ ...state, pending: null }))
-  expect(await loopHint(loop, keeper)).toContain('let the history go by itself')
-})
-
-test('a turn that does not start after the shift is told, not recorded against the shift', async () => {
-  const { project, loop, rows, dir } = await setUp()
-  const harness: LetGoHarness = {
-    fill: async () => 300_000,
-    letGo: async () => ({ outcome: 'replaced', after: 20_000 }),
-    continueWith: async () => Promise.reject(new Error('busy')),
-  }
-  await afterTurn(project, loop, harness, false)
-  expect(frontmatter((await readSaved(project, dir)).about).get('result')).toBe('shifted (300K → 20K), continuing')
-  expect(rows.at(-1)).toEqual(['error', expect.stringContaining('the next turn did not start after the shift — Error: busy')])
-  // The letter waits for the owner's next message instead.
-  const note = await waitingNote(loop)
-  expect(note?.context).toContain('fixing tests')
-})
-
-test('a harness that carries the message starts the turn with one line, never the letter twice', async () => {
-  const { project, loop, rows, dir, kept } = await setUp()
-  const prompts: string[] = []
-  const carries: (string | undefined)[] = []
-  const carrying: LetGoHarness['letGo'] = async (_instructions, carry) => {
-    carries.push(carry)
-    return { outcome: 'replaced', after: 20_000, carried: true }
-  }
-  await afterTurn(project, loop, harness(carrying, prompts), false)
-
-  // The message is built before the let-go and taken by the harness.
-  expect(carries).toHaveLength(1)
-  expect(carries[0]).toContain('Shift done.')
-  expect(carries[0]).toContain('Skip completed steps')
-  expect(carries[0]).toContain('<letter shift=')
-  // The turn starts from one line: the letter is in the history already.
-  expect(prompts).toEqual([wakeFor(dir)])
-  expect(prompts[0]).toContain(dir)
-  expect(prompts[0]).toContain('report the missing letter')
-  expect(kept.state.note).toBeNull()
-  expect(rows.at(-1)).toEqual(['info', expect.stringContaining('continuing from the letter')])
-  expect(frontmatter((await readSaved(project, dir)).about).get('result')).toBe('shifted (300K → 20K), continuing')
-})
-
-test('a wake line that does not start the turn waits as the note, never the whole message again', async () => {
-  const { project, loop } = await setUp()
-  const stuck: LetGoHarness = {
-    fill: async () => 300_000,
-    letGo: async () => ({ outcome: 'replaced', after: 20_000, carried: true }),
-    continueWith: async () => Promise.reject(new Error('busy')),
-  }
-  await afterTurn(project, loop, stuck, false)
-  const note = await waitingNote(loop)
-  expect(note?.context).toBe(wakeFor(note!.dir))
+  expect(await loopHint(loop, keeper)).toContain('The host replaced the history')
 })
 
 test('durable wait delivery is acknowledged before the waiting outcome is published', async () => {
@@ -260,17 +195,17 @@ test('durable wait delivery is acknowledged before the waiting outcome is publis
 
 test('a wait shift carries nothing: a harness is never asked to put the letter into the history', async () => {
   const { project, loop, kept } = await setUp('wait')
-  const carries: (string | undefined)[] = []
+  const carries: number[] = []
   await afterTurn(
     project,
     loop,
-    harness(async (_instructions, carry) => {
-      carries.push(carry)
+    harness(async (...args) => {
+      carries.push(args.length)
       return { outcome: 'replaced', after: 20_000 }
     }),
     false,
   )
-  expect(carries).toEqual([undefined])
+  expect(carries).toEqual([1])
   expect(kept.state.note?.context).toContain('<letter shift=')
 })
 
@@ -326,7 +261,7 @@ test("the user's message held during a shift goes after the letter in one prompt
   expect(await holdOwner(idle.loop, { text: 'hi' })).toBe(false)
   expect(idle.kept.state.letting).toBeUndefined()
 
-  for (const after of ['continue', 'wait'] as const) {
+  for (const after of ['wait'] as const) {
     const { project, loop, kept } = await setUp(after)
     const sent: { prompt: string; attachments?: readonly unknown[] }[] = []
     // One message while the turn is still to end, one while the history is let go.
@@ -340,7 +275,7 @@ test("the user's message held during a shift goes after the letter in one prompt
       loop,
       {
         ...harness(during),
-        continueWith: async (prompt, attachments) => {
+        deliverInput: async (prompt, attachments) => {
           sent.push({ prompt, attachments })
         },
       },
@@ -366,7 +301,7 @@ test("the user's held message is never lost: a turn that does not start keeps it
     failing.loop,
     {
       ...harness(completed),
-      continueWith: async () => Promise.reject(new Error('dropped')),
+      deliverInput: async () => Promise.reject(new Error('dropped')),
     },
     false,
   )
@@ -386,7 +321,7 @@ test("the user's held message is never lost: a turn that does not start keeps it
 })
 
 test("the user's message kept in a harness's hook until the shift is over takes the shift's message as a note", async () => {
-  for (const after of ['continue', 'wait'] as const) {
+  for (const after of ['wait'] as const) {
     const { project, loop, kept } = await setUp(after)
     const prompts: string[] = []
     // The hook waits while the history is let go; its sleep lets the let-go run.
@@ -401,7 +336,7 @@ test("the user's message kept in a harness's hook until the shift is over takes 
     expect(prompts).toEqual([])
     expect(kept.state.letting).toBeNull()
     const note = await waitingNote(loop)
-    expect(note?.context).toContain(after === 'continue' ? 'Shift done' : '<letter shift=')
+    expect(note?.context).toContain('<letter shift=')
     expect(note?.context).toContain('current board and actual results')
     expect(note?.context).toContain("user's latest request takes priority")
   }
@@ -414,10 +349,10 @@ test("the user's message kept in a harness's hook until the shift is over takes 
   expect(await awaitShift(tired.loop, async () => {}, 500)).toBe(false)
   const prompts: string[] = []
   await afterTurn(tired.project, tired.loop, harness(completed, prompts), false)
-  expect(prompts).toEqual([expect.stringContaining('Shift done')])
+  expect(prompts).toHaveLength(0)
 })
 
-test('a failed idle recovery releases the waiting prompt so an actual end can still wake the agent', async () => {
+test('a failed idle recovery leaves a wait for the next input', async () => {
   const { project, loop } = await setUp()
   const recover = async () => {
     throw new Error('Project read failed')
@@ -425,7 +360,7 @@ test('a failed idle recovery releases the waiting prompt so an actual end can st
   await expect(awaitShift(loop, async () => {}, 500, recover)).rejects.toThrow('Project read failed')
   const prompts: string[] = []
   await afterTurn(project, loop, harness(completed, prompts), false)
-  expect(prompts).toEqual([expect.stringContaining('Shift done')])
+  expect(prompts).toHaveLength(0)
 })
 
 test('a delivered letter clears only itself; a newer shift or /unshift drops an older one', async () => {
@@ -444,7 +379,7 @@ test('a delivered letter clears only itself; a newer shift or /unshift drops an 
   const going = await setUp()
   going.kept.state = { ...going.kept.state, note: { context: 'OLD', dir: 'y', files: [] } }
   await afterTurn(going.project, going.loop, harness(completed, []), false)
-  expect(going.kept.state.note).toBeNull()
+  expect(going.kept.state.note?.context).toContain('<letter shift=')
 })
 
 test("a harness's reason reaches the agent in the mod's words, a path as it is", () => {
@@ -566,7 +501,7 @@ test('a discarded or unverifiable pending shift leaves history and held user inp
           calls++
           return { outcome: 'replaced' }
         }),
-        continueWith: async (text, files) => {
+        deliverInput: async (text, files) => {
           prompts.push(text)
           expect(files).toEqual(['image'])
         },
@@ -606,6 +541,7 @@ test('transport loss protects the accepted snapshot and held input without retry
 
 test('the ongoing send owns the archive wait until the host admits the prompt', async () => {
   const { project, loop } = await setUp()
+  await holdOwner(loop, { text: 'next message' })
   project.actor = 's'
   let sent = 0
   await afterTurn(
@@ -613,7 +549,7 @@ test('the ongoing send owns the archive wait until the host admits the prompt', 
     loop,
     {
       ...harness(completed),
-      continueWith: async () => {
+      deliverInput: async () => {
         sent++
         expect(await waitingNote(loop, project)).toBeNull()
       },
@@ -635,7 +571,7 @@ test('a queued prompt survives until confirmed, including held input and attachm
     {
       ...harness(completed),
       admission: 'queued',
-      continueWith: async (prompt, files, receipt) => {
+      deliverInput: async (prompt, files, receipt) => {
         offered = prompt
         expect(receipt?.dir).toBe(dir)
         expect(files).toEqual(['picture'])
@@ -649,36 +585,6 @@ test('a queued prompt survives until confirmed, including held input and attachm
   expect(next?.attachments).toEqual(['picture'])
   await next?.delivered()
   expect(await waitingNote(loop, project)).toBeNull()
-})
-
-test('the prompt hook wins a competing wake, a display command leaves it ready', async () => {
-  for (const claimed of [true, false]) {
-    const { project, loop } = await setUp()
-    let busy = true
-    let wakes = 0
-    const prompts: string[] = []
-    await afterTurn(
-      project,
-      loop,
-      {
-        ...harness(completed, prompts),
-        admission: {
-          phase: () => (busy || !claimed ? 'ready' : 'offered'),
-          ownerTurn: () => {
-            if (!busy) return
-            busy = false
-            return Promise.resolve()
-          },
-          wake: async () => {
-            wakes++
-          },
-        },
-      },
-      false,
-    )
-    expect(wakes).toBe(claimed ? 0 : 1)
-    expect(prompts).toEqual([])
-  }
 })
 
 test('a replacement needs the request and the first terminal event in either order', async () => {
@@ -725,7 +631,7 @@ test('a slow owner lookup cannot steal a letter from a newer admission', async (
   const reading = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   project.store.archive = async (root, input) => {
-    if (JSON.parse(input).key === 'delivery') {
+    if (JSON.parse(input).key === 'delivery' && !JSON.parse(input).id) {
       reading.resolve()
       await release.promise
     }
@@ -739,7 +645,7 @@ test('a slow owner lookup cannot steal a letter from a newer admission', async (
     loop,
     {
       ...harness(completed),
-      continueWith: async () => {
+      deliverInput: async () => {
         release.resolve()
         result = await competing
       },
@@ -770,7 +676,7 @@ test('a restart during enqueue restores held input and a late transport error ca
     {
       ...harness(completed),
       admission: 'queued',
-      continueWith: async () => {
+      deliverInput: async () => {
         await dropWaiting(loop, project, dir)
         throw Error('late failure')
       },
@@ -786,6 +692,7 @@ test('a restart during enqueue restores held input and a late transport error ca
 
 test('a completed send cannot release user input held for the next shift', async () => {
   const { project, loop, kept } = await setUp()
+  await holdOwner(loop, { text: 'next message' })
   const pending = kept.state.pending!
   let calls = 0
   await afterTurn(
@@ -793,7 +700,7 @@ test('a completed send cannot release user input held for the next shift', async
     loop,
     {
       ...harness(completed),
-      continueWith: async () => {
+      deliverInput: async () => {
         if (++calls > 1) return
         await holdShift(loop, { ...pending, dir: 's-0000000000000022' })
         await holdOwner(loop, { text: 'second', attachments: ['image'] })
@@ -807,6 +714,7 @@ test('a completed send cannot release user input held for the next shift', async
 
 test('a failed archive receipt retries only the acknowledgement', async () => {
   const { project, loop, kept, dir } = await setUp()
+  await holdOwner(loop, { text: 'next message' })
   project.actor = 's'
   const archive = project.store.archive!
   let writes = 0

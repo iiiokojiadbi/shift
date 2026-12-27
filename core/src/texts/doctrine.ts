@@ -135,14 +135,15 @@ export const LETTER_FORMAT = `Use four ## headings. Write "none" for empty secti
 If needed, get the revision with ${RECORD_TOOL}(action="list", name="letter"). Save with ${RECORD_TOOL}(action="replace", name="letter", revision=…, lines="all", replacement=…). Use revision="new" for a missing internal letter. On conflict reread and reconcile.`
 
 function continueWork(level: SupportLevel) {
-  const instructions =
+  const instructions = `${shiftCycle(level)}${
     level === 1
-      ? MEMORY_ONLY
-      : `${shiftCycle(level)}
+      ? ''
+      : `
 
-Preparation is a checklist, not the shift itself. Check what you learned even if you changed no documents. Use review="updated" if you changed the reviewed material during this stretch, otherwise "no_changes_needed". Editing only the letter does not count.
+Preparation gives you a checklist for an explicit shift. Use review="updated" if you changed the reviewed material during this stretch, otherwise "no_changes_needed". Editing only the letter does not count.
 
-Example: if a shift is due, you corrected a procedure and you need the user to choose what happens next, save the letter, then call shift(after="wait", review="updated") alone. If refused, resolve the reported issue before trying again. After acceptance, send ${level === 2 ? 'your complete reply' : 'one line for continue or your complete reply for wait'} without further tool calls.
+Example: the user asks you to shift now and you corrected a procedure. After preparation and the letter save, call shift(after="wait", review="updated") alone. If refused, resolve the reported issue before trying again. After acceptance, send your complete reply without further tool calls.`
+  }
 
 If asked to resume a specific shift, use only its matching letter. If it is missing, report the problem and stop automatic work.`
   return `## When the task outlasts this conversation
@@ -158,7 +159,7 @@ ${instructions}
 On return, check Next against the board, the latest user request and the actual result of the previous step. Example: if the letter calls for an action that may already have succeeded, verify the outcome before doing it again. Use shift_history to list saved shifts. Open ${GUIDE_TOOL}(section="flow") for a missed restore or before searching, comparing, exporting or deleting saved shifts.`
 }
 
-export function doctrineBody(shadow: boolean, knowledge: Placement = 'local', level: SupportLevel = 3): string {
+export function doctrineBody(shadow: boolean, knowledge: Placement = 'local', level: SupportLevel = 2): string {
   const docs = shadow ? `${MAPPED_START}\n\n${SHADOW_START}` : NO_SOURCES
   return `# Shift
 
@@ -208,14 +209,15 @@ Copy the r- revision of a named record exactly as shown. For a draft use checkou
 
 Use about to distinguish nearby records. Put the task or symptom in the ## title or summary so readers can find it without seeing ### entries. In experience name the clue that distinguishes this cause. Put stop conditions before the relevant runbook step. For a mechanism, test a condition that changes the outcome.`
 }
-export function preparedLetter(level: 2 | 3) {
-  const mode = level === 2 ? WAIT_ONLY : "Choose continue for autonomous work and wait for the user's input."
+export function preparedLetter() {
   return `${LETTER_FORMAT}
 
-Shift uses this working letter. Call shift alone with after and review. ${REVIEW_DESCRIPTION} ${mode} After acceptance send ${level === 2 ? 'your complete answer' : 'one line for continue or your complete answer for wait'} immediately, without further tools.`
+Shift uses this working letter. Call shift alone with after="wait" and review. ${REVIEW_DESCRIPTION} ${WAIT_ONLY} After acceptance send your complete answer immediately, without further tools.`
 }
 function flow(level: SupportLevel) {
   return `## Recovery and saved shifts
+
+The host controls routine history replacement. Keep working after updating your letter. Shift can save a snapshot on a confirmed replacement. If the letter is unavailable or has changed, read this session's current letter and board. Verify Next against actual progress. A snapshot alone never starts a turn.
 
 ${level === 1 ? `${MEMORY_ONLY}\n\n` : ''}For a missed restore use shift_history(action="take", id=…) once with the offered ID. The original chat keeps its wait. Check the restored letter against the current board and the latest request. When it names a case, check sft case show ID --json. Use only the requested letter. If it is missing, report that and stop automatic work.
 
@@ -224,7 +226,7 @@ List saved shifts with shift_history. Pass the oldest listed ID as before for an
 The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. An explicit wait expires after a full window of later completions. Pending shifts remain protected.`
 }
 
-export function guideFor(section: (typeof GUIDE_SECTIONS)[number], mappedDocs: boolean, level: SupportLevel = 3): string {
+export function guideFor(section: (typeof GUIDE_SECTIONS)[number], mappedDocs: boolean, level: SupportLevel = 2): string {
   if (section === 'migration') return UPGRADE_GUIDE
 
   if (section === 'flow') return flow(level)

@@ -154,7 +154,7 @@ export class Bridge {
       let success = true
       try {
         if (!session || !binding) throw new Error('Only a thread opened by this adapter can use its shift tools.')
-        text = await session.tool(String(params.tool), fields(params.arguments), String(params.turnId), binding.role, 3, this.editShared)
+        text = await session.tool(String(params.tool), fields(params.arguments), String(params.turnId), binding.role, 2, this.editShared)
       } catch (error) {
         text = error instanceof Error ? error.message : String(error)
         success = false

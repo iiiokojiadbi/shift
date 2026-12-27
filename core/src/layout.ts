@@ -82,7 +82,7 @@ export const LETTER_SECTIONS = ['Where I am', 'Next', 'Unverified', 'Hold'] as c
 // The letter's steps, the ones the agent continues from, and what the summarizer is told to keep.
 export const NEXT = LETTER_SECTIONS[1]
 export const HOLD = LETTER_SECTIONS[3]
-export const AFTER = ['continue', 'wait'] as const
+export const AFTER = ['wait'] as const
 export const SHIFT_REVIEWS = ['updated', 'no_changes_needed'] as const
 export const KNOWLEDGE_GROUPS = ['runbook', 'experience', 'mechanism'] as const
 export function knowledgeGroup(name: string) {

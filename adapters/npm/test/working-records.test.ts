@@ -16,6 +16,8 @@ import {
   initialMap,
   loadProject,
   type Looks,
+  nativeContext,
+  nativeShift,
   parseShiftInput,
   type Project,
   readMapped,
@@ -205,6 +207,66 @@ test('fresh records survive a shift with the task workspace offline and no loose
   expect(await readdir(join(root, '.shift/drafts'))).toEqual([])
   expect(await edit(root, { name: 'letter' }, 'other')).toContain('Record missing')
 }, 15_000)
+test('native snapshots are private, atomic and restorable without a waiting receipt', async () => {
+  const root = await scratch('native-letter')
+  await begin(root)
+  await applyText(root, 'board', BOARD)
+  await applyText(root, 'letter', LETTER)
+  const first = await project(root)
+  const saved = await nativeShift(first, 'first-cut')
+  expect(saved?.id).toBeTruthy()
+  expect(await nativeShift(await project(root), 'first-cut')).toBeUndefined()
+  expect(await nativeShift(await project(root), 'next-cut')).toBeUndefined()
+  expect(await nativeShift(await project(root, 'second'), 'first-cut')).toBeUndefined()
+  expect(await nativeContext(await project(root, 'second'), saved)).toBeUndefined()
+  expect(await nativeContext({ ...first, deliveryKey: 'another-branch' }, saved)).toBeUndefined()
+  expect(await nativeContext(first, saved)).toContain('HOLD-THIS')
+  expect(native.query(root, { action: 'waiting', session: 'first' })).toBe('')
+  const resume = await resumeShift(await project(root, 'new'))
+  expect(resume.restored).toBe(saved?.id)
+  expect(resume.prompt).toContain('HOLD-THIS')
+  expect(resume.waiting).toBeUndefined()
+  await applyText(root, 'letter', LETTER.replace('HOLD-THIS', 'HOLD-LATER'))
+  expect(await nativeContext(first, saved)).toBeUndefined()
+  expect(await nativeShift(await project(root), 'first-cut')).toBeUndefined()
+  const second = await nativeShift(await project(root), 'later-cut')
+  expect(second?.id).not.toBe(saved?.id)
+  expect(await nativeContext(await project(root), second)).toContain('HOLD-LATER')
+  const stale = await project(root)
+  await stale.working?.all()
+  await applyText(root, 'board', BOARD + '\n- Revised')
+  expect(await nativeContext(stale, second)).toBeUndefined()
+  await applyText(root, 'letter', LETTER)
+  const next = await project(root)
+  const chosen = await acceptShift(next, { input: { after: 'wait', review: 'updated' }, at: 7, sessionId: 'first' })
+  if ('deny' in chosen) throw Error(chosen.deny)
+  expect(await nativeShift(await project(root), 'pending-cut')).toBeUndefined()
+  await settleShift(next, { shift: chosen.shift, before: 90, after: 10 })
+  await applyText(root, 'letter', LETTER.replace('HOLD-THIS', 'edit'))
+  expect(await nativeShift(await project(root), 'wait-cut')).toBeUndefined()
+  expect((await resumeShift(await project(root))).waiting).toBe(chosen.shift.dir)
+}, 15000)
+
+test('another chat rotating out a native snapshot cannot reuse its letter as a new step', async () => {
+  const root = await scratch('native-rotation')
+  await begin(root)
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[history]\nfull=1\nbrief=0\n')
+  await applyText(root, 'board', BOARD)
+  await applyText(root, 'letter', LETTER)
+  const save = (actor: string, cut: string) => project(root, actor).then(p => nativeShift(p, cut))
+  const first = await save('first', 'a')
+  expect(first?.id).toBeTruthy()
+  await edit(root, { name: 'letter', action: 'replace', revision: 'new', lines: 'all', replacement: LETTER }, 'second')
+  const second = await save('second', 'b')
+  expect(second?.id).toBeTruthy()
+  expect(native.query(root, { action: 'list' })).toMatchObject([{ id: second?.id }])
+  expect(await save('first', 'c')).toBeUndefined()
+  expect(native.query(root, { action: 'letter-state', session: 'first' })).toBe('unknown')
+  await applyText(root, 'letter', LETTER.replace('HOLD-THIS', 'after rotation'))
+  expect(await save('first', 'a')).toBeUndefined()
+  expect((await save('first', 'd'))?.id).toBeTruthy()
+}, 15000)
+
 test('omitting the letter uses the active chat even when another chat saved more recently', async () => {
   const root = await scratch('private-letters')
   await begin(root)
@@ -1816,7 +1878,7 @@ test('knowledge link review distinguishes a new break from an old one after a ma
   }
   const prepare = async () => {
     const tool = TOOLS.find(row => row.name === 'shift')!
-    const reply = await tool.run({ action: 'prepare' }, { ...main(() => project(root)), level: 3, updateMap })
+    const reply = await tool.run({ action: 'prepare' }, { ...main(() => project(root)), level: 2, updateMap })
     if ('deny' in reply) throw Error(reply.deny)
     return reply.result
   }
@@ -4867,9 +4929,9 @@ test('main sees a bounded case snapshot beside the board and checks only focus r
   const review = await prepareShift(p)
   expect(review).toContain('Current focus mentions closed cards CASE-1.')
   expect(review).not.toMatch(/CASE-2|CASE-3|CASE-99|In flight/)
-  const accepted = await acceptShift(p, { input: { after: 'continue', review: 'updated' }, sessionId: 'first', at: 1 })
+  const accepted = await acceptShift(p, { input: { after: 'wait', review: 'updated' }, sessionId: 'first', at: 1 })
   if ('deny' in accepted) throw Error(accepted.deny)
-  const delivered = await settleShift(p, { shift: accepted.shift, before: 100, after: 10, carried: true })
+  const delivered = await settleShift(p, { shift: accepted.shift, before: 100, after: 10 })
   const text = delivered.note.context
   expect(text.indexOf('CASE-4 · In flight 0')).toBeGreaterThan(text.indexOf('</shift-record>'))
   expect(text.match(/case snapshot/g)).toHaveLength(1)

@@ -11,7 +11,7 @@ import { readFixture, writeFixture } from '../../../core/test/project-fixture'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { bindRole, checkpointRole, sessionState } from '../checkpoint'
-import { prepareHandover, wakeInput, withSessionDb } from '../handover'
+import { prepareHandover, withSessionDb } from '../handover'
 import { runHook } from '../hooks/run'
 import { stateFile } from '../profile'
 import { Session } from '../session'
@@ -177,10 +177,6 @@ test('a project that has not started Shift gets no context, no observation and n
   const said = { continue: false, stopReason: 'Shift is not started in this project. Ask the agent to start it.' }
   for (const prompt of ['/shift', '/unshift', '/shift-tasks']) expect(await rawHook('UserPromptSubmit', { prompt })).toEqual(said)
   // A continuation queued by a shift in another project never reaches the model here.
-  expect(await rawHook('UserPromptSubmit', { prompt: wakeInput('s-0000000000000001', '/elsewhere') })).toEqual({
-    continue: false,
-    stopReason: 'The queued shift belongs to a different project or an earlier shift.',
-  })
   expect(await rawHook('PreToolUse', { agent_id: 'child', tool_name: 'mcp__shift__shift_start' })).toEqual({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
@@ -822,7 +818,7 @@ test('one MCP connection follows the hook project for edits and knowledge repair
   }
 })
 
-test('a late wake keeps the accepted letter and flags edits to the working letter until delivery', async () => {
+test('a late wait keeps the accepted letter and flags edits to the working letter until delivery', async () => {
   const { root, home, hook, rawHook, transcript } = await fixture()
   const session = 'scope'
   const file = 'letter'
@@ -853,10 +849,7 @@ test('a late wake keeps the accepted letter and flags edits to the working lette
   await hook('SessionStart')
   const hash = createHash('sha256').update(session).digest('hex')
   prepareHandover(join(home, 'plugins/data/shift-sessions', `session-${hash}.json`), root, id, 0)
-  const prompt = wakeInput(id, root)
-  expect(prompt).toContain('report the missing letter')
-  expect(prompt).not.toContain('Continue from "Next"')
-  expect((await rawHook('UserPromptSubmit', { prompt })).continue).toBe(false)
+  const prompt = 'Owner input'
   await hook('SessionStart', { source: 'compact' })
   const received = await hook('UserPromptSubmit', { prompt, turn_id: 'first' })
   expect(received).toContain(LETTER.trim())
@@ -870,8 +863,7 @@ test('a late wake keeps the accepted letter and flags edits to the working lette
     transcript,
     `{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"text":${JSON.stringify(received)}}]}}\n`,
   )
-  for (const wake of [prompt, prompt.replace(/\n[a-f0-9]{64}\n/, '\n')])
-    expect((await rawHook('UserPromptSubmit', { prompt: wake })).continue).toBe(false)
+  expect((await rawHook('UserPromptSubmit', { prompt })).continue).not.toBe(false)
   expect(saved().receipt).toMatchObject({ session })
   expect(await hook('UserPromptSubmit', { prompt: 'Next turn' })).not.toContain(LETTER.trim())
   const manual = await hook('UserPromptSubmit', { prompt: '/unshift' })
@@ -879,26 +871,6 @@ test('a late wake keeps the accepted letter and flags edits to the working lette
   expect(manual).toContain(LETTER.trim())
   expect(manual).not.toContain('New private letter')
 }, 15000)
-
-test('a queued transition belongs to its project across a root switch with matching archive IDs', async () => {
-  const { root, home, hook, rawHook } = await fixture()
-  const other = await fixture()
-  const id = archive.seed(root, LETTER, BOARD)
-  expect(archive.seed(other.root, `${LETTER}second project`, BOARD)).toBe(id)
-  await hook('SessionStart')
-  const file = join(home, 'plugins/data/shift-sessions', `session-${createHash('sha256').update('scope').digest('hex')}.json`)
-  for (const cwd of [root, other.root]) {
-    prepareHandover(file, cwd, id, 0)
-    await hook('SessionStart', { cwd, source: 'compact' })
-  }
-  const prompt = wakeInput(id, root)
-  const invalid = prompt.replace('Resume only', 'Old command')
-  for (const queued of [prompt, invalid])
-    expect((await rawHook('UserPromptSubmit', { cwd: other.root, prompt: queued })).continue).toBe(false)
-  expect((await rawHook('UserPromptSubmit', { cwd: root, prompt: invalid })).continue).toBe(false)
-  expect(await hook('UserPromptSubmit', { cwd: root, prompt })).toContain(LETTER.trim())
-  expect(await hook('UserPromptSubmit', { cwd: other.root, prompt: 'Resume here' })).toContain('second project')
-})
 
 test.each([
   [1, 9],
@@ -1053,10 +1025,10 @@ async function directWorkerCalls() {
 
 test('direct worker calls leave the main receipt intact and count native status once', async () => {
   const { call, mcp, root, saved, original } = await directWorkerCalls()
-  for (const after of ['wait', 'continue']) {
+  for (const after of ['wait']) {
     const refused = await mcp(call('shift', { after, review: 'updated' }))
     expect(refused.isError).toBe(true)
-    expect(refused.content[0].text).toContain('level 1')
+    expect(refused.content[0].text).toContain('Full')
   }
   expect((await mcp(call('shift_status'))).content[0].text).toContain('App Server')
   const counts = execFileSync('bun', [join(archive.plugin, 'workspace/cli.mjs'), 'usage', '--project', '.', '--json'], {
@@ -1244,14 +1216,14 @@ for (const rotate of [false, true]) {
     await writeFixture(transcript, usage(60000))
     await hook('SessionStart')
     await appendFile(transcript, usage(206137) + event({ type: 'task_started', turn_id: 'a' }))
-    expect(await hook('UserPromptSubmit', { turn_id: 'a', prompt: 'Work' })).toContain('History is nearly full')
+    expect(await hook('UserPromptSubmit', { turn_id: 'a', prompt: 'Work' })).toContain('save your working letter now')
     await appendFile(transcript, event({ type: 'turn_aborted', turn_id: 'a', reason: 'interrupted' }))
     const path = rotate ? join(root, 'resumed') : transcript
     await appendFile(path, event({ type: 'task_started', turn_id: 'b' }))
     const input = { transcript_path: path, turn_id: 'b' }
     const output = await hook(rotate ? 'SessionStart' : 'UserPromptSubmit', { ...input, source: 'resume' })
-    expect(output).toContain('History is nearly full')
-    expect(await hook('UserPromptSubmit', input)).not.toContain('History is nearly full')
+    expect(output).toContain('save your working letter now')
+    expect(await hook('UserPromptSubmit', input)).not.toContain('save your working letter now')
     await appendFile(
       path,
       JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant' } }) +
@@ -1259,12 +1231,22 @@ for (const rotate of [false, true]) {
         event({ type: 'turn_aborted', turn_id: 'b' }) +
         usage(211530),
     )
-    expect(await hook('UserPromptSubmit', { transcript_path: path, turn_id: 'c' })).not.toContain('History is nearly full')
+    expect(await hook('UserPromptSubmit', { transcript_path: path, turn_id: 'c' })).not.toContain('save your working letter now')
   })
 }
 
-test('an unexpected compact points only the author to a private working letter without printing it', async () => {
-  const { root, home, hook } = await fixture()
+test('a rollback retires an unrecorded native offer before resume', async () => {
+  const { root, hook, transcript } = await fixture()
+  await hook('SessionStart')
+  archive.query(root, { action: 'working-write', session: 'scope', changes: { letter: { text: LETTER, revision: '' } } })
+  expect(await hook('SessionStart', { source: 'compact' })).toContain('HOLD-THIS')
+  await appendFile(transcript, '{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}\n')
+  expect(await hook('SessionStart', { source: 'resume' })).not.toContain('HOLD-THIS')
+  expect(await hook('UserPromptSubmit', { prompt: 'Now' })).not.toContain('HOLD-THIS')
+}, 10000)
+
+test('a compact restores the private snapshot to the matching session once', async () => {
+  const { root, home, hook, transcript } = await fixture()
   await hook('SessionStart')
   const hash = createHash('sha256').update('scope').digest('hex')
   const file = join(home, 'plugins/data/shift-sessions', `session-${hash}.json`)
@@ -1273,11 +1255,19 @@ test('an unexpected compact points only the author to a private working letter w
   archive.query(root, { action: 'working-write', session: 'scope', changes: { letter: { text: LETTER, revision: '' } } })
   const compact = { source: 'compact' }
   const message = await hook('SessionStart', compact)
-  expect(message).toContain('working letter may be out of date')
-  expect(message).not.toContain('HOLD-THIS')
-  expect(await hook('SessionStart', compact)).not.toContain('working letter may be out of date')
-  expect(await hook('SessionStart', { ...compact, session_id: 'other' })).not.toContain('working letter may be out of date')
-  expect(await hook('SessionStart', { source: 'resume' })).not.toContain('working letter may be out of date')
+  expect(message).toContain('The host replaced the history')
+  expect(message).toContain('HOLD-THIS')
+  expect(await hook('SessionStart', compact)).not.toMatch(/HOLD-THIS|working letter may be out of date/)
+  expect(await hook('SessionStart', { ...compact, session_id: 'other' })).not.toContain('HOLD-THIS')
+  const retry = await hook('SessionStart', { source: 'resume' })
+  expect(retry).toContain('HOLD-THIS')
+  await appendFile(
+    transcript,
+    `{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"text":${JSON.stringify(retry)}}]}}\n`,
+  )
+  expect(await hook('UserPromptSubmit', { prompt: 'Next', turn_id: 'next' })).not.toContain('HOLD-THIS')
+  expect(await hook('SessionStart', { source: 'resume' })).not.toContain('HOLD-THIS')
+  expect(await hook('UserPromptSubmit', { prompt: '/unshift' })).toContain('HOLD-THIS')
 })
 
 test('context progress in installed hooks is off until the project enables it', async () => {
@@ -1346,7 +1336,7 @@ test('without a shared server, memory persists through compact with no shift ins
   const { rawHook, hook, root } = await fixture()
   const start = await rawHook('SessionStart')
   expect(start.systemMessage).toContain('codex app-server daemon start')
-  expect(start.hookSpecificOutput.additionalContext).toContain('Shift level 1')
+  expect(start.hookSpecificOutput.additionalContext).toContain('Shift Full')
   expect(start.hookSpecificOutput.additionalContext).toContain('before the host replaces history')
   expect(start.hookSpecificOutput.additionalContext).not.toContain('final hint shift now')
   expect(await rawHook('UserPromptSubmit', { prompt: '$shift:shift' })).toMatchObject({
@@ -1356,7 +1346,7 @@ test('without a shared server, memory persists through compact with no shift ins
   expect((await rawHook('UserPromptSubmit', { prompt: 'Read the board' })).systemMessage).toBeUndefined()
   expect(await hook('SessionStart', { source: 'compact' })).toContain('Unrelated decision marker')
   expect(await rawHook('PreToolUse', { tool_name: 'mcp__shift__shift', tool_input: { review: 'updated' } })).toMatchObject({
-    hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('level 1') },
+    hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('Full') },
   })
   expect(archive.latest(root)).toBeUndefined()
 })
@@ -1450,7 +1440,7 @@ test('a project started mid-turn discovers memory-only support before the first 
     const info = { model_context_window: 258400, last_token_usage: { total_tokens } }
     await appendFile(transcript, JSON.stringify({ payload: { type: 'token_count', info } }) + '\n')
     const output = await hook('PostToolUse')
-    if (total_tokens > 200000) expect(output).toContain('Update the board and working letter')
+    if (total_tokens > 200000) expect(output).toContain('Check the board and save your working letter now')
   }
 })
 
@@ -1521,7 +1511,7 @@ test('resume retries a changed permission or support level until the new instruc
           run: async () => JSON.stringify({ address: 't3', state: 'live', parent: 't1' }),
           clients: async () => (worker && restricted ? '[clients]\ncodex = "sub"' : undefined),
         },
-        async () => (restricted ? 1 : 3),
+        async () => (restricted ? 1 : 2),
       )
       return String(result.hookSpecificOutput?.additionalContext ?? '')
     }

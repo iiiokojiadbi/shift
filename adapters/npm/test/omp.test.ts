@@ -105,23 +105,23 @@ test('OMP exposes memory only, follows the active project and restores the block
   expect(h.active()).not.toContain('shift')
   const first = await h.prompt()
   expect(first).toContain('original')
-  expect(first).toContain('Shift level 1')
+  expect(first).toContain('Shift Full')
   expect(first).toContain('before the host replaces history')
   expect(first).toContain('Main secret')
   expect(first).not.toContain('Worker rule')
   expect(first).toContain('`example.md` — First guide.')
   expect(first).not.toContain('FirstMarker')
-  expect(JSON.stringify(await h.execute('shift_status'))).toContain('Shift level 1')
+  expect(JSON.stringify(await h.execute('shift_status'))).toContain('Shift Full')
   await writeFixture(join(h.ctx.cwd, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ChangedMarker\n')
   expect(await h.prompt()).toBe(first)
   expect(await h.note()).toContain('ChangedMarker')
   await describeFixture(h.ctx.cwd, 'docs/example.md', 'Revised guide.')
   expect(await h.prompt()).toBe(first)
   await h.emit('session_compact')
-  expect(await h.note()).toContain('without your shift')
-  expect(await h.note()).toContain('without your shift')
+  expect(await h.note()).toContain('The host replaced the history')
+  expect(await h.note()).toContain('The host replaced the history')
   await h.emit('context', { messages: [] })
-  expect(await h.note()).not.toContain('without your shift')
+  expect(await h.note()).not.toContain('The host replaced the history')
   const restored = await h.prompt()
   expect(restored).toContain('`example.md` — Revised guide.')
   expect(restored).not.toContain('ChangedMarker')
@@ -165,7 +165,7 @@ test('OMP can start mid-session and closes observations for denied tools', async
   expect(await h.prompt()).toBe('')
   await writeFixture(join(root, 'quickstart.txt'), 'First steps')
   const started = JSON.stringify(await h.execute('shift_start', { language: 'en', sources: ['quickstart.txt', 'docs'] }))
-  expect(started).toContain('Shift level 1')
+  expect(started).toContain('Shift Full')
   expect(started).toContain('before the host replaces history')
   expect(started).toContain('quickstart.txt')
   expect(h.active()).toContain('shift_record')
@@ -187,7 +187,7 @@ test('OMP can start mid-session and closes observations for denied tools', async
   const tool = { toolName: 'read', toolCallId: 'b', input: {} }
   await h.emit('tool_call', tool)
   await h.emit('tool_result', tool)
-  expect(await h.prompt()).toContain('Shift level 1')
+  expect(await h.prompt()).toContain('Shift Full')
 })
 
 test('OMP restores filtered context on each revived task request without altering the transcript', async () => {
@@ -255,7 +255,7 @@ const stop = () => ({
   last_assistant_message: { stopReason: 'stop' },
 })
 
-async function terminal(level = 3, hostMethod?: string, settings?: typeof loadTodoSettings) {
+async function terminal(commands = true, hostMethod?: string, settings?: typeof loadTodoSettings) {
   const root = await project('Topic')
   await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=[]\n')
   await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'omp:one' })
@@ -264,7 +264,7 @@ async function terminal(level = 3, hostMethod?: string, settings?: typeof loadTo
     root,
     'tui',
     'main',
-    level === 3
+    commands
       ? async text => {
           sent.push(text)
         }
@@ -295,14 +295,93 @@ async function terminal(level = 3, hostMethod?: string, settings?: typeof loadTo
   return { ...h, sent, calls, request, end, parked, record, commit, replace }
 }
 
-test('OMP preparation bypasses the shift barrier and leaves level 2 available for a later wait', async () => {
-  const h = await terminal(2)
+test.each(['handoff', 'soft'])('OMP restores a %s snapshot without starting a turn or asking for another compact', async method => {
+  const h = await terminal()
+  await h.replace(method)
+  const saved = await h.record()
+  expect(saved.state).toBe('complete')
+  expect(saved.about).toContain('after: native')
+  expect(saved.files.letter).toBe(LETTER)
+  expect(saved.receipt).toBeUndefined()
+  expect(h.entries.some(e => e.customType === 'shift:wait')).toBe(false)
+  const cue = JSON.stringify(await h.emit('context', { messages: [] }))
+  expect(cue).toContain('If no letter accompanies')
+  expect(cue).not.toContain('HOLD-THIS')
+  await h.emit('session_start')
+  const first = (await h.prepare())!.message!
+  expect(first.content).toContain('HOLD-THIS')
+  expect(first.content).toContain(BOARD.trim())
+  await h.emit('context', { messages: [] })
+  const retry = (await h.prepare())!.message!
+  expect(retry.content).toContain('HOLD-THIS')
+  h.commit(retry)
+  await h.emit('context', { messages: h.entries })
+  expect(await h.note()).not.toContain('HOLD-THIS')
+  await h.emit('session_start')
+  expect(await h.note()).not.toContain('HOLD-THIS')
+  expect(h.notices.join('')).not.toContain('HOLD-THIS')
+  expect(h.calls).toEqual([])
+  expect(h.sent).toEqual([])
+})
+test('a late OMP replacement and a dropped tool result cannot consume the new snapshot', async () => {
+  const h = await terminal()
+  await h.replace('handoff')
+  await h.emit('session_compact', { compactionEntry: { ...compactEntry, id: 'old' } })
+  const read = { toolName: 'read', toolCallId: 'x', input: { path: 'notes.md' } }
+  await h.emit('tool_call', read)
+  const tool = JSON.stringify(await h.emit('tool_result', { ...read, isError: false }))
+  expect(tool).toContain('If no letter accompanies')
+  expect(tool).not.toContain('HOLD-THIS')
+  await h.emit('session_start')
+  expect(await h.note()).toContain('HOLD-THIS')
+})
+
+test('an old compaction after a clear cannot interrupt a new wait', async () => {
+  const h = await terminal()
+  await h.replace('soft')
+  const edge = h.entries.find(e => e.id?.startsWith('replacement-'))!
+  h.entries.push(JSON.parse('{"type":"reset_boundary","id":"reset"}'))
+  await h.emit('session_clear')
+  await h.execute('shift_record', { name: 'letter', action: 'replace', revision: 'new', lines: 'all', replacement: LETTER })
+  await h.request()
+  await h.emit('session_compact', { compactionEntry: edge })
+  await h.end()
+  await h.parked()
+  expect(h.calls).toHaveLength(1)
+})
+
+test('a manual restore wins over passive recovery of the same shift', async () => {
+  const h = await terminal()
+  await h.replace('soft')
+  await h.commands.get('unshift')!.handler('', h.ctx)
+  const restored = (await h.prepare(h.sent[0]))!.message!
+  expect(restored.content.match(/HOLD-THIS/g)).toHaveLength(1)
+  h.commit(restored)
+  await h.emit('context', { messages: h.entries })
+  expect(await h.note()).not.toContain('HOLD-THIS')
+})
+
+test.each(['board', 'letter'])('OMP refuses a stale native snapshot after a %s edit', async name => {
+  const h = await terminal()
+  await h.replace('soft')
+  await writeFixture(join(h.ctx.cwd, '.shift', name), name === 'letter' ? LETTER.replace('HOLD-THIS', 'later') : BOARD + '\n- Change', {
+    session: 'omp:one',
+  })
+  const hint = await h.note()
+  expect(hint).toContain('shift_read(name="board")')
+  expect(hint).not.toContain('HOLD-THIS')
+  expect(h.calls).toEqual([])
+  expect(h.sent).toEqual([])
+})
+
+test('OMP preparation leaves an explicit wait available without prompt submission', async () => {
+  const h = await terminal(false)
   Object.assign(h.ctx, { getContextBreakdown: async () => ({ contextWindow: 100000, thresholdTokens: 25000 }) })
   const output = JSON.stringify(await h.execute('shift', { action: 'prepare' }))
   expect(output).toContain('~20000 tokens')
   await h.end()
   expect(h.calls).toHaveLength(0)
-  await expect(h.request('continue')).rejects.toThrow('level 2')
+  await expect(h.request('continue')).rejects.toThrow('wait')
   expect(JSON.stringify(await h.request())).toContain('Shift accepted')
 })
 
@@ -372,7 +451,7 @@ test('OMP range reads, nested results and Shift batches are quiet until a docume
   expect(await h.prompt()).toBe(prefix)
   h.ctx.compact = async () => {}
   await h.emit('session_start')
-  expect(await h.prompt()).toContain('Shift level 2')
+  expect(await h.prompt()).toContain('Shift Full + Exp')
   expect(await result('read')).not.toContain('navigation hints:')
   h.entries.push(JSON.parse('{"type":"compaction"}'))
   await h.emit('session_compact')
@@ -381,14 +460,14 @@ test('OMP range reads, nested results and Shift batches are quiet until a docume
   expect(await result('read')).not.toContain('navigation hints:')
 })
 
-test('level 2 waits after clear, retries an uncommitted offer and confirms only the exact branch message', async () => {
-  const h = await terminal(2)
+test('OMP without prompt submission waits after clear, retries an uncommitted offer and confirms only the exact branch message', async () => {
+  const h = await terminal(false)
   h.entries.push(JSON.parse('{"type":"reset_boundary"}'))
   await h.emit('session_clear')
   expect(h.active()).toContain('shift')
   await expect(h.request()).rejects.toThrow('No letter found')
   await h.execute('shift_record', { action: 'replace', name: 'letter', revision: 'new', lines: 'all', replacement: LETTER })
-  await expect(h.request('continue')).rejects.toThrow('level 2')
+  await expect(h.request('continue')).rejects.toThrow('wait')
   await h.request()
   await h.end()
   await h.parked()
@@ -409,7 +488,7 @@ test('level 2 waits after clear, retries an uncommitted offer and confirms only 
   expect(await h.note()).not.toContain('HOLD-THIS')
 })
 
-test('continue wakes only after the terminal flush, with one accepted shift and a fresh block', async () => {
+test('one accepted wait parks a fresh block across the terminal flush', async () => {
   const h = await terminal()
   await writeFixture(join(h.ctx.cwd, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   await h.prompt()
@@ -422,7 +501,7 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
     await run(options)
     await gate
   }
-  const results = await Promise.allSettled([h.request('continue'), h.request()])
+  const results = await Promise.allSettled([h.request('wait'), h.request()])
   expect(results.map(r => r.status)).toEqual(['fulfilled', 'rejected'])
   expect(h.entries.filter(e => e.customType === 'shift:channel')).toHaveLength(1)
   await h.emit('agent_end', { willContinue: true })
@@ -432,42 +511,38 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   expect(h.sent).toHaveLength(0)
   await writeFixture(join(h.ctx.cwd, '.shift/decisions'), '- New owner rule\n  Permanent\n')
   release()
-  await until(() => h.sent.length > 0)
-  expect(h.sent[0]).not.toContain('HOLD-THIS')
-  const seen = (await h.prepare(h.sent[0]))!
+  const seen = (await h.prepare('Owner input'))!
   expect(seen.systemPrompt.join('')).toContain('New owner rule')
-  expect(seen.message?.content).toContain('Shift done')
+  expect(seen.message?.content).toContain('You shifted and waited')
   const entry = await h.record()
-  expect(h.sent[0]).toContain(entry.id)
-  expect(h.sent[0]).toContain('report the missing letter')
+  expect(seen.message?.content).toContain(entry.id)
   const start = JSON.parse(
     await nodeStore.archive!(h.ctx.cwd, JSON.stringify({ action: 'context-start', shift: entry.id, initial: entry.initial })),
   )
-  expect(start.continuation).toContain('Shift done')
+  expect(start.continuation).toContain('You shifted and waited')
   expect(seen.message?.content).toContain(start.continuation)
   expect(start.files).toContain('New owner rule')
   h.commit(seen.message!)
   await h.request()
   expect((await h.record()).receipt).toBeDefined()
-  expect(h.sent).toHaveLength(1)
+  expect(h.sent).toHaveLength(0)
 })
 
 test.each([
   ['soft', 'wait'],
-  ['handoff', 'continue'],
-  ['other', 'continue'],
+  ['handoff', 'wait'],
+  ['other', 'wait'],
 ])('OMP chooses %s and delivers one letter on %s', async (method, after) => {
-  const h = await terminal(after === 'wait' ? 2 : 3, method)
+  const h = await terminal(true, method)
   await h.request(after)
   await h.end()
   await h.parked()
-  if (after === 'continue') await until(() => h.sent.length === 1)
   expect(h.calls).toHaveLength(1)
   expect(h.calls[0]).not.toHaveProperty('mode')
   expect(h.calls[0]!.suppressContinuation).toBe(true)
   expect(h.calls[0]!.internalGuidance).toContain('HOLD-THIS')
   expect((await h.record()).state).toBe('complete')
-  expect(h.sent).toHaveLength(after === 'wait' ? 0 : 1)
+  expect(h.sent).toHaveLength(0)
   const { message } = (await h.prepare(h.sent[0]))!
   expect(message!.content.match(/<letter shift=/g)).toHaveLength(1)
   expect(message!.content).toContain('HOLD-THIS')
@@ -486,7 +561,7 @@ test.each(['extension', 'different cut', 'two replacements', 'error after replac
       if (scenario === 'error after replacement') return options.onError(new Error('cancelled'))
       options.onComplete(scenario === 'different cut' ? { ...compactEntry, firstKeptEntryId: 'other' } : compactEntry)
     }
-    await h.request('continue')
+    await h.request('wait')
     await h.end()
     await h.parked()
     expect((await h.record()).state).toBe('unsettled')
@@ -495,7 +570,7 @@ test.each(['extension', 'different cut', 'two replacements', 'error after replac
   },
 )
 
-test.each(['wait', 'continue'])('a queued prompt during cleanup gets the recovery notice before %s returns', async after => {
+test.each(['wait'])('a queued prompt during cleanup gets the recovery notice before %s returns', async after => {
   const h = await terminal()
   let queued: string | undefined
   h.ctx.compact = async options => {
@@ -519,7 +594,7 @@ test.each(['tool', 'replacement', 'tool then replacement'])(
   'a resumed run releases pending on %s and allows a fresh shift',
   async event => {
     const h = await terminal()
-    await h.request('continue')
+    await h.request('wait')
     await h.emit('agent_end', { willContinue: true })
     expect((await h.record()).state).toBe('pending')
     if (event !== 'replacement') {
@@ -537,10 +612,10 @@ test.each(['tool', 'replacement', 'tool then replacement'])(
     await h.emit('context', { messages: h.entries })
     expect(h.calls).toHaveLength(0)
     expect(h.sent).toHaveLength(0)
-    await h.request('continue')
+    await h.request('wait')
     await h.end()
-    await until(() => h.sent.length === 1)
-    expect(h.sent[0]).toContain('s-0000000000000002')
+    expect(h.sent).toHaveLength(0)
+    await until(() => h.entries.some(row => row.customType === 'shift:wait' && JSON.stringify(row.data).includes('s-0000000000000002')))
     expect(h.calls[0]).not.toHaveProperty('mode')
   },
 )
@@ -572,19 +647,19 @@ async function todoTerminal() {
       },
     },
   }
-  const h = await terminal(3, undefined, async () => settings)
+  const h = await terminal(true, undefined, async () => settings)
   h.active().push('todo')
   return { ...h, config, writes, limit: settings.limit, scope }
 }
 
-test.each(['wait', 'continue'])('an open todo survives %s and accompanies only the delivered letter', async after => {
+test.each(['wait'])('an open todo survives %s and accompanies only the delivered letter', async after => {
   const h = await todoTerminal()
   const phases = [{ tasks: [{ content: 'carry work', status: 'in_progress' }] }]
   const result = (op: string, isError = false) => ({
     message: { role: 'toolResult', toolName: 'todo', isError, details: { op, phases: op === 'init' ? phases : [] } },
   })
   h.entries.push(result('init'), result('view'), result('done', true))
-  const runtime = after === 'continue' ? 5 : undefined
+  const runtime = 5
   h.config.runtime = runtime
   await h.emit('assistant_message', textEnd)
   expect(JSON.stringify(await h.request(after))).toContain('Shift accepted')
@@ -598,9 +673,8 @@ test.each(['wait', 'continue'])('an open todo survives %s and accompanies only t
   expect(h.writes).toEqual([-0, runtime])
   await h.emit('agent_end')
   await h.parked()
-  if (after === 'continue') await until(() => h.sent.length === 1)
-  else await h.emit('session_start')
-  expect(h.sent.length).toBe(after === 'wait' ? 0 : 1)
+  await h.emit('session_start')
+  expect(h.sent.length).toBe(0)
   expect(h.sent.join('')).not.toContain('todo view')
   expect(h.calls).toHaveLength(1)
   expect(h.calls[0]!.internalGuidance).not.toContain('todo view')
@@ -698,21 +772,22 @@ test('a parallel todo can still be waiting on an earlier call when shift reads a
   h.active().push('todo')
   const toolCalls = [{ name: 'bash' }, { name: 'todo' }, { name: 'shift' }]
   const ctx = { ...h.ctx, toolContext: { toolCall: { toolCalls } } }
-  const args = { review: 'updated', after: 'continue' }
+  const args = { review: 'updated', after: 'wait' }
   const nested = await h.emit('tool_call', { toolName: 'shift', toolCallId: 'inner', parentToolCallId: 'eval', input: args })
   expect(nested).toMatchObject({ block: true, reason: expect.stringContaining('directly') })
   await expect(h.tools.get('shift')!.execute('shift', args, undefined, undefined, ctx)).rejects.toThrow('todo')
   h.entries.push(editTodos('pending'))
-  await h.request('continue')
+  await h.request('wait')
   await h.emit('assistant_message', textEnd)
   await h.end()
-  await until(() => h.sent.length === 1)
-  expect(h.sent[0]).toContain('s-0000000000000001')
+  expect(h.sent).toHaveLength(0)
+  await h.parked()
+  expect(await h.note()).toContain('s-0000000000000001')
 })
 
 test.each(['stop', 'escape'])('local input without a prompt does not invent an owner message on %s', async outcome => {
   const h = await terminal()
-  await h.request('continue')
+  await h.request('wait')
   await h.emit('input', { source: 'interactive', text: '/shift-tasks' })
   if (outcome === 'escape') await h.emit('agent_end')
   else {
@@ -731,7 +806,7 @@ test.each(['stop', 'escape'])('local input without a prompt does not invent an o
 test('a steer supersedes a pending shift on the incoming prompt and a fresh retry delivers only the updated letter', async () => {
   const h = await terminal()
   await h.prompt()
-  await h.request('continue')
+  await h.request('wait')
   await h.emit('agent_end', { willContinue: true })
   await h.emit('input', { source: 'interactive' })
   const incoming = (await h.prepare('Report from a worker'))!.message!
@@ -744,10 +819,10 @@ test('a steer supersedes a pending shift on the incoming prompt and a fresh retr
   expect(h.calls).toHaveLength(0)
   expect(h.sent).toEqual([])
   await writeFixture(join(h.ctx.cwd, '.shift/letter'), LETTER.replace('HOLD-THIS', 'Revised after input'), { session: 'omp:one' })
-  await h.request('continue')
+  await h.request('wait')
   await h.end()
-  await until(() => h.sent.length === 1)
-  expect(h.sent[0]).toContain('s-0000000000000002')
+  expect(h.sent).toHaveLength(0)
+  await until(() => h.entries.some(row => row.customType === 'shift:wait' && JSON.stringify(row.data).includes('s-0000000000000002')))
   const delivered = (await h.prepare(h.sent[0]))!.message!
   expect(delivered.content).toContain('Revised after input')
   expect(delivered.content).not.toContain('HOLD-THIS')
@@ -766,7 +841,7 @@ test('user input during replacement gets the letter even when the terminal waits
     await run(options)
     message = await h.note()
   }
-  await h.request('continue')
+  await h.request('wait')
   await h.end()
   await until(() => !!message)
   expect(message).toContain('HOLD-THIS')
@@ -787,7 +862,7 @@ for (const scenario of ['aborted', 'input', 'cancelled', 'unmatched', 'foreign',
       h.ctx.compact = async opts => {
         h.calls.push(opts)
       }
-    await h.request('continue')
+    await h.request('wait')
     if (scenario === 'aborted') await h.emit('agent_end')
     else {
       await h.end()
@@ -809,7 +884,7 @@ test('a truncated digest keeps the history and gives recovery steps before a sin
   h.ctx.compact = async options => {
     options.onError(new Error('Summarization failed: model output ended incomplete (stopReason: length)'))
   }
-  await h.request('continue')
+  await h.request('wait')
   await h.end()
   await h.parked()
   const saved = await h.record()
@@ -823,10 +898,10 @@ test('a truncated digest keeps the history and gives recovery steps before a sin
   expect(failure.content).not.toContain('HOLD-THIS')
   h.commit(failure)
   h.ctx.compact = complete
-  await h.request('continue')
+  await h.request('wait')
   await h.end()
-  await until(() => h.sent.length === 1)
-  expect(h.sent[0]).toContain('s-0000000000000002')
+  expect(h.sent).toHaveLength(0)
+  await until(() => h.entries.some(row => row.customType === 'shift:wait' && JSON.stringify(row.data).includes('s-0000000000000002')))
   const delivery = (await h.prepare(h.sent[0]))!.message!
   expect(delivery.content).toContain('HOLD-THIS')
   expect(delivery.content).not.toContain('stopReason: length')
@@ -844,7 +919,7 @@ test('failed settlement survives restart as a warning, even with a confirmed rep
       if (data.action === 'finish' && data.state === 'complete') throw Error('No storage')
       return archive(root, raw)
     }
-    await h.request('continue')
+    await h.request('wait')
     await h.end()
     await h.parked()
   } finally {
@@ -911,7 +986,7 @@ test('the old branch cannot wake or publish its checkpoint after navigation', as
     await run(options)
     await gate
   }
-  await h.request('continue')
+  await h.request('wait')
   await h.end()
   await h.parked()
   const prior = h.entries.splice(0)
@@ -1144,7 +1219,7 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
   }
 })
 
-test('OMP reserves time for the letter before background preparation without changing the actual limit', async () => {
+test('OMP reserves time for the letter at background preparation without changing the actual limit', async () => {
   const window = 262144
   const threshold = 222822
   let tokens = 150000
@@ -1164,8 +1239,8 @@ test('OMP reserves time for the letter before background preparation without cha
   const status = async () => JSON.stringify(await h.execute('shift_status'))
   await h.emit('session_start')
   await h.prompt()
-  expect(await status()).toContain('final at 187K')
-  expect(calls).toBe(0)
+  expect(await status()).toContain('final at 195K')
+  expect(calls).toBeGreaterThan(0)
   h.ctx.compact = async () => {}
   await h.emit('session_start')
   await h.prompt()
@@ -1180,16 +1255,16 @@ test('OMP reserves time for the letter before background preparation without cha
   reported = threshold
   const text = await status()
   expect(text).toContain('at 223K')
-  expect(text).toContain('final at 164K')
-  tokens = 163774
-  expect(await h.note()).not.toContain('Shift now.')
+  expect(text).toContain('final at 195K')
+  tokens = 194969
+  expect(await h.note()).not.toContain('save your working letter now.')
   tokens++
   const reminder = await h.note()
-  expect(reminder).toContain('164K of 223K used')
-  expect(reminder).toContain('Shift now.')
+  expect(reminder).toContain('195K of 223K used')
+  expect(reminder).toContain('save your working letter now.')
   await h.emit('context', { messages: [] })
   tokens = 195000
-  expect(await h.note()).not.toContain('Shift now.')
+  expect(await h.note()).not.toContain('save your working letter now.')
 })
 
 test('OMP takes the active boundary once per turn and refreshes for status and model changes', async () => {
@@ -1228,7 +1303,7 @@ test('OMP takes the active boundary once per turn and refreshes for status and m
   expect(await tool()).not.toContain('Shift hint')
   expect(calls).toBe(before + 1)
   thresholdTokens = 690_000
-  expect(await h.note()).toContain('nearly full')
+  expect(await h.note()).toContain('save your working letter now')
   await h.emit('context', { messages: [] })
   expect(await h.note()).not.toContain('Shift hint')
   thresholdTokens = undefined
@@ -1237,12 +1312,12 @@ test('OMP takes the active boundary once per turn and refreshes for status and m
   expect(await tool()).not.toContain('Shift hint')
   await h.emit('session_compact')
   tokens = 520_000
-  expect(await h.note()).toContain('without your shift')
+  expect(await h.note()).toContain('The host replaced the history')
   await h.emit('context', { messages: [] })
   thresholdTokens = 690_000
   expect(await status()).toContain('no soft hint before the final; final at 580K')
   tokens = 579_600
-  expect(await tool()).toContain('nearly full')
+  expect(await tool()).toContain('save your working letter now')
 })
 
 test('OMP ignores a delayed breakdown after a model change, even at the same window', async () => {
@@ -1279,7 +1354,7 @@ test('OMP ignores a delayed breakdown after a model change, even at the same win
   release.resolve()
   expect(await old).not.toContain('Shift hint')
   tokens = 756_000
-  expect(await tool('final')).toContain('nearly full')
+  expect(await tool('final')).toContain('save your working letter now')
 })
 
 test('OMP reports an unknown threshold without a valid breakdown and respects disabled soft reminders', async () => {
@@ -1311,5 +1386,5 @@ test('OMP reports an unknown threshold without a valid breakdown and respects di
   expect(await h.note()).not.toContain('Shift hint')
   expect(await status()).toContain('no soft hint before the final; final at 580K')
   tokens = 579_600
-  expect(await h.note()).toContain('nearly full')
+  expect(await h.note()).toContain('save your working letter now')
 })

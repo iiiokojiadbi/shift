@@ -145,8 +145,8 @@ export default {
   startupPreview: 'Shift передает инструкцию до записей проекта. Текст конкретного запуска — в «Контексте сессий».',
   guidePreview:
     'Повторный запрос стартовой инструкции через shift_guide() доступен только основному агенту (Main). Для подробностей выберите раздел.',
-  guideLevel: 'Уровень поддержки',
-  mainLevel: 'Main · уровень {{level}}',
+  guideLevel: 'Режим сессии',
+  mainProfile: 'Основной · {{mode}}',
   workerRead: 'Worker · чтение',
   workerEdit: 'Worker · правка знаний',
   workerContext: 'Worker · без инструментов',
@@ -339,6 +339,9 @@ export default {
   discardShiftTitle: 'Удалить {{id}}?',
   discardShiftWarning:
     'Снимок и письмо в нем будут удалены безвозвратно. Удаляйте снимок, только если исходная сессия остановлена и восстанавливать сдвиг больше не нужно. Текущие рабочие записи сохранятся.',
+  nativeShift: 'Сдвиг клиента',
+  nativeLetter: 'Письмо на момент замены истории',
+  missingNativeLetter: 'Письмо отсутствует в архиве.',
   shiftStart: 'Что подготовил Shift',
   jumpContinuation: 'К продолжению',
   shiftContinuation: 'Продолжение после сдвига',

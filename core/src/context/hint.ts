@@ -1,9 +1,9 @@
 import { formatK } from '../markdown'
 import type { Settings } from '../project/settings'
-import { checklist, UNASSISTED_HINT } from '../texts/prompts'
-import type { Gauge, HintTargets, Reading } from '../types'
+import { NATIVE_CUE, UNASSISTED_HINT } from '../texts/prompts'
+import type { Gauge, HintTargets, NativeSnapshot, Reading } from '../types'
 
-// A stretch needs enough new work to justify the cost of a voluntary shift.
+// Only suggest an intermediate review after enough new work.
 function nextSoft(base: number, tokens: number, limit: number, targets: HintTargets): number | null {
   if (targets.soft === null) return null
   const at = Math.max(tokens, targets.soft, base + 200_000)
@@ -109,29 +109,20 @@ export function shiftHint(current: Gauge, reading: Reading): { gauge: Gauge; tex
   if (gauge.hinted === null && !gauge.offeredHint?.milestone && nextSoft(gauge.base, tokens, limit, targets) === tokens)
     return reminder(
       'soft',
-      reading.level === 1
-        ? 'Shift hint: Review the board and working letter at the next stage boundary. Keep working.'
-        : softHint(tokens - gauge.base, gauge.growth),
+      `Shift hint: the history has grown by ${formatK(tokens - gauge.base)} since the last shift.${sources(gauge.growth)} Review the board and working letter at the next stage boundary. Keep working.`,
     )
 
   return reading.progress ? contextProgress(gauge, reading) : { gauge, text: null }
 }
 
-function softHint(grown: number, growth: Record<string, number>): string {
-  return `Shift hint: the history has grown by ${formatK(grown)} since the last shift.${sources(growth)} This is not an alarm — running out of room gets a hint of its own. If you are at a stage boundary and the stretch's history is not needed whole any more, shift; otherwise keep working.`
-}
-
-function finalHint(tokens: number, limit: number, growth: Record<string, number>, { level, threshold }: Reading): string {
+function finalHint(tokens: number, limit: number, growth: Record<string, number>, { threshold }: Reading): string {
   const basis =
-    threshold == null
-      ? `This reminder uses the reported window because ${automatic(threshold)}.`
-      : 'The harness may soon let go of the history without your letter.'
-  const action =
-    level === 1
-      ? 'Update the board and working letter now, then keep working. The host controls history replacement.'
-      : `Shift now. ${checklist(level)}`
-  const fill = level === 1 ? 'History is nearly full.' : `${formatK(tokens)} of ${formatK(limit)} used.`
-  return `Shift hint: ${fill} ${basis}${sources(growth)} ${action}`
+    threshold === null
+      ? 'Automatic history replacement is off.'
+      : threshold === undefined
+        ? 'The automatic threshold is unknown. The host may replace history earlier.'
+        : 'The host may replace the history soon.'
+  return `Shift hint: ${formatK(tokens)} of ${formatK(limit)} used. ${basis}${sources(growth)} Check the board and save your working letter now. Keep working and update Next if plans change. Do not call shift for this reminder.`
 }
 
 // Token counts per row are not known, so the growth is counted in characters and named by shares.
@@ -201,7 +192,7 @@ export function growthOf(messages: readonly { role: string; content: unknown }[]
 }
 
 // What the status tool answers: the fill, the limit, the growth since the last shift, when the next hints come, and what grew.
-export function renderStatus(current: Gauge, { level, tokens, window, threshold, hintTargets: overrides, softHints }: Reading): string {
+export function renderStatus(current: Gauge, { tokens, window, threshold, hintTargets: overrides, softHints }: Reading): string {
   if (tokens === undefined) return 'No reading yet: the first response since the last let-go has not come back.'
   const limit = threshold ?? window
   if (!(limit > 0)) return 'No context window reported yet.'
@@ -212,8 +203,7 @@ export function renderStatus(current: Gauge, { level, tokens, window, threshold,
   const lines = [`Used: ${formatK(tokens)} of ${formatK(window)} window; ${automatic(threshold)}.`]
   if (gauge.base !== null) lines.push(`Since the last shift: +${formatK(Math.max(0, tokens - gauge.base))}.`)
   if (gauge.milestone === 'final' && tokens < final) lines.push(`Final reminder already given at ${formatK(gauge.hinted ?? tokens)}.`)
-  else if (tokens >= final)
-    lines.push(`Past the final hint at ${formatK(final)}: ${level === 1 ? 'update the working letter' : 'shift now'}.`)
+  else if (tokens >= final) lines.push(`Past the final hint at ${formatK(final)}: update the working letter.`)
   else {
     const soft = gauge.hinted === null ? nextSoft(base, tokens, limit, targets) : null
     const next = soft === null ? 'no soft hint before the final' : `next soft hint at ${formatK(soft)}`
@@ -240,10 +230,21 @@ export type GaugeKeeper = {
   reading(): Promise<Reading>
 }
 
-// A gauge after any let-go of the main history: a new stretch, whole from its start; one the agent did not ask for
-// is told to it at its next look.
-export function letGoGauge(unassisted: boolean): Gauge {
-  return { ...FRESH_GAUGE, unassisted, whole: true }
+// A host checkpoint retains the snapshot identity until a prompt carries it.
+export function pendingNative(gauge: Gauge) {
+  return gauge.unassisted || gauge.offeredRecovery !== undefined ? gauge.native : undefined
+}
+
+export function restoredNative(keeper: GaugeKeeper, id?: string) {
+  return keeper.update(current => {
+    if (!id || current.native?.id !== id) return current
+    const { offeredRecovery: _offer, native: _snapshot, nativeCue: _cue, ...rest } = current
+    return { ...rest, unassisted: false }
+  })
+}
+
+export function letGoGauge(unassisted: boolean, native?: NativeSnapshot): Gauge {
+  return { ...FRESH_GAUGE, unassisted, whole: true, ...(native && { native }) }
 }
 
 // A hint for the agent if the fill since the last shift calls for one, given in the same change that finds it: tools
@@ -253,6 +254,17 @@ export async function takeHint(keeper: GaugeKeeper): Promise<string | null> {
   const reading = await keeper.reading()
   let text: string | null = null
   await keeper.update(current => {
+    // A tool result can be dropped even after this hook returns. Leave the
+    // private snapshot for a prompt with admission evidence.
+    if (current.unassisted && current.native) {
+      if (!current.nativeCue) {
+        text = NATIVE_CUE
+        return { ...current, nativeCue: true, base: current.base ?? reading.tokens ?? null }
+      }
+      const hint = shiftHint({ ...current, unassisted: false }, reading)
+      text = hint.text
+      return { ...hint.gauge, unassisted: true }
+    }
     const hint = shiftHint(complete(current), reading)
     text = hint.text
 
@@ -295,6 +307,7 @@ export async function offerHint(keeper: GaugeKeeper) {
 
   return {
     text,
+    recovery: given.offeredRecovery,
     // A confirmed cancellation releases this prompt's reservation for the next tool.
     cancel: () =>
       keeper.update(current => {

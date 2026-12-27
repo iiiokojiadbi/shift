@@ -52,6 +52,8 @@ const access = {
   search: emptyList,
   read,
   waiting: read,
+  'native-shift': write,
+  'native-current': read,
   begin: initialize,
   finish: write,
   received: write,
@@ -319,6 +321,55 @@ function checkSnapshot(request) {
     throw Error('Outdated shift format. Restart the client before retrying.')
 }
 
+// A native replacement is already complete. Save its immutable records and
+// rotate once, without claiming or acknowledging any explicit wait.
+function nativeShift(store, r) {
+  const source = privateLetter(store, r.session)
+  if (!source || store.waiting.get(r.delivery) || source.digest !== contentID(r.files.letter)) return ''
+  // Rotation can remove this channel's last snapshot while another chat works.
+  // Keep the use of a revision distinct from proof of prompt delivery.
+  const fence = `meta:snapshot:${source.channel}`
+  const prior = store.proof(fence)
+  if (prior?.revision === source.revision || prior?.boundary === contentID(r.key)) return ''
+  for (const [, entry] of store.shifts.entries(true)) {
+    if (entry.key === r.key) return ''
+    if (entry.letterSource?.channel !== source.channel) continue
+    // A revision is useful for one stretch. A missing completion from an
+    // earlier attempt must not block a newly written letter indefinitely.
+    if (entry.state === 'pending' || (entry.state !== 'failed' && entry.letterSource.revision === source.revision)) return ''
+  }
+  const id = begin(store, r)
+  if (!id) return ''
+  store.setProof(fence, { revision: source.revision, boundary: contentID(r.key) })
+  return finish(store, {
+    id,
+    state: 'complete',
+    about: r.about,
+    files: {},
+    limit: r.limit,
+    deferRotation: r.deferRotation,
+    expireWait: r.expireWait,
+  })
+}
+
+function nativeCurrent(store, r) {
+  const source = privateLetter(store, r.session)
+  if (!source || source.revision !== r.revision || store.waiting.get(r.delivery)) return false
+  const board = store.working.get(recordKey('board'))
+  if (!board || board.text !== r.board) return false
+  for (const [, entry] of store.shifts.entries(true)) {
+    if (entry.letterSource?.channel !== source.channel || entry.state === 'failed') continue
+    return (
+      entry.id === r.id &&
+      entry.state === 'complete' &&
+      entry.letterSource.revision === source.revision &&
+      entry.files.letter === source.digest &&
+      entry.files.board === contentID(board.text)
+    )
+  }
+  return false
+}
+
 function begin(store, r) {
   if (!completeShift(r)) throw new Error('missing shift records')
   const initial = initialID(r)
@@ -556,6 +607,10 @@ export function transact(store, r) {
     case 'working-write':
     case 'working-delete':
       return workingOperation(store, r)
+    case 'native-current':
+      return nativeCurrent(store, r)
+    case 'native-shift':
+      return nativeShift(store, r)
     case 'begin': {
       const id = begin(store, r)
       return r.withIdentity && id ? { id, initial: getShift(store, id).initial } : id

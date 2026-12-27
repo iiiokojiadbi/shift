@@ -23,8 +23,8 @@ export function resultHeader(label: string, index: number, count: number) {
 export const REVIEW_SCOPE = 'affected documentation, file descriptions and marked passages, user decisions and knowledge'
 export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including procedures and pitfalls or mechanisms verified this stretch. Use updated for changes this stretch, otherwise no_changes_needed. The letter alone does not count.`
 
-export const SHIFT_INSTRUCTIONS = `Call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift with your working letter, omit action and pass after and review.`
-export const TOOL_DESCRIPTION = `${SHIFT_INSTRUCTIONS} After acceptance end the turn with one line for continue or your full answer for wait.`
+export const SHIFT_INSTRUCTIONS = `Only when the user explicitly asks for a fresh history, call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift with your working letter, omit action and pass after and review.`
+export const TOOL_DESCRIPTION = `${SHIFT_INSTRUCTIONS} After acceptance, send your full answer and wait for the user.`
 
 export const GUIDE_SECTIONS = ['docs', 'editing', 'flow', 'migration'] as const
 export function guideHint(section: (typeof GUIDE_SECTIONS)[number]) {
@@ -144,7 +144,7 @@ export const TOOL_SCHEMA = {
     after: {
       type: 'string',
       enum: [...AFTER],
-      description: 'continue — you go on right after the shift; wait — you wait for the user.',
+      description: 'Wait for the next user message after the requested shift.',
     },
     review: { type: 'string', enum: [...SHIFT_REVIEWS], description: REVIEW_DESCRIPTION },
   },

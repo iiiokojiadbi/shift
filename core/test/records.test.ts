@@ -142,7 +142,8 @@ test('the effective limit sets the soft and final milestones, once each per stre
   expect(step(419_999)).toBeNull()
   const final = step(420_000)
   expect(final).toContain('420K of 500K used')
-  expect(final).toContain(SHIFT_CHECKLIST)
+  expect(final).not.toContain(SHIFT_CHECKLIST)
+  expect(final).toContain('Do not call shift for this reminder')
   expect(SHIFT_CHECKLIST).toContain('user decisions and knowledge')
   expect(SHIFT_NOW('Keep the tests')).toContain(SHIFT_CHECKLIST)
   expect(SHIFT_NOW('Keep the tests')).toContain('Keep the tests')
@@ -157,11 +158,11 @@ test('the effective limit sets the soft and final milestones, once each per stre
   expect(small(154_800)).toBeNull()
   expect(small(200_000)).toBeNull()
   expect(small(216_719)).toBeNull()
-  expect(small(216_720)).toContain('Shift now')
+  expect(small(216_720)).toContain('save your working letter now')
   expect(small(257_000)).toBeNull()
 
   gauge = { ...FRESH_GAUGE, unassisted: true }
-  expect(step(undefined)).toContain('without your shift')
+  expect(step(undefined)).toContain('The host replaced the history')
   expect(step(undefined)).toBeNull()
   expect(step(430_000)).toBeNull()
   expect(step(454_999)).toBeNull()
@@ -219,7 +220,7 @@ test('history: count defaults to 10, entries read oldest first, the last one sho
 })
 
 test('recent shifts: descriptions oldest first, a pointer to the earlier ones, no wait or continue', () => {
-  const about = (description: string, after: 'wait' | 'continue') =>
+  const about = (description: string, after: 'wait' | 'native') =>
     renderAbout({
       about: description,
       sessionId: 's',
@@ -230,7 +231,7 @@ test('recent shifts: descriptions oldest first, a pointer to the earlier ones, n
   const text = renderRecent({
     entries: [
       { name: 'a', about: about('parser started', 'wait') },
-      { name: 'b', about: about('parser done', 'continue') },
+      { name: 'b', about: about('parser done', 'native') },
     ],
     total: 14,
   })
@@ -248,8 +249,8 @@ test('about.md is read back by one reader: the base of a fill under 1K too, only
   const about = (result: string, tokens: string) =>
     `---\ndescription: d\nafter: wait\nresult: ${result}\ntokens: ${tokens}\nsession: s1\n---\n`
   expect(shiftFill(about(OUTCOME.waiting('2K → 950', 'waiting for the user'), '2K → 950'), 's1')).toBe(950)
-  expect(shiftFill(about(OUTCOME.continuing('300K → 20K'), '300K → 20K'), 's1')).toBe(20_000)
-  expect(shiftFill(about(OUTCOME.continuing('300K → 20K'), '300K → 20K'), 's2')).toBeNull()
+  expect(shiftFill(about(OUTCOME.native, '300K → 20K'), 's1')).toBe(20_000)
+  expect(shiftFill(about(OUTCOME.native, '300K → 20K'), 's2')).toBeNull()
   expect(shiftFill(about(OUTCOME.unsettled('disk'), '300K → 20K'), 's1')).toBeNull()
   expect(readAbout(about(OUTCOME.pending, 'unknown'))).toMatchObject({ description: 'd', after: 'wait', shifted: false, tokensAfter: null })
 })

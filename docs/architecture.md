@@ -24,13 +24,12 @@ The host supplies capabilities. The caller's verified role and [client profile](
 | Last module supplied | Profile | Host responsibilities |
 |---|---|---|
 | `knowledge` | Sub | Supply a verified role and a project loader. Deliver shared context. Opt into read tools and change notices independently. Pass `editShared` only for a standalone worker with a [named OMP grant](workflow.md#named-omp-workers) or verified worker terminal. |
-| `memory` | Main 1 | Supply the loaded session block, status and optional write receipts. Deliver main records and reminders. |
-| `shift` | Main 2 | Supply the loop, session ID and clock. Observe turn completion, confirm replacement and keep the letter for the next user input. |
-| `continue` | Main 3 | Supply the host's continuation callback. Pass it to the turn handler with the host's admission policy. |
+| `memory` | Full | Supply status, the main session block and reminders. Report installed histories and deliver recovery context on existing requests. |
+| `shift` | Full + Exp | Supply the loop, session ID and clock. Observe turn completion, confirm replacement and keep the letter for the next user input. |
 
 For a context-only integration the complete registration is `registerShift({ knowledge: { role, project } })`. Use `context()` for a fresh block after startup or history replacement. Pass the last accepted `memory` to `context(memory)` to keep the existing block and obtain a separate notice. A host keeping only a watch can pass that watch and decide from its transcript whether to insert the fresh block. With `tools: true`, register the rows from `tools()` and route calls through `run(tool, args)`. With `notifyChanges: true`, advance the watch after the host accepts the update. See the OMP adapter for a host that can supply any prefix.
 
-A worker always uses at most Knowledge. An unverified caller receives no block or tools. Knowledge reads and restricted worker edits never initialize main ports. Check the caller and every requested name or path, including batch members. Record edits share the same revision and validation checks as main. Only a shift or a request to take a missed letter needs the loop. An adapter reports a support level for the active main session. The core uses it for tool visibility, allowed actions, instructions, reminders and size estimates. Level 1 lets the agent maintain project knowledge and working records. It does not accept shifts. Level 2 accepts only `after: "wait"`. Level 3 also permits `after: "continue"`. Enforce the restriction on each call even if a host shares a tool catalog between sessions.
+A worker always uses at most Knowledge. An unverified caller receives no block or tools. Knowledge reads and restricted worker edits never initialize main ports. Check the caller and every requested name or path, including batch members. Record edits share the same revision and validation checks as main. Only a shift or a request to take a missed letter needs the loop. An adapter reports a support level for the active main session. The core uses it for tool visibility, allowed actions, instructions, reminders and size estimates. Full + Exp accepts only `after: "wait"`. Enforce access on every call even when a host shares its catalog across sessions.
 
 ### Storage and case reads
 
@@ -61,7 +60,7 @@ All adapters and the workspace import the same pure TypeScript modules from `cor
 Each adapter handles the following host-specific operations.
 - where its live state and delivery receipts live, described in [adapter slots](adapters.md#slots);
 - measuring history usage, the window and the automatic threshold when available;
-- letting the history go and starting a turn;
+- reporting installed history replacements and, for explicit waits, requesting one and preserving user input,
 - delivering text: the doctrine, a hint, the message after a shift, the user's rows;
 - registering the core's tools and the commands: `/unshift`; `/shift` — the user's word to shift now, a turn of its own after the one in flight with the words typed after it (`SHIFT_NOW`); and `/shift-tasks` for the Shift board commands.
 
@@ -77,44 +76,43 @@ To integrate another orchestrator, add a source to `startupSources` in the core.
 
 ## How a shift runs
 
+For normal work, the host decides when to replace history. A summary in progress, a restart or a smaller token count cannot establish a replacement. The adapter reports an installed boundary for a verified main session to [nativeShift](../core/src/shift/native.ts). The archive checks working revisions inside the write transaction. It completes a snapshot without creating a pending wait or acknowledging delivery. Repeating the same boundary or retaining the same letter revision does not create another snapshot.
+
+At the next eligible prompt, `nativeContext` checks the project, letter channel, delivery channel and revision. A final archive read checks the saved board, current private letter and newer activity before including the letter. A stale snapshot gives way to a read reminder. A tool result can suggest a read while leaving the snapshot available for a prompt. A manual restore can open an archived snapshot independently. No part of this path starts a turn.
+
+A **user-requested wait** uses the following separate flow.
+
 ```mermaid
 sequenceDiagram
-  participant A as agent
-  participant H as adapter
-  participant T as tools/registry.ts
-  participant L as shift/loop.ts
-  participant F as shift/flows.ts
-  A->>H: shift(after, review)
-  H->>T: run(raw, call)
-  T->>F: acceptShift(project) — checks, snapshot, about.md pending
-  F-->>T: { result, shift }
-  T->>L: holdShift(call.loop)
-  T-->>H: { result }
-  A-->>H: the turn ends
-  H->>L: afterTurn(project, loop, harness, aborted)
-  L->>H: letGo(instructions from the Hold, the message for a continue)
-  H-->>L: confirmed replacement and optional measurements
-  L->>F: settleShift — outcome and token counts in about.md, the message after
-  alt continue
-    L->>H: admit the prompt or wake a separate delivery hook
-  else wait
-    L->>L: note kept until the user's next message
-  end
+  participant A as Agent
+  participant H as Adapter
+  participant L as Shift loop
+  participant F as Archive
+  A->>H: shift(after="wait", review)
+  H->>F: Check and save the pending snapshot
+  H->>L: Hold the accepted request
+  A-->>H: Finish the turn
+  H->>L: afterTurn
+  L->>H: Request replacement with Hold
+  H-->>L: Report replacement evidence
+  L->>F: Complete and park the wait
+  H->>A: Supply the letter with the next user input
+  H->>F: Confirm matching delivery
 ```
 
 The separate [preparation](concept.md#the-loop) call stops at the tool table. It needs neither a working letter nor access to the host's shift loop.
 
 The diagram shows a successful shift. `afterTurn` claims the accepted ID and starts tracking user input in one update. Only a matching attempt can release that input. The adapter identifies the active session and supplies evidence. The core decides what to do next.
 
-- **Replaced** means the host confirmed a new history. For hosts with separate request and event channels, success requires both in either order. Measurements are optional. A host can also confirm it installed the letter with that history. In this case a continue needs only the short wake.
+- **Replaced** means the host confirmed a new history. For hosts with separate request and event channels, success requires both in either order. Measurements are optional.
 - **Refused** means the host explicitly declined the operation. An aborted turn also leaves history intact. Shift records the failure and tells the user.
 - **Unknown** means Shift could not establish what happened, for example after a disconnect. It protects the snapshot as `unsettled` with an unconfirmed result, holds any captured input for recovery and starts no automatic turn. A confirmed replacement followed by a settlement failure has its own result in the same protected state.
 
-A host that can take input back uses `holdOwner` to preserve the text and attachments together. A prompt hook that can wait uses `awaitShift` to carry the letter on the user's turn. A durable hook can park a wait before settlement through `parkWait`. For continue, the core distinguishes synchronous admission, queued delivery with a later receipt and a separate prompt hook that can claim the letter before a wake. An unsuccessful turn start leaves the completed snapshot intact. The host stores the offer in its own session or branch and supplies matching admission evidence before Shift clears the corresponding wait.
+A host that can take input back uses `holdOwner` to preserve the text and attachments together. A prompt hook that can wait uses `awaitShift` to carry the letter on the user's turn. A durable hook can park a wait before settlement through `parkWait`. Only an actual held message calls for replay through `deliverInput`. Confirm admission of the matching offer before clearing its wait.
 
 The [input parser](../core/src/tools/input.ts) takes only the outcome and review for a submission. The adapter checks the fixed working letter path. For a shift using the chat’s private working letter, acceptance binds the snapshot to that letter’s channel, revision and content hash. Delivery may use a different key, for example after a branch change. When preparing the return message, the archive compares the snapshot with the current private letter while listing earlier shifts. A different content hash on the same channel prompts the agent to read its working letter. The response carries only the comparison result. A different channel, shared fallback or missing source gives no evidence of an edit.
 
-Only a matching acknowledgement or a completed shift that carried the letter advances the channel’s comparison baseline. Use the accepted version even if the agent edited its working letter in the meantime. The baseline survives history rotation. See [unassisted recovery](hints.md#the-rule).
+Only a matching wait acknowledgement advances the channel’s comparison baseline. Use the accepted version even if the agent edited its working letter in the meantime. The baseline survives history rotation. See [unassisted recovery](hints.md#the-rule).
 
 ## Where a change goes
 

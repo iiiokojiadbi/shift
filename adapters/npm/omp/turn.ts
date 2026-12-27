@@ -4,21 +4,18 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   afterTurn,
   archivedWait,
-  type ContinueWith,
   deliveryStatus,
   dropWaiting,
   FAILURE_NOTE,
   FRESH_LOOP,
   type Loop,
   type LoopState,
-  NOT_CONTINUED,
   OMP_DIGEST_LIMIT,
   OMP_NEW_INPUT,
   OMP_SEPARATE_SHIFT,
   type Project,
   type Replacement,
   type WaitNote,
-  wakeFor,
 } from '../../../core/src/index'
 import { projectAt } from '../store'
 import type { AssistantMessage, CompactEvent, Context, OmpPort, Stop, Summary } from './port'
@@ -271,7 +268,7 @@ export class OmpTurn implements Loop {
     const previous = boundary(ctx)
     // TUI swallows cancellation and even "nothing to compact". Conversely,
     // it can start flushing owner prompts before the call returns. Settle on
-    // the matching committed entry and callback, then wait for flush to wake.
+    // the matching committed entry and callback, then wait for the input queue to drain.
     return new Promise(resolve => {
       let result: Summary | undefined
       let error: Error | undefined
@@ -327,12 +324,6 @@ export class OmpTurn implements Loop {
     })
   }
 
-  readonly resume: ContinueWith = async text => {
-    await this.omp.sendUserMessage!(text, { attribution: 'agent', deliverAs: 'aside' })
-  }
-
-  // A built-in reminder can resume the tool loop without a new prompt or a
-  // session_stop. Only a new action or a replacement proves the turn moved on.
   async interruptPending(reason: string) {
     const id = this.state.pending?.dir
     if (!id || this.attempt) return
@@ -357,8 +348,6 @@ export class OmpTurn implements Loop {
     const aborted = this.competing !== 'prompt' && stop?.last_assistant_message?.stopReason !== 'stop'
     const settle = async () => {
       const project = await this.project()
-      // Park both outcomes. OMP wakes only for a confirmed replacement,
-      // never to report a refusal to a prompt already in progress.
       await afterTurn(
         project,
         this,
@@ -379,21 +368,5 @@ export class OmpTurn implements Loop {
       this.flushed = undefined
       this.attempt = undefined
     }
-    if (
-      !this.omp.sendUserMessage ||
-      this.replaced !== pending.dir ||
-      pending.after !== 'continue' ||
-      !this.current ||
-      this.changed ||
-      this.competing ||
-      this.state.note?.dir !== pending.dir ||
-      this.state.note.files.includes(FAILURE_NOTE) ||
-      !this.ctx.isIdle() ||
-      this.ctx.hasPendingMessages()
-    )
-      return
-    // A hidden nextTurn message skips system prompt preparation on idle OMP.
-    // Send only the trigger here. The regular prompt hook supplies the letter.
-    void this.resume(wakeFor(pending.dir)).catch((err: unknown) => this.tell(NOT_CONTINUED(String(err)), 'warning'))
   }
 }

@@ -958,7 +958,7 @@ test.each(['before', 'during'])(
     const read = nodeStore.read
     try {
       await host.notify('session.execution.started', 'main')
-      await host.tools.get('shift')!.execute({ after: 'continue', review: 'updated' }, { sessionID: 'main' })
+      await host.tools.get('shift')!.execute({ after: 'wait', review: 'updated' }, { sessionID: 'main' })
       const settings = join(records, 'settings.toml')
       if (timing === 'before') {
         await writeFixture(settings, 'schema_version = 4\nenabled = false')
@@ -1008,7 +1008,7 @@ test('an owner prompt cannot turn an interrupted run into an idle compaction whi
   const resume = Promise.withResolvers<void>()
   try {
     await host.notify('session.execution.started', 'main')
-    const args = { after: 'continue', review: 'updated' }
+    const args = { after: 'wait', review: 'updated' }
     await host.tools.get('shift')!.execute(args, { sessionID: 'main' })
     expect(native.latest(root)?.about).toContain('description: fixing tests')
     nodeStore.read = async path => {
@@ -1066,7 +1066,7 @@ test.each(['early', 'late'])('a prompt during the end handler takes the letter w
     const start = Promise.withResolvers<void>()
     if (timing === 'early') await host.notify('session.execution.started', 'main')
     const loading = stallRead(start.promise)
-    const accepting = host.tools.get('shift')!.execute({ after: 'continue', review: 'updated' }, { sessionID: 'main' })
+    const accepting = host.tools.get('shift')!.execute({ after: 'wait', review: 'updated' }, { sessionID: 'main' })
     await loading
     if (timing === 'late') await host.notify('session.execution.started', 'main')
     start.resolve()
@@ -1095,6 +1095,74 @@ test.each(['early', 'late'])('a prompt during the end handler takes the letter w
   }
 })
 
+test('a native replacement waits for real input and keeps a separate letter per session', async () => {
+  const root = await scratch('opencode-native')
+  await mkdir(join(root, '.shift'))
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'main' })
+  await writeFixture(join(root, '.shift/decisions'), DECISIONS)
+  const host = await setup(root, new Map())
+  try {
+    await host.context('main')
+    await host.notify('session.compaction.ended', 'main', {}, 'boundary')
+    await host.notify('session.compaction.ended', 'main', {}, 'boundary')
+    expect(await host.prompt('other')).not.toContain('HOLD-THIS')
+    const first = await host.prompt('main')
+    expect(first).toContain('HOLD-THIS')
+    await host.enqueue('main', 'input', first)
+    expect(await host.prompt('main')).not.toContain('HOLD-THIS')
+    expect(host.compacted).toEqual([])
+    expect(host.synthetic).toEqual([])
+  } finally {
+    await host.close()
+  }
+})
+
+test.each(['promoted', 'stripped', 'cancelled', 'missed cancellation'])('native prompt after server reload: %s', async outcome => {
+  const root = await scratch('native-queue')
+  await mkdir(join(root, '.shift'))
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'main' })
+  const storage = new Map()
+  const history = new Map<string, OwnerMessage[]>()
+  const host = await setup(root, storage, 0, { history })
+  const prompt = { text: 'First' }
+  try {
+    await host.context('main')
+    await host.notify('session.compaction.ended', 'main', {}, 'boundary')
+    await host.send('prompt', { sessionID: 'main', messageID: 'first', prompt })
+    expect(prompt.text).toContain('HOLD-THIS')
+    await host.enqueue('main', 'first', prompt.text)
+    expect(JSON.stringify(storage.get('context:main'))).not.toContain('HOLD-THIS')
+  } finally {
+    await host.close()
+  }
+  if (outcome === 'missed cancellation') storage.get('context:main').nativeOffer.expires = 0
+  const again = await setup(root, storage, 0, { history })
+  try {
+    if (outcome !== 'missed cancellation') {
+      expect(await again.prompt('main', 'Other')).not.toContain('HOLD-THIS')
+      if (outcome === 'cancelled') await again.notify('session.inbox.cancelled', 'main', { inboxID: 'first' })
+      else history.set('main', [ownerMessage('first', outcome === 'stripped' ? 'First' : prompt.text)])
+    }
+    await again.context('main')
+    const next = await again.prompt('main', 'Next')
+    expect(next.includes('HOLD-THIS')).toBe(outcome === 'stripped' || outcome === 'cancelled')
+    if (outcome === 'missed cancellation') {
+      expect(next).toContain('shift_read(name="letter")')
+      expect(next).toContain('shift_read(name="board")')
+      history.set('main', [ownerMessage('first', prompt.text)])
+      await again.context('main')
+      expect(await again.prompt('main', 'Delayed promotion')).not.toContain('HOLD-THIS')
+    }
+    expect(again.synthetic).toEqual([])
+  } finally {
+    await again.close()
+  }
+})
+
 test('an OpenCode prompt arriving during replacement carries the letter once without a competing command or wake', async () => {
   const root = await scratch('opencode-racing-prompt')
   await mkdir(join(root, '.shift'))
@@ -1108,7 +1176,7 @@ test('an OpenCode prompt arriving during replacement carries the letter once wit
   try {
     await host.notify('session.execution.started', sessionID)
     native.seed(root, 'OLDER LETTER', BOARD)
-    const args = { after: 'continue', review: 'updated' }
+    const args = { after: 'wait', review: 'updated' }
     await host.tools.get('shift')!.execute(args, { sessionID })
     await host.commands.get('shift')!.execute({ sessionID, prompt: { text: '' } })
     await host.notify('session.execution.succeeded', sessionID)
@@ -1645,22 +1713,22 @@ test('a visible prompt carries its own reminder without asking the runner for an
   await h.enqueue('one', first)
   h.promote(first)
   await h.context()
-  expect(first.match(/Shift now/g)).toHaveLength(1)
+  expect(first.match(/save your working letter now/g)).toHaveLength(1)
   expect(h.synthetic).toEqual([])
-  expect(await h.tool()).not.toContain('Shift now')
+  expect(await h.tool()).not.toContain('save your working letter now')
 })
 
 test('a record change observed before a tool precedes its reminder in the same result', async () => {
   const h = await reminderSession()
   await writeFixture(join(h.root, '.shift/decisions'), DECISIONS + '\n- Changed\n  Permanent')
   const content = await h.tool()
-  expect(content).toMatch(/decisions.*Shift now/)
+  expect(content).toMatch(/decisions.*save your working letter now/)
   expect(h.synthetic).toEqual([])
 })
 test('a tool reminder stays in the result and notifies only the active terminal without an inbox item', async () => {
   const h = await reminderSession()
   const result = await h.result()
-  expect(JSON.stringify(result.content).match(/Shift now/g)).toHaveLength(1)
+  expect(JSON.stringify(result.content).match(/save your working letter now/g)).toHaveLength(1)
   expect(result.metadata.path).toBe('a')
   expect(h.synthetic).toEqual([])
   const notices: string[] = []
@@ -1680,8 +1748,8 @@ test('a tool reminder stays in the result and notifies only the active terminal 
   expect(notices).toEqual([])
   complete(h.sessionID, result.metadata)
   expect(notices).toEqual([expect.stringContaining('to the agent — Shift hint:')])
-  expect(await h.tool()).not.toContain('Shift now')
-  expect(await h.submit('one')).not.toContain('Shift now')
+  expect(await h.tool()).not.toContain('save your working letter now')
+  expect(await h.submit('one')).not.toContain('save your working letter now')
 })
 
 test.each(['cancel', 'accept', 'delayed enqueue', 'cancel after delayed enqueue'])(
@@ -1689,16 +1757,16 @@ test.each(['cancel', 'accept', 'delayed enqueue', 'cancel after delayed enqueue'
   async outcome => {
     const h = await reminderSession()
     const first = await h.submit('one')
-    expect(first).toContain('Shift now')
+    expect(first).toContain('save your working letter now')
     const delayed = outcome.includes('delayed')
     if (!delayed) await h.enqueue('one', first)
     const second = await h.submit('two')
-    expect(second).not.toContain('Shift now')
+    expect(second).not.toContain('save your working letter now')
     if (delayed) await h.enqueue('one', first)
     await h.enqueue('two', second)
     await h.cancel('two')
     setSystemTime(Date.now() + 15_000)
-    expect(await h.tool()).not.toContain('Shift now')
+    expect(await h.tool()).not.toContain('save your working letter now')
     await h.measure(175_000)
     const cancelled = outcome.startsWith('cancel')
     if (!cancelled) {
@@ -1706,31 +1774,31 @@ test.each(['cancel', 'accept', 'delayed enqueue', 'cancel after delayed enqueue'
       await h.context()
     }
     await h.cancel('one')
-    expect((await h.tool()).includes('Shift now')).toBe(cancelled)
-    expect(await h.tool()).not.toContain('Shift now')
-    expect(await h.submit('three')).not.toContain('Shift now')
+    expect((await h.tool()).includes('save your working letter now')).toBe(cancelled)
+    expect(await h.tool()).not.toContain('save your working letter now')
+    expect(await h.submit('three')).not.toContain('save your working letter now')
   },
 )
 
 test.each(['abandoned', 'missed enqueue', 'stripped'])('a tool rechecks an unconfirmed main reminder (%s)', async outcome => {
   const h = await reminderSession()
   const first = await h.submit('one')
-  expect(first).toContain('Shift now')
-  expect(await h.tool()).not.toContain('Shift now')
+  expect(first).toContain('save your working letter now')
+  expect(await h.tool()).not.toContain('save your working letter now')
   if (outcome === 'stripped') await h.enqueue('one', 'go')
   else {
     if (outcome === 'missed enqueue') h.promote(first)
     setSystemTime(Date.now() + 15_000)
   }
-  expect((await h.tool()).includes('Shift now')).toBe(outcome !== 'missed enqueue')
+  expect((await h.tool()).includes('save your working letter now')).toBe(outcome !== 'missed enqueue')
   await h.cancel('one')
-  expect(await h.tool()).not.toContain('Shift now')
+  expect(await h.tool()).not.toContain('save your working letter now')
 })
 
 test('a failed history check cannot release a reminder that reached the session without an enqueue event', async () => {
   const h = await reminderSession()
   const first = await h.submit('one')
-  expect(first).toContain('Shift now')
+  expect(first).toContain('save your working letter now')
   h.promote(first)
   setSystemTime(Date.now() + 15_000)
   const get = h.history.get.bind(h.history)
@@ -1739,12 +1807,12 @@ test('a failed history check cannot release a reminder that reached the session 
     if (++reads === 1) throw Error('History unavailable')
     return get(key)
   }
-  expect(await h.tool()).not.toContain('Shift now')
+  expect(await h.tool()).not.toContain('save your working letter now')
   expect(reads).toBe(1)
-  expect(await h.tool()).not.toContain('Shift now')
+  expect(await h.tool()).not.toContain('save your working letter now')
   expect(reads).toBe(2)
   await h.cancel('one')
-  expect(await h.tool()).not.toContain('Shift now')
+  expect(await h.tool()).not.toContain('save your working letter now')
 })
 
 test('a failed wait offer releases the reminder for a tool and preserves the letter', async () => {
@@ -1769,11 +1837,11 @@ test('a failed wait offer releases the reminder for a tool and preserves the let
   await expect(h.submit('one', prompt)).rejects.toThrow('Cannot save offer')
   expect(prompt).toEqual({ text: 'go' })
   await h.measure(175_000)
-  expect(await h.tool()).toContain('Shift now')
-  expect(await h.tool()).not.toContain('Shift now')
+  expect(await h.tool()).toContain('save your working letter now')
+  expect(await h.tool()).not.toContain('save your working letter now')
   const next = await h.submit('two')
   expect(next).toContain(LETTER.trim())
-  expect(next).not.toContain('Shift now')
+  expect(next).not.toContain('save your working letter now')
 })
 
 test('a main reminder can enter history without its neighboring record notice', async () => {
@@ -1782,14 +1850,14 @@ test('a main reminder can enter history without its neighboring record notice', 
   const first = await h.submit('one')
   expect(first).toContain('`decisions` changed')
   const hint = first.slice(first.lastIndexOf('<shift note='))
-  expect(hint).toContain('Shift now')
+  expect(hint).toContain('save your working letter now')
   expect(hint).not.toContain('`decisions` changed')
   await h.enqueue('one', hint)
   h.promote(hint)
   await h.context()
   expect(h.synthetic).toEqual([])
   const result = await h.tool()
-  expect(result).not.toContain('Shift now')
+  expect(result).not.toContain('save your working letter now')
   expect(result).toContain('`decisions` changed')
   expect(await h.tool()).not.toContain('`decisions` changed')
 })
@@ -2125,7 +2193,7 @@ test('terminals share a session report and refresh after settings or model chang
     released()
     expect(await status()).toContain('by itself at 120K')
     await host.notify('session.step.ended', sessionID, { tokens: { input: 100_800 } })
-    expect(await host.prompt(sessionID)).toContain('Shift now')
+    expect(await host.prompt(sessionID)).toContain('save your working letter now')
     if (typeof first === 'function') await first()
     if (typeof second === 'function') await second()
     expect(listen.size).toBe(0)

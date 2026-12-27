@@ -6,9 +6,6 @@ export const TOLD = (body: string) => `to the agent — ${body.split('\n').join(
 
 export const NOT_MADE = (name: string, why: string) => `shift ${name} not made — ${why}`
 
-export const CONTINUING = (name: string, shrank: string, dir: string) =>
-  `shift ${name} done (${shrank}), continuing from the letter — shift_history ${dir}`
-
 export const WAITING = (name: string, shrank: string) =>
   `shift ${name} done (${shrank}) — waiting for you, the letter goes with your next message`
 

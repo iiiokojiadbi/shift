@@ -32,16 +32,19 @@ import {
   mapReader,
   mayUseShiftTool,
   MOD,
+  nativeShift,
   type Note,
   observeContext,
   observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
+  pendingNative,
   type Project,
   registerShift,
   registerSub,
   renderSessionFiles,
   type Replacement,
+  restoredNative,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
@@ -346,7 +349,9 @@ const plugin: Definition = {
         read: async () => (await state(sessionID)).gauge,
         update: async change => {
           const session = await state(sessionID)
+          const before = pendingNative(session.gauge)
           session.gauge = change(session.gauge)
+          if (before && !pendingNative(session.gauge)) await saveContext(sessionID, session)
         },
         history: async () => growthIn(await ctx.session.context({ sessionID })),
         base: async () => shiftBase(await project(), sessionID),
@@ -439,7 +444,7 @@ const plugin: Definition = {
         starting: start => {
           starting = start
         },
-        continueWith: prompt => resumeIn(sessionID, starting)(prompt),
+        deliverInput: prompt => resumeIn(sessionID, starting)(prompt),
       }
     }
 
@@ -472,7 +477,7 @@ const plugin: Definition = {
         return
       }
       delete session.reportedProblem
-      if (session.pendingNotes || session.queuedHint || session.queuedMaps.length)
+      if (session.pendingNotes || session.queuedHint || session.nativeOffer || session.queuedMaps.length)
         await receive(session, () => confirmNotes(event.sessionID, session))
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
@@ -613,7 +618,7 @@ const plugin: Definition = {
             runStarts: session.run !== 'running',
             owner: true,
             promptVisible: true,
-            hintQueued: !!session.queuedHint,
+            hintQueued: !!session.queuedHint || !!session.nativeOffer,
           })
           try {
             if (told.waiting && isSaved(told.waiting)) {
@@ -660,8 +665,26 @@ const plugin: Definition = {
             if (event.messageID) {
               const pending = { id: event.messageID, text, confirm: () => told.delivered(false, false) }
               // Another prompt can be prepared before the first enqueue event reaches us.
-              if (told.hint) session.queuedHint = { ...pending, hint: told.hint, expires: Date.now() + ADMISSION_WAIT }
-              else session.pendingNotes = pending
+              if (told.hint) {
+                const expires = Date.now() + ADMISSION_WAIT
+                if (pendingNative(session.gauge) && session.gauge.offeredRecovery !== undefined) {
+                  const body = told.hint.text
+                  session.nativeOffer = {
+                    messageID: event.messageID,
+                    prefix: body.slice(0, 32),
+                    length: body.length,
+                    digest: promptDigest(body),
+                    expires,
+                  }
+                  try {
+                    await saveContext(sessionID, session)
+                  } catch (error) {
+                    session.nativeOffer = undefined
+                    throw error
+                  }
+                }
+                session.queuedHint = { ...pending, hint: told.hint, expires }
+              } else session.pendingNotes = pending
             } else {
               if (told.start) session.starting = told.start
               await told.delivered(false)
@@ -855,7 +878,6 @@ const plugin: Definition = {
                 status: () => gaugeStatus(keeperOf(call.sessionID)),
               }),
               shift: () => ({ sessionId: async () => call.sessionID, now: async () => Date.now(), loop: loopOf(call.sessionID) }),
-              continue: resumeIn(call.sessionID),
             }).run(tool, raw)
             if ('deny' in done) throw new Error(done.deny)
             // This chat has Shift from here on; the registries follow at the next request, before the model sees them.
@@ -919,6 +941,10 @@ const plugin: Definition = {
             return
           // The newest letter went: one waiting for the owner's message is not told again.
           await resumed.delivered()
+          await restoredNative(
+            keeperOf(sessionID, async () => project),
+            resumed.restored,
+          )
           if (words !== '') await ctx.session.prompt({ sessionID, text: words })
         },
       })
@@ -981,6 +1007,7 @@ const plugin: Definition = {
       if (await apart(data.sessionID)) return
       const session = await state(data.sessionID)
       // A replayed end has no input ID and would otherwise look like a fresh manual end.
+      if (event.type === 'session.compaction.ended' && event.id && session.lastEnd === event.id) return
       if (event.type.startsWith('session.compaction.') && event.durable) {
         if (session.compactionSeq !== undefined && event.durable.seq <= session.compactionSeq) return
         session.compactionSeq = event.durable.seq
@@ -993,6 +1020,10 @@ const plugin: Definition = {
         await receive(session, async () => {
           const all = event.type !== 'session.inbox.cancelled'
           if (all || session.pendingNotes?.id === data.inboxID) session.pendingNotes = undefined
+          if (session.nativeOffer && (all || session.nativeOffer.messageID === data.inboxID)) {
+            session.nativeOffer = undefined
+            if (!all) await saveContext(data.sessionID, session)
+          }
           if (event.type === 'session.revert.committed') session.queuedMaps = []
           else if (event.type === 'session.compaction.ended') {
             if (session.queuedMaps.length) await confirmNotes(data.sessionID, session)
@@ -1032,6 +1063,14 @@ const plugin: Definition = {
             }
             // An admitted prompt can wait behind running tools and still be cancelled.
             // Keep its reservation separate while preparing the next user message.
+            const native = session.nativeOffer
+            if (native?.messageID === inboxID) {
+              // Live admission can wait indefinitely. After reload a missed
+              // cancellation must not block recovery forever. Check history
+              // for the exact message before releasing this reservation.
+              if (!matchesWaitOffer(native, inboxID, text)) session.nativeOffer = undefined
+              await saveContext(sessionID, session)
+            }
             const queued = session.queuedHint
             if (queued?.id === inboxID) {
               if (text.includes(queued.hint.text)) delete queued.expires
@@ -1063,9 +1102,20 @@ const plugin: Definition = {
           if (data.reason === 'manual') session.manualInput = data.inputID
           return
         case 'session.compaction.ended':
-          if (event.id && event.id === session.lastEnd) return
           session.lastEnd = event.id
+          session.queuedHint = undefined
           session.gauge = letGoGauge(data.reason === 'auto')
+          if (
+            data.reason === 'auto' &&
+            session.enabled &&
+            !session.loop.pending &&
+            !session.loop.letting &&
+            (await sessionRole(data.sessionID)) === 'main'
+          ) {
+            const next = session.gauge
+            const saved = await nativeShift(await projectAt(root, data.sessionID), event.id).catch(() => undefined)
+            if (saved && session.gauge === next) session.gauge = { ...next, native: saved }
+          }
           session.fill = undefined
           session.starting = undefined
           session.block = undefined
@@ -1082,6 +1132,8 @@ const plugin: Definition = {
           await saveContext(data.sessionID, session)
           return
         case 'session.revert.committed':
+          session.queuedHint = undefined
+          session.gauge = FRESH_GAUGE
           session.starting = undefined
           session.block = undefined
           delete session.carried

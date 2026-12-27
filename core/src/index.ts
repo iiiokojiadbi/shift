@@ -1,5 +1,6 @@
 export * from './tools/adapter'
 export * from './shift/about'
+export * from './shift/native'
 export * from './context/changes'
 export * from './context/delivery'
 export * from './context/hint'

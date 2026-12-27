@@ -21,15 +21,14 @@ export function renderInstructions(content: HTMLElement, data: Preview | Profile
   const guides = 'guides' in data ? data.guides : undefined
   return render(() => {
     const [mode, setMode] = createSignal('startup')
-    const [level, setLevel] = createSignal<keyof Preview['main']>(3)
+    const [level, setLevel] = createSignal<keyof Preview['main']>(2)
     const [worker, setWorker] = createSignal<keyof Preview['worker']>()
     const [topic, setTopic] = createSignal('intro')
     const [raw, setRaw] = createSignal(false)
     const guide = () => mode() === 'guide'
     const profiles = () => ({
-      1: t('mainLevel', { level: 1 }),
-      2: t('mainLevel', { level: 2 }),
-      3: t('mainLevel', { level: 3 }),
+      1: t('mainProfile', { mode: 'Full' }),
+      2: t('mainProfile', { mode: 'Full + Exp' }),
       ...(!guide() && { read: t('workerRead'), edit: t('workerEdit'), context: t('workerContext') }),
     })
     function choose(value: string) {

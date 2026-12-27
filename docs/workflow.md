@@ -16,9 +16,9 @@ Open the project and ask the agent to **start Shift**. Until then Shift writes n
 
 Give the agent a task as usual. It checks the map for relevant work, verifies what still applies and records useful findings as it goes. You can give it a project rule in the chat. The agent takes care of the records even if you never open the workspace.
 
-At every [support level](../README.md#support-levels) the main agent keeps its board and working letter current. At level 1 the host controls compaction. The final reminder asks the agent to update its letter. At levels 2 and 3 the agent chooses when to shift.
+At either [support level](../README.md#support-levels) the host controls automatic replacement. After a reminder the main agent updates the board and its private letter and keeps working. The host can keep the current turn running. Shift never starts another turn just because the history changed.
 
-The table covers full support. At level 1 the installed Codex plugin still supports restores and task reports. In OMP, use `/shift` and `/unshift` when the main terminal is idle. If a message arrives during compaction, OMP keeps its text and attachments in the native queue. Shift leaves unsent drafts alone. At reduced levels you can still use `/shift-tasks` and ask the agent to read a saved letter with `shift_history`.
+The shift command requires Full + Exp. In Full you can still ask to restore saved work or view tasks. In OMP, use `/shift` and `/unshift` with an idle terminal and command support. OMP retains queued input, images and unsent drafts.
 
 | Action | Codex | Other hosts |
 |---|---|---|

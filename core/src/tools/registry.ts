@@ -47,9 +47,8 @@ import {
   SERVER_HINT,
   SHIFT_TOO_EARLY,
   STARTED,
-  WAIT_ONLY,
 } from '../texts/prompts'
-import { GUIDE_SECTIONS, guideHint, recordHelp, SHIFT_INSTRUCTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from '../texts/tools'
+import { GUIDE_SECTIONS, guideHint, recordHelp, TOOL_TEXTS, type ToolText } from '../texts/tools'
 import { type Reading, type SupportLevel } from '../types'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import { migrationReport, setupReport } from './setup'
@@ -146,11 +145,10 @@ const ROWS: readonly Row[] = [
       if (raw.action === 'prepare') {
         if (raw.after !== undefined || raw.review !== undefined || raw.letter !== undefined || raw.about !== undefined)
           return { deny: 'Use shift(action="prepare") alone. No shift requested.' }
-        return { result: await prepareShift(await call.project(), call.reading, call.level, call.updateMap) }
+        return { result: await prepareShift(await call.project(), call.reading, call.updateMap) }
       }
       if (raw.action !== undefined) return { deny: 'Use prepare alone or omit action and pass after and review.' }
       if (!call.loop) return { deny: MEMORY_ONLY }
-      if (call.level === 2 && raw.after !== 'wait') return { deny: WAIT_ONLY }
       const input = parseShiftInput(raw)
       if (typeof input === 'string') return { deny: input }
       const { pending, letting } = await call.loop.read()
@@ -360,7 +358,7 @@ export function shownTools(
   settings: Settings,
   started = true,
   role: ShiftRole = 'main',
-  level: SupportLevel = 3,
+  level: SupportLevel = 2,
   editShared = false,
 ): Tool[] {
   if (!started) return role === 'main' ? TOOLS.filter(tool => tool.name === START_TOOL) : []
@@ -372,23 +370,12 @@ export function shownTools(
       (!tool.docs || docRoots(settings.docs).length > 0) &&
       (level !== 1 || tool.name !== TOOL),
   )
-  if (level !== 2) return available
-  const properties = TOOL_SCHEMA.properties
-  return available.map(tool =>
-    tool.name === TOOL
-      ? {
-          ...tool,
-          description: `${SHIFT_INSTRUCTIONS} ${WAIT_ONLY}`,
-          schema: { ...TOOL_SCHEMA, properties: { ...properties, after: { ...properties.after, enum: ['wait'], description: WAIT_ONLY } } },
-          run: (raw, call) => tool.run(raw, 'loop' in call && call.loop && call.level !== 1 ? { ...call, level: 2 } : call),
-        }
-      : tool,
-  )
+  return available
 }
 
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
-async function sessionBlock(project: Project, word: string, { host, level = 3, mapHash }: ToolCall) {
+async function sessionBlock(project: Project, word: string, { host, level = 2, mapHash }: ToolCall) {
   const loaded = await sessionSnapshot(project, { refresh: 'observe' })
   const files = renderSessionFiles(loaded.files, await taskCounts(project))
   const doctrine = sessionDoctrine(project.settings, level).doctrineBody
@@ -415,7 +402,7 @@ export type SessionStart = {
 // A broken settings file disables Shift and reports the problem; records in an older layout are named; records the project's
 // git would take in are kept out before the first shift too. `settle` false brings a session up to date with a
 // project that runs — the tools, the commands, the doctrine — without what a session's start does to the project.
-export async function startSession(project: Project, settle = true, openWorkspace = true, level: SupportLevel = 3): Promise<SessionStart> {
+export async function startSession(project: Project, settle = true, openWorkspace = true, level: SupportLevel = 2): Promise<SessionStart> {
   const { settings, problem } = project
   const rows: SessionStart['rows'] = []
   if (problem !== null) rows.push({ text: `${MOD}: ${problem} The mod stays ${settings.enabled ? 'on' : 'off'}.`, level: 'warning' })

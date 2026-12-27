@@ -17,8 +17,10 @@ const main = `${lookup} ${author}\n\n`
 export const builtInRules = {
   main: {
     1: rules(main + 'Update the board and letter before the host replaces history. Recheck unfinished work after a reset.'),
-    2: rules(main + 'Leave the next step and open questions for when the user returns.'),
-    3: rules(main + 'On return, check Next against the latest request and actual results. Skip completed work.'),
+    2: rules(
+      main +
+        'Keep the board and letter current as you work. On return, check Next against the latest request and actual results. Skip completed work.',
+    ),
   },
   worker: {
     read: rules(`${lookup} ${report}`),

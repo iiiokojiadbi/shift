@@ -27,6 +27,7 @@ import {
   mayUseShiftTool,
   MENTIONS_TOOL,
   MOD_HOST,
+  nativeShift,
   observeContext,
   observeStart,
   OWNER_NOT_STARTED,
@@ -36,6 +37,7 @@ import {
   registerShift,
   registerSub,
   replacedWatch,
+  restoredNative,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeGo,
@@ -62,10 +64,9 @@ import {
   type WorkerMemory,
   type WorkerWatch,
 } from '../../../core/src/index'
-import { type LetGoDone } from '../types/index'
 import { countsNote, forgetSession, loadFiles, persistMap, preparedFiles, sessionKey } from './context'
 import { projectOf } from './disk'
-import { handOver, loopOf, rememberStart, resumeWith, takeStart } from './handover'
+import { handOver, loopOf, rememberStart, takeStart } from './handover'
 import { countGrowth, forgetLimit, keeperOf, statusText } from './hint'
 import { endingShift, growthSource, heldForReview, pieces, SPAWNS, submitShift, submitWords } from './messages'
 import { OWNER_ORIGINS, PLUGIN } from './state'
@@ -89,12 +90,6 @@ const autoBoundary = atom({ plugin: 'shift', key: 'autoBoundary' } as const, nul
 const resumeKick = atom({ plugin: 'shift', key: 'resumeKick' } as const, false as boolean | string)
 
 const looks = atom({ plugin: 'shift', key: 'looks' } as const, FRESH_LOOKS)
-
-// The message a let-go puts into the compaction's replacement history, with the instructions its /compact was asked
-// with, and what that compaction gave back before the message.
-const carry = atom({ plugin: 'shift', key: 'carry' } as const, null as { text: string; instructions: string } | null)
-
-const letGoDone = atom({ plugin: 'shift', key: 'letGoDone' } as const, null as LetGoDone | null)
 
 function childEvent(event: object): boolean {
   return 'agentId' in event && typeof event.agentId === 'string'
@@ -594,7 +589,6 @@ export const register: Register = on => {
           status: () => statusText($),
         }),
         shift: () => ({ sessionId: () => $.session.id(), now: () => $.clock.now(), loop: loopOf($) }),
-        continue: resumeWith($),
       })
         .run(tool, args)
         .catch((error: unknown) => ({ deny: `${PLUGIN}: ${tool.name} broke (${String(error)}); nothing was let go.` }))
@@ -648,6 +642,7 @@ export const register: Register = on => {
     }
     await rememberStart($, startWithCounts(resumed.start, counts)).catch(() => {})
     await resumed.delivered()
+    await restoredNative(keeperOf($), resumed.restored)
     if (words !== '') $.clock.after(100, () => void submitWords($, words))
     else {
       await update($, resumeKick, () => resumed.restored ?? true)
@@ -800,9 +795,6 @@ export const register: Register = on => {
   })
 
   // Any let-go of the main history starts a new stretch; one the agent did not ask for is told to it at its next look.
-  // A shift's message rides in the replacement history here: the let-go runs /compact as a command for this hook to be
-  // raised (handover.ts), so everything admitted after the compaction reads the letter first. Only the token readings
-  // pass back to the shift loop.
   on('session.compact', async ($, e, next) => {
     const role = await roleOf($, e)
     if (role === 'worker') {
@@ -817,14 +809,7 @@ export const register: Register = on => {
     const done = await next(instructions ? { ...e, instructions: [e.instructions, instructions].filter(Boolean).join('\n\n') } : e)
     if (preparing || done.messages === undefined) return done
     await resetHistory($, automatic)
-    // Only the compaction this let-go asked for, of the main history: an auto, precompute or subagent one, or another
-    // manual one, must neither take the message nor stand for the shift's result — the let-go falls back instead.
-    const carried = await read($, carry)
-    if (carried === null || e.agentId !== undefined || e.trigger !== 'manual') return done
-    if ((e.instructions ?? '').trim() !== carried.instructions.trim()) return done
-    await update($, letGoDone, () => ({ tokensBefore: done.tokensBefore, tokensAfter: done.tokensAfter }))
-
-    return { ...done, messages: [...done.messages, { role: 'user' as const, text: carried.text, toolUses: [] }] }
+    return done
   }).catch((_$, e, next) => next(e))
 }
 
@@ -832,8 +817,10 @@ export const register: Register = on => {
 async function resetHistory($: EngineInterface, automatic: boolean) {
   await update($, autoBoundary, () => null)
   await forgetLimit($)
-  await update($, gauge, () => letGoGauge(automatic))
   const project = await projectOf($)
+  const state = await loopOf($).read()
+  const saved = automatic && !state.pending && !state.letting ? await nativeShift(project).catch(() => undefined) : undefined
+  await update($, gauge, () => letGoGauge(automatic, saved))
   await loadFiles($, project, sessionDoctrine(project.settings).doctrine, false)
 }
 

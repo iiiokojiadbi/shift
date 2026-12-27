@@ -35,6 +35,8 @@ import {
   mapCheckpoint,
   type MapPrints,
   mayUseShiftTool,
+  nativeContext,
+  nativeShift,
   NOT_STARTED,
   type Note,
   observeContext,
@@ -70,11 +72,11 @@ import { projectAt } from '../npm/store'
 import { hookMapRead, hookStarted, hookWrite, requireMainBinding } from './checkpoint'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
-import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
+import { prepareHandover, readHandover, readyHandover, withSessionDb } from './handover'
 import type { LauncherContext } from './launcher/context'
 import { contextItems } from './launcher/parts'
 import { checkpointHash, mapAtTool, observeMap } from './map'
-import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
+import { deferred, type Fields, fields, type Request, shiftContext } from './protocol'
 
 export const namespace = 'shift'
 
@@ -110,6 +112,7 @@ export class Session {
   private loaded: string | null = null
   private settingsStarted = false
   private prepared = false
+  private lastBoundary?: string
   private starting: ShiftStart | undefined
   private enabled = false
   private observation = Promise.resolve()
@@ -119,7 +122,6 @@ export class Session {
   private readonly startedTools = new Map<string, Note[]>()
   private activeTurn?: string
   private turnEnd = deferred<void>()
-  private promptProgress?: ReturnType<typeof deferred<void>>
   private replay: Promise<unknown> = Promise.resolve()
   private toolsDone: Promise<unknown> = Promise.resolve()
   private acceptingTurn?: string
@@ -333,7 +335,7 @@ export class Session {
     return result
   }
 
-  tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main', level: 1 | 3 = 3, editShared = false) {
+  tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main', level: 1 | 2 = 2, editShared = false) {
     if (!mayUseShiftTool(name, role, editShared)) return Promise.reject(new Error(MAIN_SHIFT_TOOLS))
     const shifting = name === TOOL && raw.action !== 'prepare'
     if (shifting && !isShiftReview(raw.review)) return Promise.reject(new Error(SHIFT_REVIEW_REQUIRED))
@@ -430,7 +432,7 @@ export class Session {
           reading: () => this.courier.gauge.reading(),
           status: () => gaugeStatus(this.courier.gauge),
         }),
-        ...handoverModules(level, () => ({ sessionId: async () => this.id, now: async () => Date.now(), loop: this.loop }), this.resume),
+        ...handoverModules(level, () => ({ sessionId: async () => this.id, now: async () => Date.now(), loop: this.loop })),
       }).run(tool, raw)
       if ('deny' in done) throw new Error(done.deny)
       if (done.startMap) {
@@ -522,9 +524,7 @@ export class Session {
     if (method === 'turn/completed' && this.activeTurn === fields(params.turn).id) {
       this.activeTurn = undefined
       this.turnEnd.resolve()
-      this.promptProgress?.resolve()
     }
-    if (method === 'hook/completed' && fields(params.run).eventName === 'userPromptSubmit') this.promptProgress?.resolve()
     // A session served by the hooks always keeps its reading: the shift it settles is measured from it. A launcher's
     // own session counts only where Shift runs.
     if ((this.hookFile || this.enabled) && method === 'thread/tokenUsage/updated') {
@@ -541,7 +541,11 @@ export class Session {
       if (transition && (transition.turn === undefined || transition.turn === params.turnId)) {
         transition.turn = String(params.turnId)
         transition.completedItem = true
-      } else if (this.hookFile || this.enabled) {
+      } else if (!this.hookFile && this.enabled) {
+        const boundary = fields(params.item).id ?? params.turnId
+        const key = typeof boundary === 'string' ? boundary : undefined
+        if (key && key === this.lastBoundary) return
+        this.lastBoundary = key
         this.prepared = false
         this.gauge = letGoGauge(true)
         if (this.enabled)
@@ -554,9 +558,19 @@ export class Session {
             this.mapOffset = undefined
             const doctrine = sessionDoctrine(project.settings).doctrine
             await observeContext(project, 'codex', this.id, 'compaction', { role: 'main', doctrine, files: block })
-            const text = [doctrine, block].filter(Boolean).join('\n\n')
+            this.requireRole('main')
+            if (this.lastBoundary !== key) return
+            const saved =
+              !this.loopState.pending && !this.loopState.letting ? await nativeShift(project, key).catch(() => undefined) : undefined
+            if (this.lastBoundary !== key) return
+            this.gauge = letGoGauge(true, saved)
+            const letter = await nativeContext(project, saved).catch(() => undefined)
+            const text = [doctrine, block, letter].filter(Boolean).join('\n\n')
             const offered = await this.launcher?.offer(text, { doctrine, files: block })
+            if (this.lastBoundary !== key) return
             await this.inject(text)
+            if (this.lastBoundary !== key) return
+            if (letter) this.gauge = letGoGauge(false)
             this.loaded = block
             this.prepared = true
             this.saveMain(offered)
@@ -571,17 +585,6 @@ export class Session {
     if (this.acceptingTurn !== undefined && turn.id === this.acceptingTurn) {
       this.acceptingTurn = undefined
       void this.settle(turn.status !== 'completed').catch(error => this.tell(String(error)))
-    }
-  }
-
-  private readonly resume = async (text: string) => {
-    const prepared = await this.prompt(false)
-    this.requireRole('main')
-    if (this.queued) {
-      await this.inject([prepared.text, text].filter(Boolean).join('\n\n'))
-      await prepared.delivered()
-    } else {
-      await this.startMain({ threadId: this.id, input: [textInput(shiftContext(text))] }, prepared)
     }
   }
 
@@ -604,27 +607,6 @@ export class Session {
         this.loop,
         {
           fill: async () => this.reading.tokens,
-          // The installed prompt hook owns delivery, including a turn the owner started
-          // independently before this MCP client observed the end of the shift.
-          admission: receipt
-            ? {
-                phase,
-                ownerTurn: () => {
-                  if (!this.activeTurn) return
-                  this.promptProgress = deferred<void>()
-                  return this.promptProgress.promise.finally(() => {
-                    this.promptProgress = undefined
-                  })
-                },
-                wake: async () => {
-                  await this.request('thread/queue/add', {
-                    threadId: this.id,
-                    clientUserMessageId: crypto.randomUUID(),
-                    input: [textInput(wakeInput(receipt.dir, receipt.root))],
-                  })
-                },
-              }
-            : undefined,
           parkWait: receipt ? async () => {} : undefined,
           letGo: async instructions => {
             await this.inject(instructions)
@@ -669,18 +651,18 @@ export class Session {
           starting: start => {
             if (!this.hookFile) this.starting = start
           },
-          continueWith: this.resume,
         },
         aborted,
       )
-      // Put a waiting letter in the thread itself. It survives a client restart and starts no turn.
+      // The launcher reads the archived wait alongside the next real input.
+      // With hooks, a separate process can already have offered it.
       const note = this.loopState.note
       const delivered = phase()
       if (receipt && delivered && isSaved(receipt.dir) && delivered === 'delivered')
         await acknowledgeWait(await projectAt(this.root, this.id), receipt.dir)
       if (receipt && delivered && note?.dir === receipt.dir && !note.files.includes(FAILURE_NOTE)) {
         await dropWaiting(this.loop)
-      } else if (note) {
+      } else if (file && note) {
         const prepared = await this.prompt(true)
         await this.inject(prepared.text || note.context)
         await prepared.delivered()
@@ -711,7 +693,6 @@ export class Session {
 
   close() {
     this.activeTurn = undefined
-    this.promptProgress?.resolve()
     this.turnEnd.resolve()
     this.transition?.report({ outcome: 'unknown', reason: 'The app server disconnected during the shift.' })
     this.barrier?.resolve()

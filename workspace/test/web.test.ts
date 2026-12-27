@@ -51,7 +51,7 @@ test('instruction previews match startup and every requested guide section witho
     expect(project.files).toEqual(before)
     expect(JSON.stringify(preview)).not.toContain('Private decision')
     expect(preview.guides.map(row => row.section)).toEqual([...GUIDE_SECTIONS])
-    for (const level of [1, 2, 3] as const) {
+    for (const level of [1, 2] as const) {
       expect(preview.main[level]).toEqual(sessionDoctrine(project.settings, level).doctrine)
       expect(preview.main[level]).toContain('`decisions`')
       const intro = await guide.run(

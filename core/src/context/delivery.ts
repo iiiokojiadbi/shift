@@ -9,10 +9,10 @@ import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from '.
 import { backupNotice } from '../project/backup'
 import type { Project } from '../project/load'
 import type { DecisionTotals } from '../records/decision-budget'
-import { readAbout } from '../shift/about'
 import { handBack } from '../shift/flows'
 import { type Loop, loopHint, loopOffer, waitingNote } from '../shift/loop'
-import { continuePrompt, NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, UNASSISTED_HINT, waitContext } from '../texts/prompts'
+import { nativeContext } from '../shift/native'
+import { NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, UNASSISTED_HINT, waitContext } from '../texts/prompts'
 import { TOLD } from '../texts/rows'
 import type { SupportLevel } from '../types'
 import type { NavigationReceipt } from './changes'
@@ -210,13 +210,17 @@ export async function workingLetterHint(project: Project): Promise<string> {
     state === 'changed' ? 'Your working letter differs from the last delivered one.' : 'Your working letter may be out of date.'
   return `${reason} Use shift_read(name="letter") and check it against the board before relying on it.`
 }
-async function withLetterHint(courier: Courier, hint: string) {
-  if (hint !== UNASSISTED_HINT) return hint
-  const note = await courier
-    .project()
-    .then(workingLetterHint)
-    .catch(() => '')
-  return note ? `${hint} ${note}` : hint
+async function hintNote(courier: Courier, hint: string, recovery?: number): Promise<Note> {
+  if (hint !== UNASSISTED_HINT) return { kind: 'hint', body: hint }
+  const project = await courier.project()
+  const offer = recovery === undefined ? undefined : await courier.gauge.read()
+  const snapshot = offer?.offeredRecovery === recovery ? offer?.native : undefined
+  if (snapshot) {
+    const context = await nativeContext(project, snapshot).catch(() => undefined)
+    if (context && (await courier.gauge.read())?.offeredRecovery === recovery) return { kind: 'recovery', body: context }
+  }
+  const note = await workingLetterHint(project).catch(() => '')
+  return { kind: 'hint', body: note ? `${hint} ${note}` : hint }
 }
 
 // After a tool of the main agent: the notes from before it, what it changed in the records, and a hint if the fill
@@ -230,7 +234,7 @@ export async function afterTool(
   const notes = await afterToolRecords(courier, before, done)
   if (done === null) return []
   const hint = await loopHint(courier.loop, courier.gauge).catch(() => null)
-  if (hint !== null) notes.push({ kind: 'hint', body: await withLetterHint(courier, hint) })
+  if (hint !== null) notes.push(await hintNote(courier, hint))
 
   for (const note of notes) {
     if (!tellOwner(note)) continue
@@ -322,7 +326,13 @@ export async function ownerStarted(courier: RecordCourier) {
 
 export async function atPrompt(
   courier: Courier,
-  { runStarts, owner, hintQueued, promptVisible }: { runStarts: boolean; owner: boolean; hintQueued?: boolean; promptVisible?: boolean },
+  {
+    runStarts,
+    owner,
+    hintQueued,
+    promptVisible,
+    restoring,
+  }: { runStarts: boolean; owner: boolean; hintQueued?: boolean; promptVisible?: boolean; restoring?: boolean },
 ): Promise<{
   waiting?: string | undefined
   start?: import('./observations').ShiftStart | undefined
@@ -344,8 +354,8 @@ export async function atPrompt(
   }
   // A downstream hook can keep just the reminder and remove adjacent notices.
   const reminder: Note | undefined =
-    hint !== null && !(letter && hint.text === UNASSISTED_HINT)
-      ? { kind: 'hint', body: await withLetterHint(courier, hint.text) }
+    hint !== null && !((letter || restoring) && hint.text === UNASSISTED_HINT)
+      ? await hintNote(courier, hint.text, hint.recovery)
       : undefined
   const offered =
     hint && reminder
@@ -353,7 +363,7 @@ export async function atPrompt(
           text: wrap(reminder),
           confirm: async () => {
             await hint.take()
-            if (!promptVisible) courier.loop.tell(TOLD(reminder.body), 'info')
+            if (!promptVisible && tellOwner(reminder)) courier.loop.tell(TOLD(reminder.body), 'info')
           },
           cancel: hint.cancel,
         }
@@ -373,7 +383,7 @@ export async function atPrompt(
       if (first) await ownerStarted(courier)
       if (!promptVisible) {
         for (const note of notes) if (tellOwner(note)) courier.loop.tell(TOLD(note.body), 'info')
-        if (reminder) courier.loop.tell(TOLD(reminder.body), 'info')
+        if (reminder && tellOwner(reminder)) courier.loop.tell(TOLD(reminder.body), 'info')
       }
       if (includeLetter) await letter?.delivered()
     },
@@ -384,7 +394,6 @@ export async function promptRecords(
   courier: RecordCourier,
   runStarts: boolean,
   parkedWait = false,
-  submitted = '',
   alreadyDelivered?: string,
   cached?: string,
 ) {
@@ -405,12 +414,7 @@ export async function promptRecords(
   else if (waiting) {
     const saved = status?.saved ?? (await readSaved(project, waiting, NAMES.letter, 'delivery'))
     initial = saved.initial
-    if (readAbout(saved.about).after === 'continue') {
-      // A normal automatic continuation already carries the letter. Its caller acknowledges enqueue.
-      const letter = saved.files[NAMES.letter] ?? ''
-      if (submitted.startsWith(`<shift id="${waiting}">\nShift done.`) && submitted.includes(letter.trim())) waiting = ''
-      else recovery = continuePrompt(letter, await handBack(project, waiting, session))
-    } else recovery = sinceLetter(waitContext(saved.files[NAMES.letter] ?? '', await handBack(project, waiting, session)), saved.newer)
+    recovery = sinceLetter(waitContext(saved.files[NAMES.letter] ?? '', await handBack(project, waiting, session)), saved.newer)
   }
   const outside = running === 0 ? await look(courier, 'other') : null
   if (outside?.body === null) await remember(courier, outside)

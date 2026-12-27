@@ -13,7 +13,7 @@
 
 ## Read the context
 
-Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) or a worker’s instructions with read access, shared edits or no tools. **On request** opens with `shift_guide()`, the same main instructions without the startup wrapper. Look there for the record formats. The four topics cover document controls, advanced edits, recovery and saved history, and project upgrades. Use **Source text** to see the original text, including any message wrapper.
+Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) (Full or Full + Exp) or a worker’s instructions with read access, shared edits or no tools. **On request** opens with `shift_guide()`, the same main instructions without the startup wrapper. Look there for the record formats. The four topics cover document controls, advanced edits, recovery and saved history, and project upgrades. Use **Source text** to see the original text, including any message wrapper.
 
 The selectors change only the preview. For the block prepared for a particular session, open **Session context**. For the start after a particular shift, open **Shifts**.
 
@@ -65,6 +65,8 @@ Run `sft records` to list the top-level records and `sft records board` to read 
 Ideas, shifts, session context, the activity log, project records, documents and decisions share a reading column. It stays centered in the window when there is room for the sidebar and adapts to the available space on narrower screens.
 
 The browser renders tables, lists and code, skips embedded HTML and shows image descriptions without fetching images. Glossary fields appear on separate lines with bold labels in SHIFT, session context, the activity log and saved shifts. Numbered glossary reads keep the original Markdown, line numbers and blank lines when copied. Long inline commands can wrap at punctuation without adding characters. New snapshots keep the glossary path from the time of capture. Older snapshots use the default path and the current glossary setting. This formatting leaves the Markdown sent to the agent unchanged. The generated map and historical snapshots are read-only. Use the CLI for exact Markdown, including frontmatter and map hints. Relative Markdown links in a project document use the same mapped-file reader as the CLI. The working map includes headings, named passages and pinned advice. Open a path or use `sft document PATH HEADING` to read the mapped source.
+
+**Shifts** marks snapshots taken at native history replacement as **Host shift**. Open one to read the saved letter. This is the archive copy. Its existence says nothing about later prompt delivery.
 
 **Shifts** lists the newest saved shifts first, with their descriptions, stable IDs, times and token counts when available. Open one to see what Shift prepared for the start of that stretch. The session block holds the instructions and files supplied by the adapter. A link to a knowledge file in the map costs only the text of the link. The continuation shows the board, earlier history and letter as assembled for this shift. Records can change while a letter waits. The adapter's receipt covers only the letter.
 

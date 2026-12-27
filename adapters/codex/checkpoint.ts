@@ -11,6 +11,7 @@ import {
   MAIN_SHIFT_TOOLS,
   type MapPrints,
   type MapUpdate,
+  type NativeSnapshot,
   type NavigationReceipt,
   type Project,
   savedShiftRole,
@@ -24,7 +25,7 @@ import { stateFile } from './profile'
 export type ContextReceipt = { offset: number; length: number; hash: string }
 
 export type HookState = {
-  level?: 1 | 3
+  level?: 1 | 2
   root: string
   mainThread?: true
   role?: ShiftRole
@@ -49,6 +50,7 @@ export type HookState = {
   reportedProblem?: string | null
   discardedId?: string
   lastRecovery?: string
+  nativeOffer?: ContextReceipt & { snapshot: NativeSnapshot; marker: string; path: string; turn?: string }
   usage: Sample
 }
 

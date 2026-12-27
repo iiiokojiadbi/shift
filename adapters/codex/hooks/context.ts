@@ -24,7 +24,7 @@ import {
 import type { ContextReceipt, HookState } from '../checkpoint'
 import { recentEdits } from '../edits'
 import { checkpointHash, mapAtTool, observeMap } from '../map'
-import { contextBody, type Fields, fields } from '../protocol'
+import { type Fields, fields } from '../protocol'
 
 // Resume rebuilds model history from the rollout. A checkpoint alone cannot prove the hook output
 // made it into that history: the process may have stopped, or the history may have been replaced.
@@ -76,7 +76,7 @@ export async function contextFor(input: Fields, project: Project, state: HookSta
     return found
   }
   const courier: RecordCourier = {
-    level: state.level ?? 3,
+    level: state.level ?? 2,
     confirmedEdit: edits.confirmed,
     project: async () => project,
     looks: async () => state.looks,
@@ -152,14 +152,7 @@ export async function contextFor(input: Fields, project: Project, state: HookSta
     }
   }
   state.docsSettings = docsSettings
-  const records = await promptRecords(
-    courier,
-    true,
-    event !== 'SessionStart' && !restoring,
-    contextBody(typeof input.prompt === 'string' ? input.prompt : ''),
-    alreadyDelivered,
-    state.discardedId,
-  )
+  const records = await promptRecords(courier, true, event !== 'SessionStart' && !restoring, alreadyDelivered, state.discardedId)
   const recordNotes = records.notes.map(wrap)
   const alreadyReported = problem && (state.reportedProblem === problem || recordNotes.some(note => note.includes(problem)))
   const notes = changedWarnings.filter(row => fresh || !problem || !alreadyReported || !row.includes(problem))

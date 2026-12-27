@@ -84,21 +84,21 @@ test('built-in instructions separate startup profiles from the main guide withou
   assert.match(await view.innerText(), /Shadow Docs builds the map/)
   await view.getByRole('button', { name: 'Исходный текст' }).click()
   const source = view.locator('pre')
-  assert.equal(await source.textContent(), preview.main[3])
+  assert.equal(await source.textContent(), preview.main[2])
   assert.match(await source.textContent(), /## Current focus/)
   assert.match(await source.textContent(), /Where I am/)
-  await choose(0, 'Main · уровень 2')
-  assert.match(await source.textContent(), /after="wait" only/)
+  await choose(0, 'Основной · Full')
+  assert.match(await source.textContent(), /Shift Full\. Maintain/)
   await choose(0, 'Worker · чтение')
   assert.equal(await source.textContent(), preview.worker.read)
   assert.doesNotMatch(await source.textContent(), /shift_guide|call shift with/)
   await page.setViewportSize({ width: 320, height: 620 })
   await view.getByText('По запросу', { exact: true }).click()
   assert.match(await view.innerText(), /только основному агенту/)
-  assert.equal(await choices.first().innerText(), 'Main · уровень 2')
+  assert.equal(await choices.first().innerText(), 'Основной · Full')
   assert.equal(await choices.last().innerText(), 'shift_guide()')
-  assert.equal(await source.textContent(), preview.main[2].split('\n').slice(1, -1).join('\n'))
-  await choose(0, 'Main · уровень 3')
+  assert.equal(await source.textContent(), preview.main[1].split('\n').slice(1, -1).join('\n'))
+  await choose(0, 'Основной · Full + Exp')
   assert.deepEqual(
     preview.guides.map(row => row.section),
     ['docs', 'editing', 'flow', 'migration'],
@@ -224,6 +224,27 @@ test('the journal separates reads from prepared context on open, back and refres
   await page.locator('article', { hasText: 'Legacy snapshot' }).waitFor()
 })
 
+test('a native snapshot shows its saved letter without claiming prompt delivery', async () => {
+  const { page, cwd, url } = await workspace()
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
+  const id = await call({ action: 'begin', key: 'native', about: 'Before', files: { board: 'Private board', letter: 'Saved native text' } })
+  await call({
+    action: 'finish',
+    id,
+    state: 'complete',
+    about: '---\ndescription: Fixture\nafter: native\nresult: shifted by the host\n---',
+    limit: 10,
+  })
+  await page.goto(url)
+  await page.locator('[data-page=history]').click()
+  const row = page.locator('.entry.shift')
+  await row.getByText(/Сдвиг клиента/).waitFor()
+  await row.click()
+  const view = page.locator('#content')
+  await view.getByText('Saved native text').waitFor()
+  assert.doesNotMatch(await view.innerText(), /Нет подтверждения|недоступен|Private board/)
+})
+
 test('shift details expose the observed start only and keep references in the delivered letter', async () => {
   const { page, cwd, run, url } = await workspace()
   const { id: card } = run('case', 'create', 'From the delivered letter')
@@ -307,7 +328,7 @@ test('long inline commands wrap between arguments and copy with their punctuatio
   const path = 'shift_read(path="docs/workspace/long-file-name.md", section="Details")'
   await page.route('**/instructions', async route => {
     const data = await (await route.fetch()).json()
-    data.main[3] = 'Run `' + command + '`, then `' + path + '`.'
+    data.main[2] = 'Run `' + command + '`, then `' + path + '`.'
     await route.fulfill({ json: data })
   })
   await page.goto(url)

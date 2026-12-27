@@ -19,6 +19,7 @@ import { textCounts } from '../core/src/records/decision-budget'
 import { agentName, knowledgeFile } from '../core/src/records/names'
 import { codeMap } from '../core/src/records/sources'
 import { decisionsForSession } from '../core/src/records/validation'
+import { readAbout } from '../core/src/shift/about'
 import { fileBlock } from '../core/src/texts/prompts'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules } from '../core/src/texts/user'
@@ -244,14 +245,14 @@ export async function sessionPreview(project: Project, section: 'map' | 'decisio
 // A preview uses only the current settings. It never starts a session or reads its records.
 export function instructionPreview({ settings }: Project) {
   const worker = (profile: WorkerProfile) => workerContext(settings, [], profile).observation.doctrine
-  const levels = (text: (level: SupportLevel) => string) => ({ 1: text(1), 2: text(2), 3: text(3) })
+  const levels = (text: (level: SupportLevel) => string) => ({ 1: text(1), 2: text(2) })
   return {
     main: levels(level => sessionDoctrine(settings, level).doctrine),
     worker: { read: worker('read'), edit: worker('edit'), context: worker('context') },
     guides: GUIDE_SECTIONS.map(section => {
       const texts = levels(level => guideText(settings, section, level))
       // Most sections, including the upgrade guide, are identical across levels.
-      return { section, text: texts[1] === texts[2] && texts[2] === texts[3] ? texts[3] : texts }
+      return { section, text: texts[1] === texts[2] ? texts[2] : texts }
     }),
   }
 }
@@ -266,6 +267,9 @@ export async function shiftView(project: Project, id: string, letterOnly: boolea
   const entry = await readSaved(project, id, NAMES.letter, 'cleanup')
   if (letterOnly) return { letter: entry.files[NAMES.letter] }
   const { initial, about, state, receipt, cleanup } = entry
+  // A native snapshot records the source at the cut. It makes no claim
+  // about the exact input the host later prepared.
+  if (readAbout(about).after === 'native') return { id, about, state, letter: entry.files[NAMES.letter] }
   const start = initial
     ? await archiveCall<{ continuation?: string } | null>(project, { action: 'context-start', shift: id, initial }).catch(() => null)
     : null

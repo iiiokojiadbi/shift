@@ -27,6 +27,8 @@ import {
   measuredThreshold,
   MEMORY_ONLY,
   type MemoryPorts,
+  NATIVE_CUE,
+  nativeShift,
   nestedResult,
   normalizeReadInput,
   type Note,
@@ -37,6 +39,7 @@ import {
   OMP_RESUMED,
   OMP_SEPARATE_SHIFT,
   ompAccess,
+  pendingNative,
   type Project,
   type Receipt,
   registerShift,
@@ -71,6 +74,8 @@ import { OmpTurn } from './omp/turn'
 import { projectAt, startupPort, toolPath } from './store'
 
 type Block = { level?: SupportLevel; root: string; doctrine: string; files: string | null }
+const cueEntry = 'shift:cue'
+const nativeEntry = 'shift:native'
 const blockEntry = 'shift:main-block'
 const checkpointEntry = 'shift:checkpoint'
 const workerEntry = 'shift:worker-memory'
@@ -105,6 +110,9 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
   let block: Block | undefined
   let looks: Looks = FRESH_LOOKS
   let gauge: Gauge = FRESH_GAUGE
+  let installed: string | undefined
+  let cue = false
+  let nativeMessage: string | undefined
   let turn: OmpTurn | undefined
   let generation = 0
   let restricted = false
@@ -138,7 +146,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       try {
         const usage = await ctx.getContextBreakdown?.()
         if (usage?.contextWindow === window) threshold = measuredThreshold(window, usage.thresholdTokens)
-        if (threshold && level !== 1 && ctx.model) {
+        if (threshold && ctx.model) {
           const bounds = await markers(ctx, window)
           if (bounds?.speculationPercent != null && Math.round((window * bounds.thresholdPercent) / 100) === threshold) {
             const preparation = Math.round((window * bounds.speculationPercent) / 100)
@@ -196,7 +204,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
         },
         status: async () => {
           boundary = undefined
-          return (level === 1 ? MEMORY_ONLY : level === 2 ? WAIT_ONLY : 'Shift level 3.') + '\n' + (await gaugeStatus(port.gauge))
+          return (level === 1 ? MEMORY_ONLY : WAIT_ONLY) + '\n' + (await gaugeStatus(port.gauge))
         },
       }
     }
@@ -205,7 +213,6 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       knowledge,
       memory: mainMemory,
       shift: () => ({ sessionId: async () => identity(ctx), now: async () => Date.now(), loop: branch }),
-      continue: omp.sendUserMessage ? branch.resume : undefined,
     })
   }
   const load = (ctx: Context) => (roleFor(ctx) === 'main' && turn ? turn.project() : projectAt(ctx.cwd, identity(ctx)))
@@ -216,6 +223,9 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     boundary = undefined
     block = undefined
     delivered = undefined
+    nativeMessage = undefined
+    cue = false
+    installed = undefined
     looks = { ...FRESH_LOOKS, ownerStarted: replaced && looks.ownerStarted }
     gauge = replaced ? letGoGauge(true) : FRESH_GAUGE
     resume = undefined
@@ -263,6 +273,16 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     const project = turn ? await turn.restore(fork) : await projectAt(ctx.cwd, session)
     if (!current(ctx, token)) return
     level = modules(ctx, project).level ?? 1
+    if (role === 'main' && !cleared && !fork) {
+      const branch = ctx.sessionManager.getBranch()
+      const last = branch.findLastIndex(e => 'type' in e && (e.type === 'compaction' || e.type === 'reset_boundary'))
+      const edge = branch[last]
+      if (edge && 'type' in edge && edge.type === 'compaction') installed = edge.id
+      cue = !!installed && branch.some((e, i) => i > last && e.customType === cueEntry && e.data === installed)
+      const entry = branch.findLast((e, i) => i > last && e.customType === nativeEntry)
+      const saved = entry?.data as Gauge['native']
+      if (saved && saved.root === root && saved.session === project.working?.session) gauge = letGoGauge(true, saved)
+    }
     for (const entry of cleared ? [] : ctx.sessionManager.getBranch().toReversed()) {
       if ('type' in entry && (entry.type === 'compaction' || entry.type === 'reset_boundary')) break
       if (entry.customType === suggestionEntry) {
@@ -340,15 +360,36 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
   })
   omp.on('session_compact', async (event, ctx) => {
     if (current(ctx)) {
-      const wake = revived
+      const id = event.compactionEntry?.id
+      if (
+        id &&
+        (installed === id ||
+          ctx.sessionManager.getBranch().findLast(e => 'type' in e && (e.type === 'compaction' || e.type === 'reset_boundary'))?.id !== id)
+      )
+        return
+      const wasRevived = revived
       const branch = turn
-      const own = role === 'main' && branch?.compacted(event)
+      const main = roleFor(ctx) === 'main' && enabled
+      const own = main && branch?.compacted(event)
       reset(true)
       const suggested = carried ?? carriedWorker?.suggested
       if (suggested) omp.appendEntry(suggestionEntry, { root, session, role, suggested })
       if (own) gauge = letGoGauge(false)
-      revived = wake
-      if (!own) await branch?.interruptPending(OMP_REPLACED)
+      revived = wasRevived
+      installed = id
+      if (main && branch && !own) {
+        const interrupted = branch.busy || !!(await branch.read()).note
+        await branch.interruptPending(OMP_REPLACED)
+        if (interrupted || !branch.current || !id || event.fromExtension) return
+        const next = gauge
+        const project = await branch.project()
+        if (!branch.current || gauge !== next || roleFor(ctx) !== 'main') return
+        const saved = await nativeShift(project, id).catch(() => undefined)
+        if (saved && branch.current && gauge === next) {
+          gauge = { ...letGoGauge(true, saved), nativeCue: cue }
+          omp.appendEntry(nativeEntry, saved)
+        }
+      }
     }
   })
 
@@ -371,7 +412,10 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       gauge: {
         read: async () => gauge,
         update: async change => {
-          if (branch.current) gauge = change(gauge)
+          if (!branch.current) return
+          const before = pendingNative(gauge)
+          gauge = change(gauge)
+          if (before && !pendingNative(gauge)) omp.appendEntry(nativeEntry, null)
         },
         history: async () => ({}),
         base: async () => null,
@@ -390,7 +434,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
             tokens: usage?.tokens,
             window: usage?.contextWindow ?? 0,
             threshold,
-            ...(threshold && preparation && { hintTargets: defaultHintTargets(threshold, preparation) }),
+            ...(threshold && preparation && { hintTargets: { ...defaultHintTargets(threshold), final: preparation } }),
           }
         },
       },
@@ -449,7 +493,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
         await branch.confirm(project)
         if (!branch.current) return
         let text: string
-        if (name === SHIFT_COMMAND) text = SHIFT_NOW(args.trim(), level)
+        if (name === SHIFT_COMMAND) text = SHIFT_NOW(args.trim())
         else {
           const saved = await resumeWithInput(branch, project)
           if (!branch.current) return
@@ -485,12 +529,33 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     const token = generation
     // A policy change can discard a prepared prompt and immediately run the
     // hook again. Consume its one-time notes only on the accepted request.
-    if (delivered) {
+    if (
+      delivered &&
+      (!nativeMessage || event.messages.some(row => !!row && typeof row === 'object' && 'content' in row && row.content === nativeMessage))
+    ) {
+      nativeMessage = undefined
       const confirm = delivered
       delivered = undefined
       await confirm()
     }
-    if (!current(ctx, token) || !revived || !child(ctx)) return
+    if (!current(ctx, token)) return
+    // In the middle of a turn there may be no new prompt hook. This transform
+    // also sees composer predictions. Replay only a fixed public cue.
+    if (roleFor(ctx) === 'main') {
+      // Automatic compaction can release the next request while the
+      // session_compact hook is still reading the archive.
+      if (!cue && installed && gauge.unassisted && !delivered && !turn?.busy) {
+        cue = true
+        gauge.nativeCue = true
+        omp.appendEntry(cueEntry, installed)
+      }
+      if (cue)
+        return {
+          messages: [{ role: 'custom', customType: cueEntry, content: NATIVE_CUE, display: false, timestamp: 0 }, ...event.messages],
+        }
+      return
+    }
+    if (!revived || !child(ctx)) return
     const project = await load(ctx)
     const worker = await modules(ctx, project).context(memory)
     if (!worker || !current(ctx, token)) return
@@ -508,6 +573,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     if (session === identity(ctx) && root !== ctx.cwd) await start(undefined, ctx)
     if (!current(ctx) || role === 'unverified') return
     delivered = undefined
+    nativeMessage = undefined
     const token = generation
     if (roleFor(ctx) === 'main') await turn?.prompt()
     if (!current(ctx, token)) return
@@ -552,7 +618,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     }
     const manual = resume && event.prompt === resume.text ? resume.saved : undefined
     boundary = undefined
-    const told = await atPrompt(courier(ctx, project), { runStarts: true, owner: !manual })
+    const told = await atPrompt(courier(ctx, project), { runStarts: true, owner: !manual, restoring: !!manual })
     if (manual?.prompt) told.notes.push(manual.prompt)
     const id = manual?.waiting ?? told.waiting
     let shiftStart = manual?.start ?? told.start
@@ -571,6 +637,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     await observeStart(project, 'omp', session, shiftStart, { doctrine, files })
     if (!branch.current) return
     const content = told.notes.join('\n\n')
+    if (gauge.offeredRecovery !== undefined && gauge.native && (told.hint || manual?.prompt)) nativeMessage = content
     const customType = id || manual?.cached ? branch.offer(id ?? '', content, manual?.cached) : 'shift'
     delivered = async () => {
       resume = undefined
@@ -638,6 +705,6 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     }
     if (!notes) return nestedResult(courier(ctx, project), result)
     const added = await afterTool(courier(ctx, project), notes, result)
-    if (current(ctx, token) && added.length) return { additionalContext: added.join('\n\n') }
+    if (current(ctx, token) && roleFor(ctx) === 'main' && added.length) return { additionalContext: added.join('\n\n') }
   })
 }

@@ -18,8 +18,8 @@ import { type Project } from '../project/load'
 import { keepRecordsOut, staleLayout } from '../project/privacy'
 import { readRecords, recentShifts } from '../project/store'
 import { checkLetter, checkWork } from '../records/validation'
-import { ACCEPTED, continuePrompt, deliveredFiles, EXCLUDED, resumePrompt, retiredLetter, sinceLetter, waitContext } from '../texts/prompts'
-import { CONTINUING, NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from '../texts/rows'
+import { ACCEPTED, deliveredFiles, EXCLUDED, resumePrompt, retiredLetter, sinceLetter, waitContext } from '../texts/prompts'
+import { NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from '../texts/rows'
 import { BOARD_FORMAT } from '../texts/terms'
 import { type HandedBack, type PendingShift, type Settled, type ShiftInput, type WaitNote } from '../types'
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
@@ -68,7 +68,9 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   }
   const about = renderAbout({ ...shift, result: OUTCOME.pending })
   const files = savedFiles(work, letter, project.settingsText)
-  const previous = entries.toReversed().find(e => e.state === 'complete' && readAbout(e.about).session === call.sessionId)
+  const previous = entries
+    .toReversed()
+    .find(e => e.state === 'complete' && readAbout(e.about).after !== 'native' && readAbout(e.about).session === call.sessionId)
   const acceptedShift = await archiveCall<string | { id: string; initial: string }>(project, {
     action: 'begin',
     withIdentity: true,
@@ -84,7 +86,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   if (!shift.dir) return { deny: 'Nothing changed in the records since the last shift. Record progress before shifting.' }
   const earlier = entries.find(e => e.id === shift.dir)
   if (earlier) shift.at = Date.parse(frontmatter(earlier.about).get('at') ?? '')
-  const accepted = ACCEPTED(shift.dir, input.after)
+  const accepted = ACCEPTED(shift.dir)
 
   return { shift, result: kept.excluded === null ? accepted : `${EXCLUDED(kept.excluded)}\n\n${accepted}` }
 }
@@ -134,8 +136,7 @@ export async function resumeShift(
   return { text: 'No shifts in this project yet.' }
 }
 
-// The records, the last shifts and the documents' remarks as they are now, for the message after a shift. A harness
-// that carries the message into the replacement history reads them before the let-go, not after it.
+// Prepare the current records, previous shifts and document notes for recovery.
 export async function handBack(project: Project, dir: string, actor?: string, preview = true): Promise<HandedBack> {
   return {
     work: await readRecords(project),
@@ -197,15 +198,13 @@ async function recordFailure(
 
 export type LetGo = {
   shift: PendingShift
-  carried?: boolean | undefined
   parkWait?(note: WaitNote): Promise<void>
   before: number | undefined
   after: number | undefined
 }
 
-// After the let-go: save the outcome, then continue or wait, as the agent asked. `back` is what
-// the message hands back, read before the let-go when the harness carries it into the replacement history.
-export async function settleShift(project: Project, letGo: LetGo, back?: HandedBack): Promise<Settled> {
+// An explicit shift waits for the next owner message.
+export async function settleShift(project: Project, letGo: LetGo): Promise<Settled> {
   const { shift, before, after } = letGo
   const shrank = `${before === undefined ? '?' : formatK(before)} → ${after === undefined ? '?' : formatK(after)}`
   const outcome = (result: string) => {
@@ -215,22 +214,15 @@ export async function settleShift(project: Project, letGo: LetGo, back?: HandedB
       id: shift.dir,
       state: 'complete',
       session: project.deliveryKey ?? shift.sessionId,
-      wait: !letGo.carried,
+      wait: true,
       about,
       ...retention(project),
     })
   }
-  const handed = back ?? (await handBack(project, shift.dir, shift.sessionId))
+  const handed = await handBack(project, shift.dir, shift.sessionId)
   const name = basename(shift.dir)
 
   const files = deliveredFiles(handed.work)
-  if (shift.after === 'continue') {
-    await outcome(OUTCOME.continuing(shrank))
-    const prompt = continuePrompt(shift.letter, handed)
-
-    return { after: 'continue', prompt, note: { context: prompt, dir: shift.dir, files }, row: CONTINUING(name, shrank, shift.dir) }
-  }
-
   const note = { context: waitContext(shift.letter, handed), dir: shift.dir, files }
   // Publish the waiting outcome only once a harness with durable thread history has parked the letter.
   await letGo.parkWait?.(note)

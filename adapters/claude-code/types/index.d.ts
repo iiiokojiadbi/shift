@@ -1,5 +1,5 @@
 // The contract must be self-contained: ShiftAfter, Gauge, PendingShift, Looks, WaitNote and LoopState mirror the core's types of the same name.
-export type ShiftAfter = 'continue' | 'wait'
+export type ShiftAfter = 'wait'
 export type ShiftReview = 'updated' | 'no_changes_needed'
 export type Gauge = {
   base: number | null
@@ -9,6 +9,8 @@ export type Gauge = {
   offeredHint?: { id: number; milestone?: 'soft' | 'final' }
   offeredProgress?: number
   offeredRecovery?: number
+  native?: { id: string; root: string; session: string; delivery: string; revision: string }
+  nativeCue?: boolean
   unassisted: boolean
   growth: Record<string, number>
   whole: boolean
@@ -68,12 +70,6 @@ export type WaitNote = {
   dir: string
   files: string[]
   held?: readonly { text: string; attachments?: readonly unknown[] }[]
-}
-
-// The fills observed by the compact hook before appending the letter.
-export type LetGoDone = {
-  tokensBefore?: number
-  tokensAfter?: number
 }
 
 // The shift loop's state, as the core's LoopState: one atom, so a change of it is one update.
@@ -209,9 +205,7 @@ declare module 'claude-code' {
       looks: Looks
       // The shift's message while its let-go runs and the instructions its /compact was asked with, for the compact
       // hook to recognize that compaction and append the message; null when no shift is letting go.
-      carry: { text: string; instructions: string } | null
       // What that compaction gave back, before the message was appended: the let-go settles the shift from it.
-      letGoDone: LetGoDone | null
     }
   }
 }

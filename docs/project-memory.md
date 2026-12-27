@@ -89,7 +89,9 @@ Previously imported documents retain their recorded archive and public pin behav
 
 ## Saved shifts
 
-After saving the letter, call `shift(after="wait", review="updated")` if you changed reviewed material and need user input. See [the shift loop](concept.md#the-loop) for the other cases. The tool reads the current working letter automatically. A missing or invalid working letter stops the shift.
+On confirmed automatic replacement, a valid private working letter can become a completed snapshot marked `after: native`. An unchanged letter revision does not generate repeated entries. Shift never creates a wait for this snapshot. It offers the matching letter only to its own main session and branch, with the current board. A changed board, later letter or competing wait can prevent automatic delivery. Check current records with `shift_read`. Use an explicit restore to inspect a saved snapshot.
+
+For a [user-requested shift](concept.md#the-loop), the agent prepares, reviews the records and saves the letter. It submits `shift(after="wait", review="updated")` if it changed reviewed material, or `review="no_changes_needed"` otherwise. A missing or invalid letter stops this request.
 
 The opening paragraph of “Where I am” supplies the history description. In two or three sentences (up to 400 characters), give the task, result and key decision. Put transient details such as running processes in later paragraphs and the next action in “Next”. Treat prior descriptions and letters as history when restoring a shift. Following paragraphs and block elements stay in the full letter. A restore includes the current opening once in that letter and preceding history according to the project settings.
 

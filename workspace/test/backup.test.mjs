@@ -174,6 +174,34 @@ test('failed Git keeps intermediate edits, automatic recovery is idempotent and 
   assert.match(git(shared, 'ls-tree', '-r', branch), /ideas\/2.json/)
 })
 
+test('native history restores an opted-in letter without making it a wait', async () => {
+  const { root, dir, parent } = await setup()
+  const request = call(root)
+  const session = 'main'
+  const letter = 'Native history fixture'
+  const records = await request({ action: 'working-write', session, changes: { letter: { text: letter, revision: '' } } })
+  const expected = Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.revision]))
+  const id = await request({
+    action: 'native-shift',
+    session,
+    delivery: session,
+    file: 'letter',
+    key: 'first-boundary',
+    expected,
+    about: '---\nafter: native\nresult: shifted by the host\n---',
+    files: { board, letter },
+    limit: 10,
+  })
+  assert.ok(id)
+  await enable(dir, { history: true, letters: true })
+  const target = join(parent, 'restored')
+  await restore(info(dir).repository, target)
+  const saved = await call(target)({ action: 'read', id })
+  assert.equal(saved.files.letter, letter)
+  assert.equal(await call(target)({ action: 'waiting', session }), '')
+  assert.equal(await call(target)({ action: 'letter-state', session }), 'unknown')
+})
+
 test('saved shifts and private letters require individual opt-ins and restore never rearms waiting', async () => {
   const { root, dir, parent } = await setup()
   const request = call(root)

@@ -118,21 +118,20 @@ test('built-in rules are first, read-only, role-specific and independent of the 
   assert.doesNotMatch(JSON.stringify(profiles), /Project choice/)
   await content.getByRole('button', { name: 'Исходный текст' }).click()
   const raw = content.locator('pre')
-  assert.equal(await raw.textContent(), profiles.main[3])
+  assert.equal(await raw.textContent(), profiles.main[2])
   assert.equal(await content.locator('[data-decision-editor],[name=record],[contenteditable=true]').count(), 0)
   assert.equal(await content.getByRole('button', { name: 'Сохранить' }).count(), 0)
   const tabs = content.locator('[data-slot=segmented-control-item]')
   const select = content.locator('[data-slot=select-trigger]')
   assert.equal(await select.isVisible(), false)
   for (const [label, text] of [
-    ['Main · уровень 1', profiles.main[1]],
-    ['Main · уровень 2', profiles.main[2]],
-    ['Main · уровень 3', profiles.main[3]],
+    ['Основной · Full', profiles.main[1]],
+    ['Основной · Full + Exp', profiles.main[2]],
     ['Worker · чтение', profiles.worker.read],
     ['Worker · правка знаний', profiles.worker.edit],
     ['Worker · без инструментов', profiles.worker.context],
   ]) {
-    await tabs.filter({ hasText: label }).click()
+    await tabs.getByText(label, { exact: true }).click()
     assert.equal(await raw.textContent(), text)
   }
   await page.setViewportSize({ width: 320, height: 680 })

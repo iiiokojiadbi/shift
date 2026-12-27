@@ -37,7 +37,7 @@ Choose your host. All hosts use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newe
 
 ### Codex
 
-**Level 1** with the embedded server. **Level 3** when the terminal and plugin share the same App Server. Run `codex app-server daemon start`, then reopen `codex` without options that force embedded mode. Ask the agent to check `shift_status` to confirm the level.
+**Full** with the embedded server. **Full + Exp** when the terminal and plugin share the same App Server. Run `codex app-server daemon start`, then reopen `codex` without options that force embedded mode. Ask the agent to check `shift_status` to confirm the level.
 
 ```sh
 codex plugin marketplace add iiiokojiadbi/agent-plugins
@@ -48,7 +48,7 @@ Reopen Codex and review the hooks in `/hooks`. See [catalog migration and update
 
 ### Claude Code
 
-**Level 3 · Full support.**
+**Full + Exp.**
 
 ```sh
 claude plugin marketplace add iiiokojiadbi/agent-plugins
@@ -59,7 +59,7 @@ A [named terminal worker](docs/workflow.md#named-terminal-workers) can use share
 
 ### pi
 
-**Level 3 · Full support.**
+**Full + Exp.**
 
 ```sh
 pi install npm:@iiiokojiadbi/shift
@@ -67,7 +67,7 @@ pi install npm:@iiiokojiadbi/shift
 
 ### Oh My Pi (OMP)
 
-**Level 3 · Full support** in the main terminal (tested with OMP 19.6.1). If you send a message during a shift, it takes priority over automatic continuation. Unsent drafts stay in the editor. See [OMP support levels](docs/adapter-omp.md#oh-my-pi-omp).
+**Full + Exp** in the main terminal. OMP manages background summaries, queued input and unsent drafts. See [OMP support levels](docs/adapter-omp.md#oh-my-pi-omp).
 
 ```sh
 omp install @iiiokojiadbi/shift
@@ -75,7 +75,7 @@ omp install @iiiokojiadbi/shift
 
 ### opencode
 
-**Level 3 · Full support.**
+**Full + Exp.**
 
 ```sh
 opencode plugin add @iiiokojiadbi/shift
@@ -96,15 +96,14 @@ If the agent [links a note to the code it describes](docs/source-checks.md#check
 
 ## Support levels
 
-The level depends on the host and how you start it. It describes what the main agent can do.
+The host decides when to replace history and whether the next turn runs. Shift helps the main agent keep its place. Check `shift_status` to see which actions are available.
 
 | Level | What the agent can do |
 |---|---|
-| **1 · Project knowledge** | Use and update project knowledge, decisions, the board and the working letter. Receive context reminders. The host controls compaction. |
-| **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
-| **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
+| **Full** | Keep project knowledge, decisions, the board and a private letter up to date. After a confirmed history replacement, recover the letter or a reminder to check current records. |
+| **Full + Exp** | Full plus an explicit shift on your request. The agent saves its work, requests a fresh history and waits for your next message. |
 
-To try a shift at level 3, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
+To try a shift with Full + Exp, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
 
 Shift supports interactive terminals (TUIs). The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).
 

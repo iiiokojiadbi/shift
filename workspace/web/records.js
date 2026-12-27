@@ -131,6 +131,7 @@ function shiftSummary(row, detail = false) {
   const info = () =>
     [
       !detail && description && row.id,
+      meta.get('after') === 'native' && t('nativeShift'),
       at && Number.isFinite(Date.parse(at)) && date(at),
       tokens && tokens !== 'unknown' && t('shiftTokens', { tokens }),
       detail && meta.get('session'),
@@ -261,6 +262,12 @@ export function renderShift(content, snap, open, reader, discard, shiftCleanup) 
   const { start } = snap
   const views = snapshotReaders(content, reader, [start?.glossaryPath ?? GLOSSARY])
   content.append(shiftSummary(snap, true))
+  if (frontmatter(snap.about).get('after') === 'native') {
+    content.append(el('h2', () => t('nativeLetter')))
+    if (snap.letter) views.append(NAMES.letter, snap.letter, { openCase: open, caseIds: snap.caseIds })
+    else content.append(el('p', () => t('missingNativeLetter')))
+    return views.dispose
+  }
   content.append(
     el(
       'small',

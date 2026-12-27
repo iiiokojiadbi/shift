@@ -37,7 +37,7 @@ codex plugin add shift@shift
 
 Check the installed version with `codex plugin list -m shift --json`, then reopen Codex and review changed hooks in `/hooks`. Updating the global `sft` CLI is separate.
 
-With trusted hooks the agent can use and update project knowledge at level 1, even when no shared App Server owns the current thread. For level 3, run `codex app-server daemon start` and reopen `codex`. Options such as `--no-daemon`, `--profile` and `--strict-config` can force embedded mode. Check the terminal startup warning and ask the agent to confirm the level with `shift_status`. A running daemon alone cannot control an embedded thread.
+With trusted hooks the agent can use and update project knowledge in Full, even when no shared App Server owns the current thread. For Full + Exp, run `codex app-server daemon start` and reopen `codex`. Options such as `--no-daemon`, `--profile` and `--strict-config` can force embedded mode. Check the terminal startup warning and ask the agent to confirm the level with `shift_status`. A running daemon alone cannot control an embedded thread.
 
 ### Claude Code
 
@@ -62,7 +62,7 @@ Update with `pi update npm:@iiiokojiadbi/shift`.
 omp install @iiiokojiadbi/shift
 ```
 
-Reopen the terminal and ask the agent for `shift_status` in a started project. The main terminal should report level 3 with OMP 19.6.1 and a package with `omp.ts` registered as its OMP extension. Earlier Shift packages may offer only memory or load the pi extension. See [OMP capabilities](adapter-omp.md#oh-my-pi-omp).
+Reopen the terminal and ask the agent for `shift_status` in a started project. The main terminal should report Full + Exp with OMP 19.6.1 and a package with `omp.ts` registered as its OMP extension. Earlier Shift packages may offer only memory or load the pi extension. See [OMP capabilities](adapter-omp.md#oh-my-pi-omp).
 
 ### opencode
 
