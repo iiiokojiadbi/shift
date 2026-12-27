@@ -12,7 +12,7 @@ import {
   mapCheckpoint,
   runEnded,
 } from '../src/context/delivery'
-import type { GaugeKeeper } from '../src/context/hint'
+import { type GaugeKeeper, letGoGauge } from '../src/context/hint'
 import { currentMap, initialMap } from '../src/context/map-observer'
 import { readWorkerContext, sessionFiles, sessionSnapshot } from '../src/context/session'
 import { sizeReport } from '../src/context/sizes'
@@ -331,7 +331,21 @@ test('a hint goes last in a tool result, in its own tag, and is told to the user
   expect(rows.at(-1)).toStartWith('to the agent — Shift hint: ')
 })
 
-test("with the prompt: someone else's change and a hint, the waiting letter last for the user, told once it went", async () => {
+test.each(['prompt', 'tool'])('after automatic compaction the %s points to the board record once', async via => {
+  const { courier, kept } = await setUp()
+  kept.gauge = letGoGauge(true)
+  const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
+  const tool = async () => afterTool(courier, await beforeTool(courier), TOOL)
+  const input = via === 'prompt' ? await prompt() : undefined
+  const text = (input?.notes ?? (await tool())).join('\n')
+  expect(text).toContain('shift_read(name="board")')
+  expect(text).not.toContain('.shift/board')
+  await input?.delivered()
+  expect(await tool()).toEqual([])
+  expect((await prompt()).hint).toBeUndefined()
+})
+
+test('a waiting letter follows the change notice and takes priority over the recovery hint', async () => {
   const { courier, kept, rows, put } = await setUp()
   await atPrompt(courier, { runStarts: true, owner: false })
   kept.loop = { ...kept.loop, note: { context: '<letter/>', dir: 's-0000000000000001', files: ['board'] } }
@@ -342,7 +356,9 @@ test("with the prompt: someone else's change and a hint, the waiting letter last
   const queued = await atPrompt(courier, { runStarts: false, owner: false })
   expect(queued.notes).toEqual([])
 
+  kept.gauge = letGoGauge(true)
   const told = await atPrompt(courier, { runStarts: true, owner: true })
+  expect(told.hint).toBeUndefined()
   expect(told.notes).toHaveLength(2)
   expect(told.notes[0]).toContain('`decisions` changed outside your tools')
   expect(told.notes[1]).toBe('<letter/>')
@@ -351,6 +367,7 @@ test("with the prompt: someone else's change and a hint, the waiting letter last
   expect(rows[0]).toStartWith('to the agent — `decisions`')
   expect(rows[1]).toStartWith('went with your message: board')
   expect(kept.loop.note).toBeNull()
+  expect((await atPrompt(courier, { runStarts: true, owner: true })).hint).toBeUndefined()
 })
 
 test('tools started together tell an outside change once', async () => {

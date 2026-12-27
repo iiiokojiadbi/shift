@@ -59,6 +59,8 @@ export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'dir'>): 
   ].join('\n')
 }
 
+export const UNASSISTED_HINT = `The harness let the history go by itself, without your shift. Before going on, read the board with ${READ_TOOL}(name="board"). If resuming a case, read its current card with sft case show ID --json.`
+
 // Added to an automatic compaction the agent did not ask for.
 export function unassistedInstructions(): string {
   return `The agent did not shift before this point. A working letter may exist. Use shift_read(name="board") for the board and shift_read(name="decisions") for the user rules. Keep the overall goal and how it evolved, open tasks with their status, decisions with their reasons, exact paths, commands, error texts and values. End with a short "Where to continue" section.`

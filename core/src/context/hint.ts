@@ -1,7 +1,6 @@
-import { BOARD } from '../layout'
 import { formatK } from '../markdown'
 import type { Settings } from '../project/settings'
-import { checklist } from '../texts/prompts'
+import { checklist, UNASSISTED_HINT } from '../texts/prompts'
 import type { Gauge, HintTargets, Reading } from '../types'
 
 // A stretch needs enough new work to justify the cost of a voluntary shift.
@@ -225,8 +224,6 @@ export function renderStatus(current: Gauge, { level, tokens, window, threshold,
 
   return lines.join('\n')
 }
-
-export const UNASSISTED_HINT = `The harness let the history go by itself, without your shift. Before going on, read the board \`${BOARD}\`. If resuming a case, read its current card with sft case show ID --json.`
 
 // The gauge as an adapter keeps it, and what only the harness knows; how it is kept is the core's. A fresh process
 // (a restart, a reload, a resumed session) starts with none of the stretch counted and restores it once.
