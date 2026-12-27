@@ -2,6 +2,18 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.93.0
+
+### Added
+
+- A new main chat can report an [unfinished shift](docs/project-memory.md#restore-a-waiting-letter) on the first user message. The notice shows the ID and status without opening the letter. A waiting letter takes priority. Workers and Sub receive no recovery notices.
+
+### Fixed
+
+- [Verified Codex terminal workers](docs/adapter-codex.md#installed-hooks-and-the-active-thread) can read edit revisions and save shared records through MCP when the hooks grant edit access. Sub and built-in child sessions remain read-only.
+- [OMP](docs/adapter-omp.md#roles-and-tool-access) remembers the first input across compaction and restart. Opening a chat with `/unshift` also counts, so the next message skips the startup notice.
+- [OpenCode](docs/adapter-opencode.md#prompt-admission-and-reminders) reserves the recovery notice for one queued message. If that message is cancelled or the notice is stripped, another input can carry it.
+
 ## 0.92.0
 
 ### Upgrade note
