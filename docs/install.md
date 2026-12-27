@@ -46,7 +46,9 @@ claude plugin marketplace add iiiokojiadbi/agent-plugins
 claude plugin install shift@iiiokojiadbi
 ```
 
-For an existing installation, run `claude plugin marketplace update iiiokojiadbi` and `claude plugin update shift@iiiokojiadbi`. Restart the session after installing or updating.
+For an existing installation, run `claude plugin marketplace update iiiokojiadbi` and `claude plugin update shift@iiiokojiadbi`. Restart the client after installing or updating.
+
+**When crossing 0.91.0, start a new chat.** In version 2.1.341, resuming a conversation from Shift 0.90.0 kept the earlier system instructions and tool definitions even after the catalog showed the new version. In a new chat, ask the agent to check `shift_status` and read the board. Use [`/unshift`](workflow.md#start-in-a-project) if you want to restore a saved letter. You can keep the project records and the old conversation.
 
 ### pi
 
@@ -80,7 +82,7 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 
 **Choose which chat to open after updating.** Check the [release notes](../CHANGELOG.md) for every version you cross. Finish any pending shift and confirm that its letter arrived before closing the client.
 
-- **Coming from 0.90.0.** Keep your existing schema 4 project and saved letters. Update all clients and restart them. Remove any custom rule that calls `shift` on a reminder or passes `after="continue"`. Ask the main agent to check `shift_status` and `shift_guide()` on resume. A reminder now means save progress and keep working. Only request an explicit [shift and wait](workflow.md#start-in-a-project) when you want the agent to stop after replacing history.
+- **Coming from 0.90.0.** Keep your existing schema 4 project and saved letters. Update all clients and restart them. Remove any custom rule that calls `shift` on a reminder or passes `after="continue"`. For [Claude Code](#claude-code), start a new chat. In the other clients, resume a compatible chat. Ask the main agent to check `shift_status` and `shift_guide()`. A reminder now means save progress and keep working. Only request an explicit [shift and wait](workflow.md#start-in-a-project) when you want the agent to stop after replacing history.
 - **Compatible update.** If the project's settings and records still work and no upgrade step requires a fresh history, reopen the updated client and resume the same chat. Check `shift_status` and read a familiar record. Earlier messages keep the instructions delivered at the time. Use `shift_guide()` for the current rules.
 - **Incompatible transition.** When moving from settings schema 3 to 4, complete the conversion below, update all clients and start a new chat in each. A restart that automatically resumes the old chat keeps its earlier instructions and record names. In the new chat, check the map and board before continuing. Keep the old chat for reference.
 

@@ -6,7 +6,7 @@ The adapters share the project's version number. Newest first.
 
 ### Upgrade note
 
-- Finish pending shifts with your current client and confirm that the letter arrived. [Update and restart the clients](docs/install.md#upgrade-an-existing-project). Existing schema 4 projects need no conversion. Remove custom instructions that call `shift` on a reminder or pass `after="continue"`. On resume, ask the agent to check `shift_status` and `shift_guide()`.
+- Finish pending shifts with your current client and confirm that the letter arrived. [Update and restart the clients](docs/install.md#upgrade-an-existing-project). Existing schema 4 projects need no conversion. In [Claude Code](docs/install.md#claude-code), start a new chat so the client uses the new instructions and tool definitions. Remove custom instructions that call `shift` on a reminder or pass `after="continue"`. In the updated client, ask the agent to check `shift_status` and `shift_guide()`.
 
 ### Changed
 
@@ -19,7 +19,7 @@ The adapters share the project's version number. Newest first.
 
 ### Fixed
 
-- Resuming a session after an upgrade refreshes incompatible shift instructions. `shift_status` reports the active mode even before the first context reading.
+- Shift refreshes incompatible cached instructions when the client lets the plugin rebuild the session block. `shift_status` reports the active mode even before the first context reading.
 - [Delivery after a restart](docs/adapter-codex.md#replacement-and-delivery-receipts) accounts for a changed transcript. The source launcher supplies a waiting letter before a queued submission starts.
 
 ## 0.90.0

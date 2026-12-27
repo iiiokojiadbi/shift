@@ -47,7 +47,7 @@ codex plugin add shift@shift
 
 ### Claude Code
 
-**Full + Exp.**
+**Full + Exp.** Если переходите с версии 0.90.0 или более ранней, [после обновления начните новый чат](docs/install.md#claude-code). При возобновлении старого чата клиент может сохранить прежние инструкции и параметры инструментов.
 
 ```sh
 claude plugin marketplace add iiiokojiadbi/agent-plugins

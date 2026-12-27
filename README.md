@@ -48,7 +48,7 @@ Reopen Codex and review the hooks in `/hooks`. See [catalog migration and update
 
 ### Claude Code
 
-**Full + Exp.**
+**Full + Exp.** When upgrading from 0.90.0 or earlier, [start a new chat after the update](docs/install.md#claude-code). A resumed chat can keep the previous tool definitions.
 
 ```sh
 claude plugin marketplace add iiiokojiadbi/agent-plugins
