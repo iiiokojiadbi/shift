@@ -39,6 +39,7 @@ function host(
   kind: 'main' | 'sub' = 'main',
   sendUserMessage?: OmpPort['sendUserMessage'],
   settings?: typeof loadTodoSettings,
+  markers?: Parameters<typeof shift>[2],
 ) {
   const entries: Entry[] = []
   const notices: string[] = []
@@ -82,6 +83,7 @@ function host(
       },
     },
     settings,
+    markers,
   )
   const emit = (name: string, event: unknown = {}) => handlers.get(name)!(event, ctx)
   const prepare = async (prompt = '') =>
@@ -1140,6 +1142,54 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
     delete process.env.HC_PARENT
     delete process.env.SHIFT_PROFILE
   }
+})
+
+test('OMP reserves time for the letter before background preparation without changing the actual limit', async () => {
+  const window = 262144
+  const threshold = 222822
+  let tokens = 150000
+  let hints: number | null = 194970
+  let reported = threshold
+  let calls = 0
+  const h = host(await project('Preparation'), 'tui', 'main', undefined, undefined, async (_ctx, size) => {
+    calls++
+    if (hints === -1) throw Error('Unavailable')
+    return { thresholdPercent: (100 * reported) / size, speculationPercent: hints === null ? null : (100 * hints) / size }
+  })
+  Object.assign(h.ctx, {
+    model: { provider: 'probe', id: 'model' },
+    getContextUsage: () => ({ tokens, contextWindow: window }),
+    getContextBreakdown: async () => ({ contextWindow: window, thresholdTokens: threshold }),
+  })
+  const status = async () => JSON.stringify(await h.execute('shift_status'))
+  await h.emit('session_start')
+  await h.prompt()
+  expect(await status()).toContain('final at 187K')
+  expect(calls).toBe(0)
+  h.ctx.compact = async () => {}
+  await h.emit('session_start')
+  await h.prompt()
+  for (hints of [null, 0, -1, threshold, NaN, window + 1]) {
+    const text = await status()
+    expect(text).toContain('at 223K')
+    expect(text).toContain('final at 187K')
+  }
+  hints = 194970
+  reported = threshold - 50
+  expect(await status()).toContain('final at 187K')
+  reported = threshold
+  const text = await status()
+  expect(text).toContain('at 223K')
+  expect(text).toContain('final at 164K')
+  tokens = 163774
+  expect(await h.note()).not.toContain('Shift now.')
+  tokens++
+  const reminder = await h.note()
+  expect(reminder).toContain('164K of 223K used')
+  expect(reminder).toContain('Shift now.')
+  await h.emit('context', { messages: [] })
+  tokens = 195000
+  expect(await h.note()).not.toContain('Shift now.')
 })
 
 test('OMP takes the active boundary once per turn and refreshes for status and model changes', async () => {

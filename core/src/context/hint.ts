@@ -15,8 +15,12 @@ export function finalAt(limit: number): number {
   return Math.round(limit * 0.84)
 }
 
+export function defaultHintTargets(limit: number, finalLimit = limit): HintTargets {
+  return { soft: Math.round(limit * 0.6), final: finalAt(finalLimit) }
+}
+
 function hintTargets(limit: number, overrides?: HintTargets, softHints = true): HintTargets {
-  const targets = overrides ?? { soft: Math.round(limit * 0.6), final: finalAt(limit) }
+  const targets = overrides ?? defaultHintTargets(limit)
   return softHints ? targets : { ...targets, soft: null }
 }
 

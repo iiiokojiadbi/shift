@@ -1,5 +1,6 @@
 // OMP rebinds the extension to each native agent. Keep the host contract small
 // so the shared package needs neither pi runtime to load the other one's entry.
+import { normalize } from 'node:path'
 import {
   acknowledgeWorkerWrite,
   acknowledgeWrite,
@@ -8,6 +9,7 @@ import {
   beforeTool,
   checkpointChanged,
   type Courier,
+  defaultHintTargets,
   FRESH_GAUGE,
   FRESH_LOOKS,
   type Gauge,
@@ -82,7 +84,20 @@ const child = (ctx: Context) => ctx.agent.kind === 'sub'
 // The host initializes native task agents in print mode, even in a TUI.
 const supported = (ctx: Context) => ctx.mode === 'tui' || child(ctx)
 
-export default function shift(omp: OmpPort, todoSettings = loadTodoSettings) {
+type Boundaries = { thresholdPercent: number; speculationPercent: number | null }
+
+// Use the same optional markers as OMP's context gauge. Only the active
+// extension scope can identify the right session in a shared directory.
+async function sessionBoundaries(ctx: Context, window: number): Promise<Boundaries | undefined> {
+  const host = '@oh-my-pi/pi-coding-agent/'
+  const { findScopedSettings } = await import(host + 'config/settings')
+  const scope = findScopedSettings('')
+  if (!scope || !ctx.cwd || scope.getCwd() !== normalize(ctx.cwd)) return
+  const { getSessionCompactionBoundaries } = await import(host + 'session/context-usage-runtime')
+  return getSessionCompactionBoundaries(scope, window, ctx.model)
+}
+
+export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, markers = sessionBoundaries) {
   let role: ShiftRole = 'unverified'
   let session = ''
   let root = ''
@@ -112,20 +127,28 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings) {
     root === (ctx.sessionManager.getCwd?.() ?? ctx.cwd)
   const roleFor = (ctx: Context) => (role === 'main' && child(ctx) ? 'worker' : role)
   // The breakdown can traverse the whole history. Share one request inside a turn, even for parallel tools.
-  let boundary: { model: string; window: number; value: Promise<number | undefined> } | undefined
+  let boundary: { model: string; window: number; value: Promise<{ threshold?: number; preparation?: number }> } | undefined
   const modelKey = (ctx: Context) => JSON.stringify([ctx.model?.provider, ctx.model?.id])
   function requestBoundary(ctx: Context, window: number) {
     if (!ctx.getContextBreakdown || !(window > 0)) return undefined
     const model = modelKey(ctx)
     if (boundary?.model === model && boundary.window === window) return boundary
     const value = (async () => {
+      let threshold: number | undefined
       try {
         const usage = await ctx.getContextBreakdown?.()
-        if (usage?.contextWindow === window) return measuredThreshold(window, usage.thresholdTokens)
+        if (usage?.contextWindow === window) threshold = measuredThreshold(window, usage.thresholdTokens)
+        if (threshold && level !== 1 && ctx.model) {
+          const bounds = await markers(ctx, window)
+          if (bounds?.speculationPercent != null && Math.round((window * bounds.thresholdPercent) / 100) === threshold) {
+            const preparation = Math.round((window * bounds.speculationPercent) / 100)
+            if (preparation > 0 && preparation < threshold) return { threshold, preparation }
+          }
+        }
       } catch {
-        // The breakdown is optional. The usage window still supports reminders.
+        // A missing marker must not discard a confirmed automatic threshold.
       }
-      return undefined
+      return { threshold }
     })()
     boundary = { model, window, value }
     return boundary
@@ -355,7 +378,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings) {
         reading: async () => {
           let usage = ctx.getContextUsage()
           const request = requestBoundary(ctx, usage?.contextWindow ?? 0)
-          const threshold = request && (await request.value)
+          const { threshold, preparation } = (await request?.value) ?? {}
           if (request) {
             usage = ctx.getContextUsage()
             if (request !== boundary || request.model !== modelKey(ctx) || request.window !== usage?.contextWindow)
@@ -367,6 +390,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings) {
             tokens: usage?.tokens,
             window: usage?.contextWindow ?? 0,
             threshold,
+            ...(threshold && preparation && { hintTargets: defaultHintTargets(threshold, preparation) }),
           }
         },
       },

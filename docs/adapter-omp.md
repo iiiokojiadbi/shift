@@ -14,6 +14,8 @@ Shift opts out of automatic strict mode for OMP tools so unused arguments can be
 
 Use `ctx.getContextUsage()` for fill and window. In 19.8.6 the TUI also supplies `thresholdTokens` through `ctx.getContextBreakdown()`. Accept a positive threshold within the matching window. An absent method or threshold leaves the [automatic threshold unknown](hints.md#the-rule). Share one breakdown across tools in a turn, including concurrent tools. Refresh it on a new prompt, a model or window change, a session or history reset and a status request.
 
+At levels 2 and 3, OMP can start preparing a summary before automatic replacement. A manual shift can discard that work. When the active session reports a background start marker through `getSessionCompactionBoundaries` and its threshold matches the breakdown, Shift aims the final reminder at 84% of that earlier marker. For example, with a 223K automatic threshold and preparation starting at 195K, the reminder moves from 187K to 164K. The displayed limit and the soft target still use the automatic threshold. Without a matching marker the usual targets apply. A large tool result or a long preparation can still cross both boundaries.
+
 ## Roles and tool access
 
 At startup `ompAccess` reads the host profile and [named worker mapping](workflow.md#named-omp-workers) together. It matches `ctx.agent.name` for a standalone terminal. A mapped name selects worker context before the main loop opens. Only `worker` in `auto` enables shared edits. A native task identified by `ctx.agent.kind` stays read-only regardless of its name. The session marker preserves the restriction across branches. Each launch resolves edit permission anew.
