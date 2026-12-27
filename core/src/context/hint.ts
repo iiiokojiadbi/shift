@@ -17,13 +17,22 @@ function reminderLimit({ threshold, window, inputBudget }: Reading): number {
   return measuredThreshold(window, inputBudget) ?? window
 }
 
+const SAVE_MARGIN = 0.08
+
+function windowTarget(window: number) {
+  const reserve = Math.min(window * 0.2, Math.max(48_000, window * SAVE_MARGIN))
+  return Math.max(1, Math.round(window - reserve))
+}
+
 function saveTarget(reading: Reading) {
-  const limit = reminderLimit(reading)
-  // Leave 8% for larger contexts and 48K for typical windows. Never spend
-  // more than a fifth of a small context on the reminder.
-  const reserve = Math.min(limit * 0.2, Math.max(48_000, limit * 0.08))
-  const marker = reading.threshold && measuredThreshold(limit, reading.preparation)
-  return marker && marker < limit ? marker : Math.max(1, Math.round(limit - reserve))
+  const { window, threshold, preparation } = reading
+  if (!threshold) return windowTarget(reminderLimit(reading))
+  const marker = measuredThreshold(threshold, preparation)
+  if (marker && marker < threshold) return marker
+
+  // The host already reserved space. Apply the 48K margin only to the full window.
+  const beforeCompaction = Math.max(1, Math.round(threshold * (1 - SAVE_MARGIN)))
+  return Math.min(beforeCompaction, windowTarget(window))
 }
 
 function start(gauge: Gauge, reading: Reading): Gauge {

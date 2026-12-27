@@ -65,8 +65,16 @@ test('one target scales with the input budget, with no second deduction of the h
     [128_000, null, undefined, undefined, 102_400],
     [1_000_000, 690_000, undefined, undefined, 634_800],
     [262_144, 222_822, 229_376, 194_970, 194_970],
-    [262_144, 222_822, 229_376, 222_822, 178_258],
-    [262_144, 222_822, 229_376, undefined, 178_258],
+    [262_144, 222_822, 229_376, 210_000, 210_000],
+    [262_144, 222_822, 229_376, 222_822, 204_996],
+    [262_144, 222_822, 229_376, undefined, 204_996],
+    [262_144, 222_822, 180_000, undefined, 204_996],
+    [262_144, 250_000, undefined, undefined, 214_144],
+    [262_144, undefined, 229_376, undefined, 183_501],
+    [262_144, undefined, 222_822, 194_970, 178_258],
+    [262_144, null, 229_376, 194_970, 214_144],
+    [200_000, 160_000, undefined, undefined, 147_200],
+    [200_000, 184_000, undefined, undefined, 160_000],
     [1_000_000, undefined, 900_000, 999_999, 828_000],
     [1_000_000, 900_000, 800_000, undefined, 828_000],
     [1_000_000, null, 800_000, undefined, 920_000],
@@ -85,7 +93,7 @@ test('one target scales with the input budget, with no second deduction of the h
 })
 
 test('a restart uses delivery evidence rather than the threshold of the new client', async () => {
-  const early = keeper({ tokens: 150_000, window: 200_000, threshold: 184_000 }, {}, 20_000)
+  const early = keeper({ tokens: 150_000, window: 200_000, threshold: 160_000 }, {}, 20_000)
   early.kept.gauge = FRESH_GAUGE
   expect(await gaugeStatus(early.port)).toContain('Save reminder due at 147K')
   const text = await takeHint(early.port)
@@ -109,20 +117,32 @@ test('a smaller limit cannot turn an earlier low start into a high start', async
   const reading = { tokens: 150_000, window: 200_000, threshold: 192_000 }
   const { port, kept } = keeper(reading)
   expect(await takeHint(port)).toBeNull()
-  expect(await gaugeStatus(port)).toContain('Save reminder at 154K')
+  expect(await gaugeStatus(port)).toContain('Save reminder at 160K')
   reading.tokens = 155_000
-  reading.threshold = 184_000
+  reading.threshold = 160_000
   expect(await gaugeStatus(port)).toContain('Save reminder due at 147K')
-  expect(await takeHint(port)).toContain('155K of 184K used')
+  expect(await takeHint(port)).toContain('155K of 160K used')
   expect(await takeHint(port)).toBeNull()
   reading.tokens = 150_000
   expect(await takeHint(port)).toBeNull()
   expect(kept.gauge?.hinted).toBeNull()
-  expect(await gaugeStatus(port)).toContain('Save reminder at 159K')
-  reading.tokens = 159_199
+  expect(await gaugeStatus(port)).toContain('Save reminder at 155K')
+  reading.tokens = 154_999
   expect(await takeHint(port)).toBeNull()
   reading.tokens++
   expect(await takeHint(port)).toContain('save your working letter now')
+})
+
+test('a high start uses the remaining room up to compaction, even when the window is larger', async () => {
+  const reading = { tokens: 210_000, window: 262_144, threshold: 222_822 }
+  const { port } = keeper(reading)
+  expect(await takeHint(port)).toBeNull()
+  expect(await gaugeStatus(port)).toContain('Save reminder at 216K')
+  reading.tokens = 216_410
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens++
+  expect(await takeHint(port)).toContain('save your working letter now')
+  expect(await takeHint(port)).toBeNull()
 })
 
 test('a saved high base without an initial reading flag keeps its growth allowance', async () => {

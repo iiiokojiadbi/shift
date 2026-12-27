@@ -1287,11 +1287,11 @@ test('OMP reserves time for the letter at background preparation without changin
   for (hints of [null, 0, -1, threshold, NaN, window + 1]) {
     const text = await status()
     expect(text).toContain('at 223K')
-    expect(text).toContain('Save reminder at 178K')
+    expect(text).toContain('Save reminder at 205K')
   }
   hints = 194970
   reported = threshold - 50
-  expect(await status()).toContain('Save reminder at 178K')
+  expect(await status()).toContain('Save reminder at 205K')
   reported = threshold
   const text = await status()
   expect(text).toContain('at 223K')
@@ -1315,6 +1315,28 @@ test('OMP reserves time for the letter at background preparation without changin
   resumed.entries.push(JSON.parse('{"type":"reset_boundary"}'))
   await resumed.emit('session_start')
   expect(JSON.stringify(await resumed.execute('shift_status'))).not.toContain('already given')
+})
+
+test('without background preparation OMP saves at 92% of its measured trigger', async () => {
+  let tokens = 150_000
+  const h = host(await project('Foreground'), 'tui', 'main', undefined, undefined, async () => ({
+    thresholdPercent: 85,
+    speculationPercent: null,
+  }))
+  Object.assign(h.ctx, {
+    model: { provider: 'probe', id: 'model', contextWindow: 262_144, maxTokens: 32_768 },
+    getContextUsage: () => ({ tokens, contextWindow: 262_144 }),
+    getContextBreakdown: async () => ({ contextWindow: 262_144, thresholdTokens: 222_822 }),
+  })
+  await h.emit('session_start')
+  await h.prompt()
+  expect(JSON.stringify(await h.execute('shift_status'))).toContain('Save reminder at 205K')
+  for (tokens of [178_258, 194_970, 204_995]) expect(await h.note()).not.toContain('Shift hint')
+  tokens = 204_996
+  expect(await h.note()).toContain('205K of 223K used')
+  await h.emit('context', { messages: [] })
+  tokens = 222_821
+  expect(await h.note()).not.toContain('Shift hint')
 })
 
 test('OMP takes the active boundary once per turn and refreshes for status and model changes', async () => {

@@ -155,8 +155,8 @@ test('the effective limit triggers one save reminder per stretch', () => {
   expect(small(0)).toBeNull()
   expect(small(154_800)).toBeNull()
   expect(small(200_000)).toBeNull()
-  expect(small(209_999)).toBeNull()
-  expect(small(210_000)).toContain('save your working letter now')
+  expect(small(237_359)).toBeNull()
+  expect(small(237_360)).toContain('save your working letter now')
   expect(small(257_000)).toBeNull()
 
   gauge = { ...FRESH_GAUGE, unassisted: true }

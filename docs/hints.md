@@ -11,21 +11,26 @@ Shift asks the main agent once per stretch to save progress and keep working. Th
 
 Use `shift_status` to see the window, the automatic threshold when known, and the target for the save reminder. The target is a token count, measured from the start of the context. It does not require a minimum amount of new work.
 
-1. Use the host's confirmed automatic threshold as the limit. It can be lower than the model window, for example when the host reserves room for a reply. Never deduct output twice. When automatic replacement is explicitly off, use the reported window.
-2. When the threshold is unknown, use the reported window or a smaller input budget if the adapter can estimate one. For a model with a separate output limit, subtract that allowance from the total context capacity, then take the smaller of the result and any input cap. The estimate only schedules the reminder. Status and progress still distinguish an unknown threshold from disabled automation.
-3. Leave 8% of this limit for saving work and for the delay until the next reading. Leave at least 48,000 tokens where possible, but never reserve more than 20% of a small limit. Round the resulting target to the nearest token.
-4. When [OMP confirms a background preparation marker](adapter-omp.md#activation-and-context-limits) for this session and threshold, use that marker directly. The host already positioned it ahead of replacement.
-5. Deliver the reminder on the first available reading at or above the target. If a new stretch already starts there, wait for 5% of the limit in new growth, capped at half the remaining room with a minimum of one token.
+1. When [OMP confirms a background preparation marker](adapter-omp.md#activation-and-context-limits) for this session and threshold, use that marker directly.
+2. Otherwise, calculate a target for the full window. Leave 8% for saving work and for the delay until the next reading. Leave at least 48,000 tokens where possible, but never reserve more than 20% of a small window.
+3. With a confirmed automatic threshold, take the earlier of **92% of that threshold** and the full-window target. The host has already allowed for its own reserve. Applying the 48,000-token margin to the reduced threshold as well can bring the reminder forward unnecessarily.
+4. With automatic replacement explicitly off, use the full-window target. If the threshold is unknown, use the same window rule with a smaller estimated input budget when available. To estimate it, subtract the maximum reply from the total context capacity and take the smaller of the result and any input cap. This estimate only schedules the reminder.
+5. Round the target to the nearest token. Deliver the reminder on the first reading at or above it. If a stretch starts there, wait for 5% of the effective limit in new growth, capped at half the remaining room with a minimum of one token. For this allowance use the automatic threshold when known, otherwise the estimated budget or window.
 
-| Limit used for timing | Save reminder | Room left |
-|---|---:|---:|
-| 1,000,000 | 920,000 | 80,000 |
-| 690,000 | 634,800 | 55,200 |
-| 475,000 | 427,000 | 48,000 |
-| 258,400 | 210,400 | 48,000 |
-| 128,000 | 102,400 | 25,600 |
+| Window | Automatic threshold | Preparation marker | Save reminder |
+|---|---:|---:|---:|
+| 1,000,000 | Unknown | — | 920,000 |
+| 1,000,000 | 690,000 | — | 634,800 |
+| 475,000 | Unknown | — | 427,000 |
+| 262,144 | 222,822 | — | 204,996 |
+| 262,144 | 222,822 | 194,970 | 194,970 |
+| 258,400 | Unknown | — | 210,400 |
+| 200,000 | 184,000 | — | 160,000 |
+| 128,000 | Off | — | 102,400 |
 
-For example, a 1M window with an automatic threshold of 690K uses the 690K row. A stretch starting at 520K reaches the target at 634,800 tokens. One starting at 660K reaches it at 675K. Check [how each adapter measures usage](adapters.md#slots) before [adding a host](adding-a-host.md#find-the-automatic-compaction-threshold).
+The examples with an unknown threshold assume no smaller input budget. With a 200,000-token window and a threshold of 184,000, the window target of 160,000 comes before 92% of the threshold (169,280).
+
+In the 1M window with a 690K threshold, a stretch starting at 520K reaches the target at 634,800 tokens. One starting at 660K reaches it at 675K. Check [how each adapter measures usage](adapters.md#slots) before [adding a host](adding-a-host.md#find-the-automatic-compaction-threshold).
 
 **Optional progress estimates.** In `.shift/settings.toml`, set `progress = true` in `[hints]` to show the main agent the estimated distance to the known threshold or reported window every 50,000 tokens of growth. The default is `false`. A jump across several steps gives one estimate. Estimates stop at the save reminder. An old boolean `hints.soft` setting has no effect and can be removed.
 
@@ -55,4 +60,4 @@ Preparation reports the estimated tokens left before automatic compaction only w
 
 ## Why not a percentage
 
-A single percentage of the model window can arrive too late when a client reserves space for output or sets a smaller automatic threshold. A fixed token reserve would consume too much of a small window and leave too little room for a large result on a long task. The shared rule scales the margin with the usable limit. See [the research notes](research.md#lessons-from-billion-context).
+A single percentage of the model window can arrive too late when a client reserves space for output or sets a smaller automatic threshold. A fixed token reserve would consume too much of a small window and leave too little room for a large result on a long task. The shared rule checks the window and the host’s automatic threshold separately. See [the research notes](research.md#lessons-from-billion-context).

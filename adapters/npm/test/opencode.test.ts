@@ -2198,7 +2198,7 @@ test('terminals share a session report and refresh after settings or model chang
     const second = await terminal()
     await update('session.step.ended')
     expect(await status()).toContain('by itself at 160K')
-    expect(await status()).toContain('Save reminder at 128K')
+    expect(await status()).toContain('Save reminder at 147K')
     expect(await status()).not.toContain('Estimated input budget')
     expect(queries).toBe(1)
     await host.notify('config.updated', sessionID)
@@ -2231,7 +2231,7 @@ test('terminals share a session report and refresh after settings or model chang
     await update('config.updated')
     released()
     expect(await status()).toContain('by itself at 120K')
-    const tokens = { input: 80_000, cache: { read: 9_000, write: 1_000 }, output: 4_000, reasoning: 1_999 }
+    const tokens = { input: 94_400, cache: { read: 9_000, write: 1_000 }, output: 4_000, reasoning: 1_999 }
     await host.notify('session.step.ended', sessionID, { tokens })
     expect(await host.prompt(sessionID)).not.toContain('save your working letter now')
     await host.notify('session.step.ended', sessionID, { tokens: { ...tokens, reasoning: 2_000 } })

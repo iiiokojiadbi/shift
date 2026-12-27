@@ -994,10 +994,13 @@ test('pi resumes from a saved base using the delivered reminder on this branch, 
   const early = load(root)
   early.setTokens(150_000)
   await early.on('session_start')
-  expect(await early.call('shift_status')).toContain('Save reminder due at 147K')
+  expect(await early.call('shift_status')).toContain('Save reminder at 160K')
+  expect(await prompt(early)).not.toContain('save your working letter now')
+  early.setTokens(160_000)
+  expect(await early.call('shift_status')).toContain('Save reminder due at 160K')
   const note = await prompt(early)
   expect(note).toContain('save your working letter now')
-  const earlier = note.replace('150K of 184K used.', '840K of 1000K used.')
+  const earlier = note.replace('160K of 184K used.', '840K of 1000K used.')
   const delivered = { ...branch(0)[0], message: { role: 'toolResult', content: [{ ...JSON.parse('{"type":"text"}'), text: earlier }] } }
   const entries: unknown[] = [delivered]
   const late = load(root, 0, () => entries)
@@ -1404,14 +1407,14 @@ test('pi uses the active session settings for model overrides, disabling and the
   )
   await pi.on('session_start')
   expect(await pi.call('shift_status')).toContain('by itself at 184K')
-  expect(await pi.call('shift_status')).toContain('Save reminder at 147K')
+  expect(await pi.call('shift_status')).toContain('Save reminder at 160K')
   pi.api.getSettings = () => ({
     compaction: { reserveTokens: 80_000, keepRecentTokens: 30_000, modelOverrides: { 'probe/special': { reserveTokens: 60_000 } } },
   })
   expect(await pi.call('shift_status')).toContain('by itself at 120K')
   pi.ctx.model = { provider: 'probe', id: 'special' }
   Object.assign(pi.ctx.model, { contextWindow: 200_000, maxTokens: 128_000 })
-  expect(await pi.call('shift_status')).toContain('Save reminder at 112K')
+  expect(await pi.call('shift_status')).toContain('Save reminder at 129K')
   expect(await pi.call('shift_status')).toContain('by itself at 140K')
   await expect(pi.call('shift', { review: 'no_changes_needed', after: 'wait' })).rejects.toThrow('keeps its last 30K')
   pi.api.getSettings = () => ({ compaction: { enabled: false } })

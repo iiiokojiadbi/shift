@@ -1905,7 +1905,7 @@ test('a cached threshold cannot outlive invalidation during the last model looku
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
   const run = async () => String((await $.tool.call({ tool: 'Bash', command: 'x' } as never)).context)
   await run()
-  tokens = 140_000
+  tokens = 150_000
   remaining = 2
   const delayed = run()
   await lookup
@@ -1913,7 +1913,7 @@ test('a cached threshold cannot outlive invalidation during the last model looku
   await $.session.measure({ context: { tokens, window: 200_000 }, rateLimits: [], changed: ['context'] })
   release()
   expect(await delayed).not.toContain('save your working letter now')
-  tokens = 152_000
+  tokens = 160_000
   expect(await run()).toContain('save your working letter now')
 })
 
@@ -1982,7 +1982,7 @@ test('summary readings refresh on demand and across models without a breakdown o
   expect(await status()).toContain('automatic threshold is unknown')
   summary = { isAutoCompactEnabled: true, autoCompactThreshold: 160_000 }
   expect(await status()).toContain('by itself at 160K')
-  expect(await status()).toContain('Save reminder at 128K.')
+  expect(await status()).toContain('Save reminder at 147K.')
   const before = calls
   await bash()
   await bash()
@@ -2000,7 +2000,9 @@ test('summary readings refresh on demand and across models without a breakdown o
   switchTo = 'second'
   expect(await status()).not.toContain('by itself at 100K')
   switchTo = undefined
-  tokens = 80_000
+  tokens = 91_999
+  expect(String((await bash()).context)).not.toContain('Shift hint')
+  tokens++
   expect(String((await bash()).context)).toContain('save your working letter now')
   expect(String((await bash()).context)).not.toContain('Shift hint')
 })
