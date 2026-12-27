@@ -28,6 +28,7 @@
     "index.ts",
     "omp.ts",
     "omp/port.ts",
+    "omp/todos.ts",
     "omp/turn.ts",
     "server.ts",
     "tui.ts",

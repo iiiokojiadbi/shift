@@ -14,7 +14,6 @@ import {
   NOT_CONTINUED,
   OMP_DIGEST_LIMIT,
   OMP_NEW_INPUT,
-  OMP_OPEN_TODOS,
   OMP_SEPARATE_SHIFT,
   type Project,
   type Replacement,
@@ -22,7 +21,8 @@ import {
   wakeFor,
 } from '../../../core/src/index'
 import { projectAt } from '../store'
-import type { CompactEvent, Context, Entry, OmpPort, Stop, Summary, TodoSnapshot } from './port'
+import type { AssistantMessage, CompactEvent, Context, OmpPort, Stop, Summary } from './port'
+import { type loadTodoSettings, openTodos, StopReminders } from './todos'
 
 const channel = 'shift:channel'
 const letterBranch = 'shift:letter-branch'
@@ -35,23 +35,6 @@ type Scope = { root: string; actor: string }
 type Receipt = { event?: CompactEvent; finish(): void }
 const boundary = (ctx: Context) => ctx.sessionManager.getBranch().findLast(e => 'type' in e && e.type === 'compaction')?.id
 
-// OMP checks the latest branch snapshot before session_stop. A view or a
-// failed change does not replace it; a manual edit or an empty list does.
-function openTodos(entries: readonly Entry[]) {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const { customType, data, message } = entries[i]!
-    let snapshot: TodoSnapshot | undefined
-    if (customType === 'user_todo_edit') snapshot = data as TodoSnapshot
-    else if (message?.role === 'toolResult' && message.toolName === 'todo' && !message.isError && message.details?.op !== 'view')
-      snapshot = message.details
-    if (Array.isArray(snapshot?.phases))
-      return snapshot.phases.some(phase =>
-        phase.tasks.some(task => task.status === 'pending' || task.status === 'in_progress' || task.status === 'blocked'),
-      )
-  }
-  return false
-}
-
 export class OmpTurn implements Loop {
   private state: LoopState = FRESH_LOOP
   private anchor: string | null = null
@@ -59,6 +42,7 @@ export class OmpTurn implements Loop {
   private offered?: Offer
   private writes = Promise.resolve()
   private confirming?: Promise<void>
+  private readonly reminders = new StopReminders()
   private stop?: Stop
   private receipt?: Receipt
   private attempt?: Promise<void>
@@ -85,6 +69,7 @@ export class OmpTurn implements Loop {
     )
   }
   close() {
+    this.reminders.restore()
     this.active = false
     this.receipt?.finish()
   }
@@ -215,7 +200,7 @@ export class OmpTurn implements Loop {
     )
     return next
   }
-  async beforeShift(project: Project, ctx: Context) {
+  async beforeShift(project: Project, ctx: Context, settings: typeof loadTodoSettings) {
     await this.confirm(project)
     if (this.state.received) await dropWaiting(this, project, this.state.received)
     if (this.busy) throw new Error('A shift is already in progress.')
@@ -223,7 +208,7 @@ export class OmpTurn implements Loop {
     // A sibling call can update todos directly or through a nested tool.
     const batch = ctx.toolContext?.toolCall
     if (batch && batch.toolCalls.length > 1) throw new Error(OMP_SEPARATE_SHIFT)
-    if (this.omp.getActiveTools().includes('todo') && openTodos(ctx.sessionManager.getBranch())) throw new Error(OMP_OPEN_TODOS)
+    this.reminders.settings = await settings()
   }
   get busy() {
     return !!(this.state.pending || this.state.letting || this.attempt)
@@ -243,10 +228,22 @@ export class OmpTurn implements Loop {
     this.receipt?.finish()
     if (this.attempt) await this.attempt
   }
+  assistantMessage({ message }: AssistantMessage) {
+    if (
+      !this.state.pending ||
+      !this.current ||
+      message.stopReason !== 'stop' ||
+      (Array.isArray(message.content) && message.content.some(part => part.type === 'toolCall'))
+    )
+      return
+    if (openTodos(this.omp, this.ctx)) this.reminders.pause(this.scope.root)
+  }
   stopped(event: Stop) {
+    this.reminders.restore()
     if (this.state.pending) this.stop = event
   }
   compacted(event: CompactEvent) {
+    this.reminders.restore()
     if (!this.receipt) {
       this.changed = true
       return false
@@ -345,6 +342,7 @@ export class OmpTurn implements Loop {
   }
 
   async end(willContinue: boolean, interruption?: string) {
+    this.reminders.restore()
     const stop = this.stop
     this.stop = undefined
     if (willContinue || !this.current) return

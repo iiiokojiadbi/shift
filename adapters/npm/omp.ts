@@ -30,6 +30,7 @@ import {
   type Note,
   observeContext,
   observeStart,
+  OMP_OPEN_TODOS,
   OMP_REPLACED,
   OMP_RESUMED,
   OMP_SEPARATE_SHIFT,
@@ -63,6 +64,7 @@ import {
   type WorkerWatch,
 } from '../../core/src/index'
 import type { Context, OmpPort } from './omp/port'
+import { loadTodoSettings, openTodos } from './omp/todos'
 import { OmpTurn } from './omp/turn'
 import { projectAt, startupPort, toolPath } from './store'
 
@@ -80,7 +82,7 @@ const child = (ctx: Context) => ctx.agent.kind === 'sub'
 // The host initializes native task agents in print mode, even in a TUI.
 const supported = (ctx: Context) => ctx.mode === 'tui' || child(ctx)
 
-export default function shift(omp: OmpPort) {
+export default function shift(omp: OmpPort, todoSettings = loadTodoSettings) {
   let role: ShiftRole = 'unverified'
   let session = ''
   let root = ''
@@ -299,6 +301,11 @@ export default function shift(omp: OmpPort) {
   omp.on('input', async (event, ctx) => {
     if (current(ctx) && role === 'main' && event.source === 'interactive') turn?.input()
   })
+  // OMP waits for this callback before checking for unfinished tasks.
+  // turn_end can race that check. Leave the response untouched.
+  omp.on('assistant_message', async (event, ctx) => {
+    if (current(ctx) && roleFor(ctx) === 'main') turn?.assistantMessage(event)
+  })
   omp.on('session_stop', async (event, ctx) => {
     if (current(ctx) && roleFor(ctx) === 'main') turn?.stopped(event)
   })
@@ -387,7 +394,7 @@ export default function shift(omp: OmpPort) {
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           const adapter = modules(ctx, project, signal)
           if (!(await adapter.tools()).some(t => t.name === tool.name) || !current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
-          if (tool.name === TOOL && args.action !== 'prepare') await branch?.beforeShift(project, ctx)
+          if (tool.name === TOOL && args.action !== 'prepare') await branch?.beforeShift(project, ctx, todoSettings)
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           signal?.throwIfAborted()
           const done = await adapter.run(tool, normalizeReadInput(tool.name, args))
@@ -531,6 +538,10 @@ export default function shift(omp: OmpPort) {
       shiftStart = startWithCounts(shiftStart, counts)
     }
     if (!branch.current || !block) return
+    if (shiftStart?.continuation && openTodos(omp, ctx)) {
+      told.notes.push(OMP_OPEN_TODOS)
+      shiftStart = { ...shiftStart, continuation: shiftStart.continuation + '\n\n' + OMP_OPEN_TODOS }
+    }
     const { doctrine, files } = block
     await observeContext(project, 'omp', session, 'prompt', { role: 'main', doctrine, files })
     await observeStart(project, 'omp', session, shiftStart, { doctrine, files })

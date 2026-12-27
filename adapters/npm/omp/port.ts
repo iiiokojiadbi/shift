@@ -11,6 +11,7 @@ export type Entry = {
 }
 export type Summary = { summary: string; firstKeptEntryId: string; tokensBefore?: number }
 export type CompactEvent = { compactionEntry?: Summary & { id: string }; fromExtension?: boolean }
+export type AssistantMessage = { message: { stopReason?: string; content?: readonly unknown[] } }
 export type Stop = { last_assistant_message?: { stopReason?: string }; signal: AbortSignal }
 export type CompactOptions = {
   internalGuidance: string
@@ -41,6 +42,7 @@ type Events = {
   session_tree: { newLeafId?: string; oldLeafId?: string; summaryEntry?: unknown }
   session_branch: unknown
   session_compact: CompactEvent
+  assistant_message: AssistantMessage
   session_stop: Stop
   session_shutdown: unknown
   agent_end: { willContinue?: boolean }

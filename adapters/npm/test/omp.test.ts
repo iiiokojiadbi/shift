@@ -5,6 +5,7 @@ import { BOARD, LETTER } from '../../../core/test/data'
 import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
 import shift from '../omp'
 import type { CompactOptions, Entry, OmpPort } from '../omp/port'
+import type { loadTodoSettings } from '../omp/todos'
 import { nodeStore, toolPath } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, isolateClients, scratch } from './scratch'
@@ -32,7 +33,13 @@ async function project(title: string) {
   return root
 }
 
-function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main', sendUserMessage?: OmpPort['sendUserMessage']) {
+function host(
+  cwd: string,
+  mode = 'tui',
+  kind: 'main' | 'sub' = 'main',
+  sendUserMessage?: OmpPort['sendUserMessage'],
+  settings?: typeof loadTodoSettings,
+) {
   const entries: Entry[] = []
   const notices: string[] = []
   const ctx = {
@@ -54,25 +61,28 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main', sendUser
   const tools = new Map<string, Parameters<OmpPort['registerTool']>[0]>()
   const handlers = new Map<string, (event: unknown, context: typeof ctx) => Promise<unknown>>()
   const commands = new Map<string, Parameters<OmpPort['registerCommand']>[1]>()
-  shift({
-    sendUserMessage,
-    on(name, fn) {
-      handlers.set(name, fn as (event: unknown, context: typeof ctx) => Promise<unknown>)
+  shift(
+    {
+      sendUserMessage,
+      on(name, fn) {
+        handlers.set(name, fn as (event: unknown, context: typeof ctx) => Promise<unknown>)
+      },
+      registerTool(tool) {
+        tools.set(tool.name, tool)
+      },
+      registerCommand(name, cmd) {
+        commands.set(name, cmd)
+      },
+      getActiveTools: () => active,
+      setActiveTools: async names => {
+        active = names
+      },
+      appendEntry: (customType, data) => {
+        entries.push({ customType, data })
+      },
     },
-    registerTool(tool) {
-      tools.set(tool.name, tool)
-    },
-    registerCommand(name, cmd) {
-      commands.set(name, cmd)
-    },
-    getActiveTools: () => active,
-    setActiveTools: async names => {
-      active = names
-    },
-    appendEntry: (customType, data) => {
-      entries.push({ customType, data })
-    },
-  })
+    settings,
+  )
   const emit = (name: string, event: unknown = {}) => handlers.get(name)!(event, ctx)
   const prepare = async (prompt = '') =>
     (await emit('before_agent_start', { systemPrompt: ['original'], prompt })) as
@@ -243,7 +253,7 @@ const stop = () => ({
   last_assistant_message: { stopReason: 'stop' },
 })
 
-async function terminal(level = 3, hostMethod?: string) {
+async function terminal(level = 3, hostMethod?: string, settings?: typeof loadTodoSettings) {
   const root = await project('Topic')
   await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=[]\n')
   await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'omp:one' })
@@ -257,6 +267,7 @@ async function terminal(level = 3, hostMethod?: string) {
           sent.push(text)
         }
       : undefined,
+    settings,
   )
   const calls: CompactOptions[] = []
   const replace = async (method?: string, fromExtension = false) => {
@@ -532,24 +543,153 @@ test.each(['tool', 'replacement', 'tool then replacement'])(
   },
 )
 
-test('unfinished branch todos must be transferred before acceptance, not completed by Shift', async () => {
-  const h = await terminal()
+const textEnd = { message: { stopReason: 'stop', content: [] } }
+const editTodos = (...statuses: string[]) => ({
+  customType: 'user_todo_edit',
+  data: { phases: [{ tasks: statuses.map(status => ({ status })) }] },
+})
+
+async function todoTerminal() {
+  const config = { scoped: true, enabled: true, saved: 3, runtime: undefined as number | undefined }
+  const writes: (number | undefined)[] = []
+  const scope = { getCwd: (): string => h.ctx.cwd, ownOverrideValue: () => config.runtime }
+  const settings: NonNullable<Awaited<ReturnType<typeof loadTodoSettings>>> = {
+    findScopedSettings: cwd => (config.scoped || cwd ? scope : undefined),
+    reminders: { get: () => config.enabled },
+    limit: {
+      get: () => config.runtime ?? config.saved,
+      override(target, value) {
+        expect(target).toBe(scope)
+        writes.push(value)
+        config.runtime = value
+      },
+      clearOverride(target) {
+        expect(target).toBe(scope)
+        writes.push(undefined)
+        config.runtime = undefined
+      },
+    },
+  }
+  const h = await terminal(3, undefined, async () => settings)
   h.active().push('todo')
+  return { ...h, config, writes, limit: settings.limit, scope }
+}
+
+test.each(['wait', 'continue'])('an open todo survives %s and accompanies only the delivered letter', async after => {
+  const h = await todoTerminal()
   const phases = [{ tasks: [{ content: 'carry work', status: 'in_progress' }] }]
   const result = (op: string, isError = false) => ({
     message: { role: 'toolResult', toolName: 'todo', isError, details: { op, phases: op === 'init' ? phases : [] } },
   })
-  h.entries.push({ ...result('init'), id: 'init' }, { ...result('view'), id: 'view' }, { ...result('done', true), id: 'failed' })
-  await expect(h.request('continue')).rejects.toThrow('Next')
-  h.entries.push({ customType: 'user_todo_edit', data: { phases: [{ tasks: [{ status: 'pending' }] }] } })
-  await expect(h.request()).rejects.toThrow('drop')
-  h.entries.push({ ...result('drop'), id: 'transfer' })
-  await h.request('continue')
-  await h.end()
-  await until(() => h.sent.length === 1)
-  expect(h.sent[0]).toContain('s-0000000000000001')
+  h.entries.push(result('init'), result('view'), result('done', true))
+  const runtime = after === 'continue' ? 5 : undefined
+  h.config.runtime = runtime
+  await h.emit('assistant_message', textEnd)
+  expect(JSON.stringify(await h.request(after))).toContain('Shift accepted')
+  await h.emit('assistant_message', { message: { stopReason: 'toolUse' } })
+  await h.emit('assistant_message', { message: { stopReason: 'stop', content: [JSON.parse('{"type":"toolCall"}')] } })
+  expect(h.writes).toEqual([])
+  expect(await h.emit('assistant_message', textEnd)).toBeUndefined()
+  expect(h.config.runtime).toBe(-0)
+  expect(h.active()).toContain('todo')
+  await h.emit('session_stop', stop())
+  expect(h.writes).toEqual([-0, runtime])
+  await h.emit('agent_end')
+  await h.parked()
+  if (after === 'continue') await until(() => h.sent.length === 1)
+  else await h.emit('session_start')
+  expect(h.sent.length).toBe(after === 'wait' ? 0 : 1)
+  expect(h.sent.join('')).not.toContain('todo view')
   expect(h.calls).toHaveLength(1)
+  expect(h.calls[0]!.internalGuidance).not.toContain('todo view')
+  expect((await h.record()).files.letter).toBe(LETTER)
+  const first = (await h.prepare(h.sent[0]))!
+  expect(first.systemPrompt.join('')).not.toContain('todo view')
+  expect(first.message!.content.match(/todo view/g)).toHaveLength(1)
+  expect(first.message!.content).toContain('HOLD-THIS')
+  expect(first.message!.content).not.toContain('carry work')
+  h.commit({ ...first.message!, content: first.message!.content.replace('todo view', '') })
+  const retry = (await h.prepare())!.message!
+  expect(retry.content.match(/todo view/g)).toHaveLength(1)
+  h.commit(retry)
+  await h.emit('session_start')
+  expect(await h.note()).not.toContain('todo view')
+  expect((await h.record()).receipt).toBeDefined()
+  expect(phases[0]!.tasks[0]!.status).toBe('in_progress')
+  expect(h.writes).toEqual([-0, runtime])
 })
+
+test.each(['agent_end', 'session_shutdown', 'session_switch', 'session_clear', 'session_tree', 'session_branch', 'session_compact'])(
+  'restore the stop reminder on %s without session_stop',
+  async event => {
+    const h = await todoTerminal()
+    h.entries.push(editTodos('pending'))
+    await h.request()
+    await h.emit('assistant_message', textEnd)
+    expect(h.config.runtime).toBe(-0)
+    await h.emit(event, { willContinue: true })
+    expect(h.writes).toEqual([-0, undefined])
+    expect(h.calls).toHaveLength(0)
+    expect(h.sent).toEqual([])
+  },
+)
+
+test.each([true, false])('preserve a new zero set by another extension (clear first: %s)', async clear => {
+  const h = await todoTerminal()
+  h.entries.push(editTodos('pending'))
+  await h.request()
+  await h.emit('assistant_message', textEnd)
+  expect(h.config.runtime).toBe(-0)
+  if (clear) h.limit.clearOverride(h.scope)
+  h.limit.override(h.scope, 0)
+  await h.end()
+  await h.parked()
+  expect(h.config.runtime).toBe(0)
+  expect(h.writes).toEqual(clear ? [-0, undefined, 0] : [-0, 0])
+})
+
+test('changes to reminders during a stop survive cleanup and a failed shift has no todo prompt', async () => {
+  const h = await todoTerminal()
+  h.entries.push(editTodos('pending'))
+  await h.request()
+  await h.emit('assistant_message', textEnd)
+  h.limit.override(h.scope, 2)
+  await h.emit('agent_end', { willContinue: true })
+  expect(h.config.runtime).toBe(2)
+  await h.emit('assistant_message', textEnd)
+  h.config.enabled = false
+  await h.emit('agent_end')
+  await h.parked()
+  expect(h.writes).toEqual([-0, 2, -0, 2])
+  expect(h.config.enabled).toBe(false)
+  expect(await h.note()).not.toContain('todo view')
+})
+
+test.each(['disabled', 'zero', 'closed', 'inactive', 'edited', 'unscoped'])(
+  'consult the current todo list with %s reminders or tasks',
+  async scenario => {
+    const h = await todoTerminal()
+    h.entries.push(editTodos('pending'))
+    if (scenario === 'disabled') h.config.enabled = false
+    if (scenario === 'unscoped') h.config.scoped = false
+    if (scenario === 'zero') h.config.saved = 0
+    if (scenario === 'inactive') h.active().splice(h.active().indexOf('todo'), 1)
+    await h.request()
+    if (scenario === 'closed') h.entries.push(editTodos('completed', 'abandoned'))
+    await h.emit('assistant_message', textEnd)
+    if (scenario === 'edited') h.config.saved = 4
+    await h.end()
+    await h.parked()
+    if (scenario === 'edited') {
+      expect(h.writes).toEqual([-0, undefined])
+      expect(h.config.saved).toBe(4)
+      h.entries.push(editTodos())
+    } else expect(h.writes).toEqual([])
+    const note = await h.note()
+    expect(note).toContain('HOLD-THIS')
+    expect(note.includes('todo view')).toBe(['disabled', 'zero', 'unscoped'].includes(scenario))
+  },
+)
 
 test('a parallel todo can still be waiting on an earlier call when shift reads a closed list', async () => {
   const h = await terminal()
@@ -560,10 +700,9 @@ test('a parallel todo can still be waiting on an earlier call when shift reads a
   const nested = await h.emit('tool_call', { toolName: 'shift', toolCallId: 'inner', parentToolCallId: 'eval', input: args })
   expect(nested).toMatchObject({ block: true, reason: expect.stringContaining('directly') })
   await expect(h.tools.get('shift')!.execute('shift', args, undefined, undefined, ctx)).rejects.toThrow('todo')
-  h.entries.push({ customType: 'user_todo_edit', data: { phases: [{ tasks: [{ status: 'pending' }] }] } })
-  await expect(h.request()).rejects.toThrow('Next')
-  h.entries.push({ message: { role: 'toolResult', toolName: 'todo', details: { op: 'drop', phases: [] } } })
+  h.entries.push(editTodos('pending'))
   await h.request('continue')
+  await h.emit('assistant_message', textEnd)
   await h.end()
   await until(() => h.sent.length === 1)
   expect(h.sent[0]).toContain('s-0000000000000001')

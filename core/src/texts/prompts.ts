@@ -328,8 +328,7 @@ export const EXCLUDED = (file: string) =>
 
 export const OMP_SEPARATE_SHIFT = 'Shift not started: wait for other tools, including todo, to finish. Call shift directly and by itself.'
 
-export const OMP_OPEN_TODOS =
-  'Shift not started: unfinished todos can restart the turn. Mark only finished work done. Put unfinished work in the letter’s Next section, then use todo drop with the exact items you transferred. Retry shift after the todo call finishes.'
+export const OMP_OPEN_TODOS = 'OMP still has open tasks. Use todo view (op: "view") to check their status before continuing.'
 
 export const OMP_NEW_INPUT = 'new input arrived before the shift. Review the input and update the letter before retrying'
 
