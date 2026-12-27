@@ -120,6 +120,7 @@ async function setup(
   control: {
     window?: number
     input?: number
+    output?: number
     model?: string
     beforeList?: () => Promise<void>
     beforeSession?: () => Promise<void>
@@ -212,7 +213,13 @@ async function setup(
     model: {
       default: async () => (control.window ? { data: { id: 'fixture', providerID: 'test' } } : undefined),
       list: async () => {
-        const data = [{ id: control.model ?? 'fixture', providerID: 'test', limit: { context: control.window, input: control.input } }]
+        const data = [
+          {
+            id: control.model ?? 'fixture',
+            providerID: 'test',
+            limit: { context: control.window, input: control.input, output: control.output },
+          },
+        ]
         await control.beforeList?.()
         return { data }
       },
@@ -1620,6 +1627,11 @@ test('without a terminal, context progress uses the smaller reported window', as
     expect(await prompt(20_000)).not.toContain('Context estimate:')
     expect(await prompt(70_000)).toContain('~130K tokens left in the reported window')
     expect(await prompt(70_000)).not.toContain('Context estimate:')
+    // An unconfirmed default buffer is only a scheduling estimate.
+    expect(await prompt(135_999)).not.toContain('save your working letter now')
+    const reminder = await prompt(136_000)
+    expect(reminder).toContain('automatic threshold is unknown')
+    expect(reminder).toContain('save your working letter now')
   } finally {
     await host.close()
   }
@@ -1719,6 +1731,23 @@ test('a visible prompt carries its own reminder without asking the runner for an
   expect(first.match(/save your working letter now/g)).toHaveLength(1)
   expect(h.synthetic).toEqual([])
   expect(await h.tool()).not.toContain('save your working letter now')
+})
+
+test('a restart recognizes the save reminder on an admitted prompt', async () => {
+  const h = await reminderSession()
+  const text = await h.submit('one')
+  await h.enqueue('one', text)
+  h.promote(text)
+  await h.context()
+  const resumed = await setup(h.root, h.storage, 0, { window: 200_000, history: h.history })
+  try {
+    await resumed.notify('session.step.ended', h.sessionID, { tokens: { input: 172_000 } })
+    expect((await resumed.tools.get('shift_status')!.execute({}, { sessionID: h.sessionID })).content).toContain('already given at 170K')
+    await resumed.notify('session.step.ended', h.sessionID, { tokens: { input: 195_000 } })
+    expect(await resumed.prompt(h.sessionID)).not.toContain('save your working letter now')
+  } finally {
+    await resumed.close()
+  }
 })
 
 test('a record change observed before a tool precedes its reminder in the same result', async () => {
@@ -2102,6 +2131,7 @@ test('terminals share a session report and refresh after settings or model chang
   const control = {
     window: 300_000,
     input: 200_000,
+    output: 150_000,
     model: 'one',
     rpc: {
       register: async (_: unknown, methods: LimitHandlers) => {
@@ -2161,17 +2191,22 @@ test('terminals share a session report and refresh after settings or model chang
     await host.notify('session.step.ended', sessionID, { tokens: { input: 10_000 } })
     await host.prompt(sessionID)
     expect(await status()).toContain('automatic threshold is unknown')
+    expect(await status()).toContain('Estimated input budget for reminders: 150K')
+    expect(await status()).toContain('Save reminder at 120K')
     expect(await handlers.begin({ sessionID: 'child' })).toBeNull()
     const first = await terminal()
     const second = await terminal()
     await update('session.step.ended')
     expect(await status()).toContain('by itself at 160K')
+    expect(await status()).toContain('Save reminder at 128K')
+    expect(await status()).not.toContain('Estimated input budget')
     expect(queries).toBe(1)
     await host.notify('config.updated', sessionID)
     expect(await status()).toContain('automatic threshold is unknown')
     enabled = false
     await update('config.updated')
     expect(await status()).toContain('replacement is off')
+    expect(await status()).toContain('Save reminder at 160K')
     enabled = true
     await update('config.updated')
     await host.notify('config.updated', sessionID)
@@ -2196,7 +2231,10 @@ test('terminals share a session report and refresh after settings or model chang
     await update('config.updated')
     released()
     expect(await status()).toContain('by itself at 120K')
-    await host.notify('session.step.ended', sessionID, { tokens: { input: 100_800 } })
+    const tokens = { input: 80_000, cache: { read: 9_000, write: 1_000 }, output: 4_000, reasoning: 1_999 }
+    await host.notify('session.step.ended', sessionID, { tokens })
+    expect(await host.prompt(sessionID)).not.toContain('save your working letter now')
+    await host.notify('session.step.ended', sessionID, { tokens: { ...tokens, reasoning: 2_000 } })
     expect(await host.prompt(sessionID)).toContain('save your working letter now')
     if (typeof first === 'function') await first()
     if (typeof second === 'function') await second()

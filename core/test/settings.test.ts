@@ -24,7 +24,7 @@ test('settings parse the keys, comments and tables; a missing key keeps its defa
 test('a wrong value, an unknown key or a broken line is named', () => {
   expect(parseSettings('schema_version = 4\nenabled = "no"')).toContain('`enabled` is true or false')
   expect(parseSettings('schema_version = 4\nenable = false')).toContain('unknown key `enable`')
-  expect(parseSettings('schema_version = 4\n[hints]\nsoft = 3')).toContain('true or false')
+  expect(parseSettings('schema_version = 4\n[hints]\nsoft = 3')).toContain('unknown key')
   expect(parseSettings('enabled false')).toContain('line 1')
 })
 
@@ -413,13 +413,15 @@ test('inaccessible settings defer rotation and startup writes until access retur
   expect(retention(recovered)).toEqual({ limit: 20, expireWait: true })
 })
 
-test('progress estimates require explicit opt-in independently of early reminders', () => {
-  expect(DEFAULT_SETTINGS.hints).toEqual({ soft: true, progress: false })
+test('old boolean review settings are inert and estimates still require explicit opt-in', () => {
+  expect(DEFAULT_SETTINGS.hints).toEqual({ progress: false })
+  expect(SETTING_KEYS.map(row => row.key)).not.toContain('hints.soft')
+  expect(parseSettings('schema_version = 4\n[hints]\nsoft = true')).toEqual({ settings: DEFAULT_SETTINGS, set: new Set() })
   expect(parseSettings('schema_version = 4\n[hints]\nsoft = false')).toMatchObject({
-    settings: { hints: { soft: false, progress: false } },
+    settings: { hints: { progress: false } },
   })
   expect(parseSettings('schema_version = 4\n[hints]\nprogress = true')).toMatchObject({
-    settings: { hints: { soft: true, progress: true } },
+    settings: { hints: { progress: true } },
   })
   expect(parseSettings('schema_version = 4\n[hints]\nprogress = 50000')).toContain('true or false')
 })

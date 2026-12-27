@@ -9,12 +9,10 @@ import {
   beforeTool,
   checkpointChanged,
   type Courier,
-  defaultHintTargets,
   FRESH_GAUGE,
   FRESH_LOOKS,
   type Gauge,
   gaugeStatus,
-  hintOptions,
   initialSession,
   isSaved,
   letGoGauge,
@@ -40,6 +38,7 @@ import {
   ompAccess,
   pendingNative,
   type Project,
+  promptBudget,
   type Receipt,
   registerShift,
   renderSessionFiles,
@@ -48,6 +47,7 @@ import {
   RESUME_DESCRIPTION,
   resumeGo,
   resumeWithInput,
+  reusableSessionFiles,
   SESSION_FILES_VERSION,
   sessionDoctrine,
   SHIFT_COMMAND,
@@ -70,6 +70,7 @@ import {
 import type { Context, OmpPort } from './omp/port'
 import { loadTodoSettings, openTodos } from './omp/todos'
 import { OmpTurn } from './omp/turn'
+import { branchReminder } from './reminders'
 import { projectAt, startupPort, toolPath } from './store'
 
 type Block = { version: number; level: SupportLevel; root: string; doctrine: string; files: string | null }
@@ -304,7 +305,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       }
       if (entry.customType === blockEntry) {
         const saved = entry.data as Block
-        if (saved.root === root && saved.version === SESSION_FILES_VERSION && saved.level === level) block = saved
+        if (saved.root === root && reusableSessionFiles(saved.version) && saved.level === level) block = saved
         else {
           if (saved.root === root) carried = looks.map?.suggested
           looks = FRESH_LOOKS
@@ -416,7 +417,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
           gauge = change(gauge)
           if (before && !pendingNative(gauge)) omp.appendEntry(nativeEntry, null)
         },
-        history: async () => ({}),
+        history: async () => ({ hinted: branchReminder(ctx.sessionManager.getBranch()) }),
         base: async () => null,
         reading: async () => {
           let usage = ctx.getContextUsage()
@@ -427,13 +428,15 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
             if (request !== boundary || request.model !== modelKey(ctx) || request.window !== usage?.contextWindow)
               return { tokens: undefined, window: 0, threshold: undefined }
           }
+          const window = usage?.contextWindow ?? 0
           return {
-            ...hintOptions(project.settings.hints),
+            progress: project.settings.hints.progress,
             level,
             tokens: usage?.tokens,
-            window: usage?.contextWindow ?? 0,
+            window,
             threshold,
-            ...(threshold && preparation && { hintTargets: { ...defaultHintTargets(threshold), final: preparation } }),
+            preparation,
+            inputBudget: ctx.model?.contextWindow === window ? promptBudget(window, ctx.model.maxTokens) : undefined,
           }
         },
       },
@@ -613,6 +616,9 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
         files: renderSessionFiles(files, counts),
       }
       looks = { ...looks, map, mapNotes: [] }
+    }
+    if (fresh || block.version !== SESSION_FILES_VERSION) {
+      if (!fresh) block = { ...block, version: SESSION_FILES_VERSION, doctrine: sessionDoctrine(project.settings, level).doctrine }
       omp.appendEntry(blockEntry, block)
       omp.appendEntry(checkpointEntry, { root, checkpoint: mapCheckpoint(looks) })
     }

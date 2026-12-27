@@ -72,7 +72,7 @@ export const SETUP_SCHEMA = { type: 'object', properties: {} }
 export const HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. Use take with the offered ID for a missed letter. count — how many of the latest (default ${HISTORY_DEFAULT}).`
 
 export const STATUS_DESCRIPTION =
-  'Show the current Shift mode, context usage, the automatic threshold when known, growth since the last shift, upcoming reminders and the largest sources of growth. Read-only.'
+  'Show the current Shift mode, context usage, the automatic threshold when known, growth since the last shift, the save reminder and the largest sources of growth. Read-only.'
 
 export const STATUS_SCHEMA = { type: 'object', properties: {} }
 

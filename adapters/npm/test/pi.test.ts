@@ -659,7 +659,7 @@ test('a queued shift command keeps its waiting letter until pi records the match
   expect(snapshot()?.continuation).not.toContain('Owner words after the letter.')
 })
 
-test('branch checkpoints keep a stable map for two observers, a resumed observer and a fresh stretch', async () => {
+test.each(['current', 'upgrade'])('branch checkpoints preserve the map and changes across resume (%s)', async scenario => {
   const path = 'docs/api.md'
   const body = '---\ndescription: API guide\n---\n# API\n## Slots\none\n## Stable\ntwo\n'
   const root = await project({ [path]: body, '.shift/settings.toml': 'schema_version = 4\n[docs]\nsources = ["docs"]\n' })
@@ -672,7 +672,11 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
     const message = await session.on('before_agent_start', event)
     await session.on('context_with_system', { messages: [] })
     expect(JSON.stringify(event.systemPromptOptions.contextFiles)).not.toContain('API guide')
-    return { block: event.systemPromptOptions.sections.shift_map, message: JSON.stringify(message ?? '') }
+    return {
+      block: event.systemPromptOptions.sections.shift_map,
+      doctrine: event.systemPromptOptions.sections.shift,
+      message: JSON.stringify(message ?? ''),
+    }
   }
   await reader.on('session_start')
   const first = await run(reader)
@@ -685,9 +689,17 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   await writeFixture(join(root, path), content)
   expect(JSON.stringify((await writer.on('tool_result', { ...call, content: [] })) ?? '')).not.toContain('(changed)')
   expect((await run(writer)).message).not.toContain('Slots (changed)')
-  const resumed = load(root, 200_000, () => reader.saved)
+  if (scenario === 'upgrade') {
+    const entry = reader.saved.find(row => (row as { customType: string }).customType === 'shift:map-file') as {
+      data: { version: number; doctrine: string }
+    }
+    entry.data.version = 9
+    entry.data.doctrine = 'Old reminder instructions'
+  }
+  const resumed = load(root, 200_000, () => [...reader.saved, ...resumed.saved])
   await resumed.on('session_start')
   const after = await run(resumed)
+  expect(after.doctrine).toBe(first.doctrine)
   expect(after.block).toBe(first.block)
   expect(after.message).toContain('Slots (changed)')
   expect(after.message).toContain('Stable (deleted)')
@@ -968,6 +980,36 @@ test('Shift commands are available before the first prompt of a main chat', asyn
     await host.command(command)
     expect(host.saved).not.toContainEqual({ type: 'custom', customType: 'shift:role', data: 'worker' })
   }
+})
+
+test('pi resumes from a saved base using the delivered reminder on this branch, not the new target', async () => {
+  const root = await project({ '.shift/board': BOARD })
+  const about = '---\nafter: wait\nresult: shifted\ntokens: 300K → 20K\nsession: s1\n---'
+  const id = native.query(root, { action: 'begin', key: 'fixture', about, files: { board: BOARD, letter: LETTER } })
+  native.query(root, { action: 'finish', id, state: 'complete', about, limit: 30 })
+  const prompt = async (pi: ReturnType<typeof load>) => {
+    const result = await pi.on('before_agent_start', { systemPromptOptions: { sections: {}, contextFiles: [] }, messageType: 'user' })
+    return (result as { message?: { content: string } })?.message?.content ?? ''
+  }
+  const early = load(root)
+  early.setTokens(150_000)
+  await early.on('session_start')
+  expect(await early.call('shift_status')).toContain('Save reminder due at 147K')
+  const note = await prompt(early)
+  expect(note).toContain('save your working letter now')
+  const earlier = note.replace('150K of 184K used.', '840K of 1000K used.')
+  const delivered = { ...branch(0)[0], message: { role: 'toolResult', content: [{ ...JSON.parse('{"type":"text"}'), text: earlier }] } }
+  const entries: unknown[] = [delivered]
+  const late = load(root, 0, () => entries)
+  let tokens = 850_000
+  late.ctx.getContextUsage = () => ({ tokens, contextWindow: 1_016_000 })
+  await late.on('session_start')
+  expect(await late.call('shift_status')).toContain('already given at 840K')
+  tokens = 920_000
+  expect(await prompt(late)).not.toContain('save your working letter now')
+  entries.push(JSON.parse('{"type":"compaction","id":"new"}'), { ...branch(0)[0], message: { role: 'user', content: earlier } })
+  await late.on('session_tree', {})
+  expect(await prompt(late)).toContain('save your working letter now')
 })
 
 test('context progress reaches the next prompt once when enabled', async () => {
@@ -1362,11 +1404,14 @@ test('pi uses the active session settings for model overrides, disabling and the
   )
   await pi.on('session_start')
   expect(await pi.call('shift_status')).toContain('by itself at 184K')
+  expect(await pi.call('shift_status')).toContain('Save reminder at 147K')
   pi.api.getSettings = () => ({
     compaction: { reserveTokens: 80_000, keepRecentTokens: 30_000, modelOverrides: { 'probe/special': { reserveTokens: 60_000 } } },
   })
   expect(await pi.call('shift_status')).toContain('by itself at 120K')
   pi.ctx.model = { provider: 'probe', id: 'special' }
+  Object.assign(pi.ctx.model, { contextWindow: 200_000, maxTokens: 128_000 })
+  expect(await pi.call('shift_status')).toContain('Save reminder at 112K')
   expect(await pi.call('shift_status')).toContain('by itself at 140K')
   await expect(pi.call('shift', { review: 'no_changes_needed', after: 'wait' })).rejects.toThrow('keeps its last 30K')
   pi.api.getSettings = () => ({ compaction: { enabled: false } })

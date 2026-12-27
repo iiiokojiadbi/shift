@@ -7,6 +7,7 @@ import {
   FRESH_GAUGE,
   type Gauge,
   letGoGauge,
+  normalizeGauge,
   type Reading,
   renderStatus,
   shiftHint,
@@ -21,7 +22,7 @@ type Offer = {
   offset: number
   turn?: string
   text: string
-  prior?: Pick<Gauge, 'hinted' | 'milestone' | 'progressAt'>
+  prior?: Pick<Gauge, 'hinted' | 'progressAt'>
 }
 export type Sample = { gauge: Gauge; reading: Reading; offset: number; transcript?: string; offer?: Offer }
 
@@ -63,33 +64,17 @@ async function offeredHint(offer: Offer) {
   }
 }
 
-// Token events give usable capacity. Keep reminder targets separate from the unknown automatic threshold.
-function windowTargets(window: number) {
-  switch (window) {
-    case 258_400:
-      return { soft: null, final: 205_632 }
-    case 475_000:
-      return { soft: 300_000, final: 410_000 }
-    default:
-      return undefined
-  }
-}
-
+// Token events expose usable capacity, not the active thread's automatic limit.
 export function usageReading(tokens: number, window: number): Reading {
-  return { tokens, window, threshold: undefined, hintTargets: windowTargets(window) }
+  return { tokens, window, threshold: undefined }
 }
 
 export function freshSample(): Sample {
   return { gauge: FRESH_GAUGE, reading: { tokens: undefined, window: 0, threshold: undefined }, offset: 0 }
 }
 
-export function status({ gauge, reading }: Sample, softHints = true, level: 1 | 2 = 2) {
-  return renderStatus(gauge, {
-    ...reading,
-    level,
-    hintTargets: reading.threshold === undefined ? windowTargets(reading.window) : undefined,
-    softHints,
-  })
+export function status({ gauge, reading }: Sample) {
+  return renderStatus(gauge, reading)
 }
 
 // The checkpoint ties the reading and the outstanding hint to their own rollout offsets.
@@ -111,6 +96,7 @@ export async function sample(
     const { size } = await handle.stat()
     if (state.transcript && state.transcript !== transcript) state.offset = 0
     state.transcript = transcript
+    state.gauge = normalizeGauge(state.gauge)
     state.reading.level = level
     if (reset) {
       delete state.offer
@@ -121,10 +107,8 @@ export async function sample(
     if (state.offer) {
       const result = await offeredHint(state.offer)
       if (result === 'retry') {
-        // The cancelled turn never received this reminder. Re-evaluate it with the
-        // latest window, retaining a soft reminder delivered on an earlier turn.
-        const { hinted, milestone, progressAt } = state.offer.prior ?? { hinted: null }
-        state.gauge = { ...state.gauge, hinted, milestone, progressAt }
+        // Re-evaluate the cancelled reminder with the latest window.
+        state.gauge = normalizeGauge({ ...state.gauge, hinted: null, progressAt: undefined, ...state.offer.prior })
         retry = true
       }
       if (result !== 'pending' || state.offer.transcript !== transcript) delete state.offer
@@ -158,12 +142,11 @@ export async function sample(
       state.offset = start + newline + 1
     }
     if (measured || retry) {
-      const { hinted, milestone, progressAt } = state.gauge
-      const next = shiftHint(state.gauge, { ...state.reading, level, softHints: hints.soft })
+      const { hinted, progressAt } = state.gauge
+      const next = shiftHint(state.gauge, state.reading)
       state.gauge = next.gauge
       hint = next.text
-      if (hint)
-        state.offer = { level, transcript, offset: size, text: hint, prior: { hinted, milestone, progressAt }, ...(turn ? { turn } : {}) }
+      if (hint) state.offer = { level, transcript, offset: size, text: hint, prior: { hinted, progressAt }, ...(turn ? { turn } : {}) }
     }
     // Progress only describes the latest sample. Never retry an old estimate or displace a shift reminder.
     if (measured && hints.progress) {

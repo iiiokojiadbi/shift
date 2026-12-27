@@ -38,6 +38,7 @@
     "opencode/workers.ts",
     "pi/branch.ts",
     "pi/worker.ts",
+    "reminders.ts",
     "store.ts",
     "core",
     "README.md",

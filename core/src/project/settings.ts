@@ -10,7 +10,7 @@ export type Settings = {
   // Optional in the file. The set of explicit keys distinguishes an owner choice from the safe default.
   knowledge: Placement
   history: { full: number; brief: number }
-  hints: { soft: boolean; progress: boolean }
+  hints: { progress: boolean }
   files: { always: string[] }
   docs: DocsSettings
 }
@@ -44,7 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
   knowledge: 'local',
   history: { full: 1, brief: 9 },
-  hints: { soft: true, progress: false },
+  hints: { progress: false },
   files: { always: [] },
   docs: {
     sources: ['docs'],
@@ -114,13 +114,6 @@ export const SETTING_KEYS: readonly Key[] = [
     kind: 'count',
     at: ['history', 'brief'],
     about: 'Number of earlier descriptions (integer >= 0). The archive retains full + brief completed shifts.',
-  },
-  {
-    key: 'hints.soft',
-    since: 'schema 2',
-    kind: 'flag',
-    at: ['hints', 'soft'],
-    about: 'true allows an early reminder when the host has room. false delivers only the final reminder.',
   },
   {
     key: 'hints.progress',
@@ -327,6 +320,8 @@ export function settingsDocument(text: string, create: boolean, sources: string[
       if (!row.name || row.value === undefined) continue
       const name = table ? `${table}.${row.name}` : row.name
       if (name === 'schema_version') continue
+      // Earlier schema 4 templates wrote this key even when the owner chose no settings.
+      if (name === 'hints.soft' && typeof row.value === 'boolean') continue
       const key = SETTING_KEYS.find(each => each.key === name)
       if (!key) return `${SETTINGS}: unknown key \`${name}\`.`
       const given = PATH_KINDS.has(key.kind) ? asPaths(row.value) : row.value

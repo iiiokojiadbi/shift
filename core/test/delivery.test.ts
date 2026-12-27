@@ -323,7 +323,7 @@ test('a hint goes last in a tool result, in its own tag, and is told to the user
   const { courier, kept, rows } = await setUp()
   await beforeTool(courier)
   await afterTool(courier, [], TOOL)
-  kept.reading = { tokens: 600_000, window: 1_000_000, threshold: undefined }
+  kept.reading = { tokens: 920_000, window: 1_000_000, threshold: undefined }
   kept.gauge = { base: 20_000, hinted: null, unassisted: false, growth: {}, whole: true }
   await beforeTool(courier)
   const notes = await afterTool(courier, [], TOOL)
@@ -388,7 +388,7 @@ test('a prompt that did not go keeps its notes — the records, the docs, the hi
   await atPrompt(courier, { runStarts: true, owner: true })
   await put('decisions', `${DECISIONS}\n- «a new rule»`)
   await afterWrite(courier, `${ROOT}/docs/a.md`)
-  kept.reading = { tokens: 600_000, window: 1_000_000, threshold: undefined }
+  kept.reading = { tokens: 920_000, window: 1_000_000, threshold: undefined }
 
   const dropped = await atPrompt(courier, { runStarts: true, owner: true })
   expect(dropped.notes).toHaveLength(3)
@@ -410,10 +410,10 @@ test('a doc changed between the prompt and its delivery keeps the change and is 
   expect(kept.looks.written).toEqual(['docs/a.md'])
 })
 
-test('a failed waiting letter lookup leaves the final reminder available to the next tool', async () => {
+test('a failed waiting letter lookup leaves the save reminder available to the next tool', async () => {
   const { courier, kept, project, put } = await setUp()
   await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
-  kept.reading.tokens = 850_000
+  kept.reading.tokens = 950_000
   project.actor = 'writer'
   await put('history.db', '')
   project.store.archive = async (_root, input) => {
@@ -424,10 +424,10 @@ test('a failed waiting letter lookup leaves the final reminder available to the 
   expect((await afterTool(courier, [], TOOL)).join('')).toContain('save your working letter now')
 })
 
-test('a failed record checkpoint after delivery cannot undo a final reminder', async () => {
+test('a failed record checkpoint after delivery cannot undo a save reminder', async () => {
   const { courier, kept, put } = await setUp()
   await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
-  kept.reading.tokens = 850_000
+  kept.reading.tokens = 950_000
   await put('decisions', DECISIONS + '\n- Changed\n  Permanent')
   const told = await atPrompt(courier, { runStarts: true, owner: true })
   expect(told.hint?.text).toContain('save your working letter now')
@@ -437,7 +437,7 @@ test('a failed record checkpoint after delivery cannot undo a final reminder', a
   }
   await expect(told.delivered()).rejects.toThrow('Checkpoint failed')
   courier.updateLooks = update
-  expect(kept.gauge?.milestone).toBe('final')
+  expect(kept.gauge?.hinted).toBe(950_000)
   const retry = await atPrompt(courier, { runStarts: true, owner: true })
   expect(retry.notes.join('')).toContain('decisions')
   expect(retry.hint).toBeUndefined()

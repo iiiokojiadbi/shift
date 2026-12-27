@@ -730,22 +730,27 @@ test('a hint goes with a tool result and with a prompt, and a let-go starts a ne
   await bash()
   await toolResult()
   tokens = 300_000
+  expect(String((await bash()).context)).not.toContain('Shift hint')
+  tokens = 452_000
   const hinted = String((await bash()).context)
   expect(hinted).toContain('<shift note="a hint from the mod, not part of what it came with">\nShift hint')
   expect(hinted).toContain('Mostly from: Bash')
   expect(logs.filter(line => line.startsWith('to the agent — Shift hint'))).toHaveLength(1)
-  tokens = 310_000
+  tokens = 460_000
   expect(String((await bash()).context)).not.toContain('Shift hint')
-  tokens = 420_000
+  tokens = 470_000
   await $.prompt.submit({ text: 'owner', origin: { kind: 'composer' }, wait: false })
-  expect(String(prompts[0])).toContain('420K of 500K used')
+  expect(String(prompts[0])).not.toContain('Shift hint')
 
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'long history', toolUses: [], toolResults: [] }] })
   tokens = 30000
   await $.prompt.submit({ text: 'owner', origin: { kind: 'composer' }, wait: false })
   expect(String(prompts[1])).toContain('The host replaced the history')
+  tokens = 452_000
+  await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+  expect(String(prompts[2])).toContain('452K of 500K used')
   const status = await $.tool.call({ tool: 'mcp__shift__shift_status' })
-  expect(String(status.result)).toContain('Since the last shift: +0.')
+  expect(String(status.result)).toContain('Since the last shift: +422K.')
 })
 
 test('a fresh process takes the count back from the last shift and the history', async ($, on) => {
@@ -772,6 +777,36 @@ test('a fresh process takes the count back from the last shift and the history',
     'attachments and reminders': 42,
   })
 })
+
+for (const source of ['tool', 'prompt', 'quotation', 'question after quotation']) {
+  test(`a fresh process checks where the saved reminder came from (${source})`, async ($, on) => {
+    const files = project()
+    const reminder =
+      '<shift note="a hint from the mod, not part of what it came with">\nShift hint: 160K of 200K used. The host may replace the history soon. Check the board and save your working letter now. Keep working and update Next if plans change. Do not call shift for this reminder.\n</shift>'
+    const result = 'ok\n\n<system-reminder>\ntool.call hook additional context: ' + reminder + '\n</system-reminder>'
+    const prompt = '<system-reminder>\nprompt.submit hook additional context: ' + reminder + '\n</system-reminder>\n'
+    const delivered = source === 'tool' || source === 'prompt'
+    const text =
+      source === 'quotation'
+        ? 'Explain this log:\n' + result + '\n' + prompt
+        : source === 'question after quotation'
+          ? prompt + 'Explain this log'
+          : prompt
+    const content =
+      source === 'tool'
+        ? [{ ...JSON.parse('{"type":"tool_result"}'), tool_use_id: 't1', content: result }]
+        : [{ ...JSON.parse('{"type":"text"}'), text }]
+    const archive = stubSession(on, files, [], () => 165_000, 0, [{ role: 'user', content }])
+    const about = '---\nresult: shifted\ntokens: 95K → 6K\nsession: sess\n---\n'
+    archive.entries.push({ id: ID, about, state: 'complete', files: {} })
+    files.set('/proj/.shift/history.db', '')
+    const status = await $.tool.call({ tool: 'mcp__shift__shift_status' })
+    expect(String(status.result)).toContain('Since the last shift: +159K.')
+    expect(String(status.result)).toContain(delivered ? 'Save reminder already given at 160K.' : 'Save reminder due at 160K.')
+    expect(String(status.context).includes('save your working letter now')).toBe(!delivered)
+    expect(String((await $.tool.call({ tool: 'mcp__shift__shift_status' })).context)).not.toContain('save your working letter now')
+  })
+}
 
 test('the shift tool refuses a bad call', async ($, on) => {
   stubSession(on, project())
@@ -1651,7 +1686,7 @@ test('context progress on a tool result leaves the final shift reminder intact',
   tokens = 70_000
   expect(await output()).toContain('<shift note="context usage">\nContext estimate: ~430K tokens left')
   expect(await output()).not.toContain('Context estimate:')
-  tokens = 420_000
+  tokens = 452_000
   expect(await output()).toContain('save your working letter now')
 })
 
@@ -1878,12 +1913,12 @@ test('a cached threshold cannot outlive invalidation during the last model looku
   await $.session.measure({ context: { tokens, window: 200_000 }, rateLimits: [], changed: ['context'] })
   release()
   expect(await delayed).not.toContain('save your working letter now')
-  tokens = 159_600
+  tokens = 152_000
   expect(await run()).toContain('save your working letter now')
 })
 
 for (const outcome of ['dropped', 'stripped']) {
-  test('tools can deliver the final reminder after a prompt is ' + outcome, async ($, on) => {
+  test('tools can deliver the save reminder after a prompt is ' + outcome, async ($, on) => {
     let tokens = 10_000
     stubSession(on, project(), [], () => tokens)
     on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
@@ -1902,7 +1937,7 @@ for (const outcome of ['dropped', 'stripped']) {
   })
 }
 
-test('keeping only the final reminder leaves the record notice for the next tool', async ($, on) => {
+test('keeping only the save reminder leaves the record notice for the next tool', async ($, on) => {
   const files = project()
   let tokens = 10_000
   stubSession(on, files, [], () => tokens)
@@ -1947,6 +1982,7 @@ test('summary readings refresh on demand and across models without a breakdown o
   expect(await status()).toContain('automatic threshold is unknown')
   summary = { isAutoCompactEnabled: true, autoCompactThreshold: 160_000 }
   expect(await status()).toContain('by itself at 160K')
+  expect(await status()).toContain('Save reminder at 128K.')
   const before = calls
   await bash()
   await bash()
@@ -1964,7 +2000,7 @@ test('summary readings refresh on demand and across models without a breakdown o
   switchTo = 'second'
   expect(await status()).not.toContain('by itself at 100K')
   switchTo = undefined
-  tokens = 84_000
+  tokens = 80_000
   expect(String((await bash()).context)).toContain('save your working letter now')
   expect(String((await bash()).context)).not.toContain('Shift hint')
 })

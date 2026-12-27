@@ -6,6 +6,7 @@ import {
   mapCheckpoint,
   type Project,
   renderSessionFiles,
+  reusableSessionFiles,
   SESSION_FILES_VERSION,
   sessionFiles,
   taskCounts,
@@ -48,10 +49,11 @@ export async function loadFiles($: EngineInterface, project: Project, doctrine: 
   const saved = resume ? ((await $.store.get(`context:${session}`).catch(() => undefined)) as Saved | undefined) : undefined
   if (saved?.checkpoint.map && (await $.session.messages()).length) {
     const old = saved.version !== SESSION_FILES_VERSION
-    const block = old ? renderSessionFiles(await sessionFiles(project, { refresh: false })) : saved.files
+    const refreshFiles = !reusableSessionFiles(saved.version)
+    const block = refreshFiles ? renderSessionFiles(await sessionFiles(project, { refresh: false })) : saved.files
     await update($, doctrineText, () => (old ? doctrine : (saved.doctrine ?? doctrine)))
     await update($, files, () => block)
-    await update($, countsPending, () => old || !!saved.countsPending)
+    await update($, countsPending, () => refreshFiles || !!saved.countsPending)
     await update($, looks, () => ({ ...FRESH_LOOKS, ...saved.checkpoint }))
     if (old) await persistMap($)
     return

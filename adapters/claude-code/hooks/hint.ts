@@ -7,8 +7,8 @@ import {
   FRESH_GAUGE,
   gaugeStatus,
   growthOf,
-  hintOptions,
   measuredThreshold,
+  retainedReminder,
   shiftBase,
 } from '../../../core/src/index'
 import { projectOf } from './disk'
@@ -62,6 +62,28 @@ export async function statusText($: EngineInterface): Promise<string> {
   return gaugeStatus(keeperOf($))
 }
 
+// The API history embeds hook context in a user text block or inside a
+// tool result. A quoted instruction elsewhere in the chat is not a receipt.
+function hookReminder(content: unknown, tool = false): number | undefined {
+  if (Array.isArray(content)) {
+    for (const part of content) {
+      const used = part?.type === 'tool_result' ? hookReminder(part.content, true) : hookReminder(part?.text, tool)
+      if (used !== undefined) return used
+    }
+    return
+  }
+  if (typeof content !== 'string') return
+  // Prompt context occupies its own block. Tool context follows the result.
+  const hook = tool ? 'tool.call' : 'prompt.submit'
+  const prefix = `<system-reminder>\n${hook} hook additional context: `
+  const at = content.lastIndexOf(prefix)
+  if (at < 0 || (at > 0 && (!tool || !content.startsWith('\n\n', at - 2)))) return
+  const closing = '\n</system-reminder>'
+  const end = content.indexOf(closing, at)
+  if (end < 0 || (!tool && content.slice(end + closing.length).trim())) return
+  return retainedReminder(content.slice(at + prefix.length, end))
+}
+
 // The gauge in the plugin's state; the history and the base read from the session.
 export function keeperOf($: EngineInterface): GaugeKeeper {
   return {
@@ -69,10 +91,17 @@ export function keeperOf($: EngineInterface): GaugeKeeper {
     update: async change => {
       await update($, gauge, change)
     },
-    history: async () => growthOf(await $.session.messages({ as: 'api' })),
+    history: async () => {
+      const messages = await $.session.messages({ as: 'api' })
+      let hinted: number | undefined
+      for (const message of messages) {
+        if (message.role === 'user') hinted = hookReminder(message.content) ?? hinted
+      }
+      return { growth: growthOf(messages), hinted }
+    },
     base: async () => shiftBase(await projectOf($), await $.session.id()),
     reading: async () => ({
-      ...hintOptions((await projectOf($)).settings.hints),
+      progress: (await projectOf($)).settings.hints.progress,
       ...(await measurement($)),
     }),
   }

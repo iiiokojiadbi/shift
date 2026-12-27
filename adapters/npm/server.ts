@@ -21,7 +21,6 @@ import {
   type GaugeKeeper,
   gaugeStatus,
   HELD_NOTE,
-  hintOptions,
   initialSession,
   isSaved,
   isShiftReview,
@@ -40,6 +39,7 @@ import {
   ownerStarted,
   pendingNative,
   type Project,
+  promptBudget,
   registerShift,
   registerSub,
   renderSessionFiles,
@@ -48,6 +48,7 @@ import {
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
+  retainedReminder,
   retainPending,
   runEnded,
   sessionDoctrine,
@@ -180,7 +181,7 @@ const plugin: Definition = {
     const { updateWorker, workerState } = workerSessions(ctx, canEdit, keep)
     const parents = new Map<string, string | null>()
     const forks = new Map<string, string>()
-    const windows = new Map<string, number>()
+    const windows = new Map<string, { window: number; inputBudget?: number }>()
     const reports = sessionLimits()
     if (launch === 'main' && ctx.rpc) {
       await ctx.rpc
@@ -353,10 +354,10 @@ const plugin: Definition = {
           session.gauge = change(session.gauge)
           if (before && !pendingNative(session.gauge)) await saveContext(sessionID, session)
         },
-        history: async () => growthIn(await ctx.session.context({ sessionID })),
+        history: async () => historyIn(await ctx.session.context({ sessionID })),
         base: async () => shiftBase(await project(), sessionID),
         reading: async () => ({
-          ...hintOptions((await project()).settings.hints),
+          progress: (await project()).settings.hints.progress,
           tokens: (await state(sessionID)).fill,
           ...(await limits(sessionID)),
         }),
@@ -371,16 +372,22 @@ const plugin: Definition = {
       const ref = info.model ?? (await ctx.model.default().catch(() => undefined))?.data
       if (!ref || !current()) return unknown
       const key = modelKey(ref)
-      let window = windows.get(key)
-      if (!window) {
+      let capacity = windows.get(key)
+      if (!capacity) {
         const models = (await ctx.model.list().catch(() => undefined))?.data ?? []
         const model = models.find(each => each.id === ref.id && each.providerID === ref.providerID)
         const sizes = [model?.limit.input, model?.limit.context].filter((n): n is number => typeof n === 'number' && n > 0)
         if (!sizes.length || !current()) return unknown
-        window = Math.min(...sizes)
-        windows.set(key, window)
+        const window = Math.min(...sizes)
+        // Without a live report a window-only reminder could fall after the
+        // default compaction trigger. Keep this estimate out of the host threshold.
+        const buffer = Math.max(Math.floor(window * 0.15), window >= 32_000 ? 16_000 : 0)
+        const prompt = model && promptBudget(model.limit.context, model.limit.output)
+        const inputBudget = Math.min(window - buffer, prompt ?? window)
+        capacity = { window, inputBudget }
+        windows.set(key, capacity)
       }
-      return { window, threshold: reports.read(sessionID, key, window) }
+      return { ...capacity, threshold: reports.read(sessionID, key, capacity.window) }
     }
 
     // opencode lets go through a compaction the runner takes once the session is idle; the Hold rides on its hook.
@@ -1090,9 +1097,10 @@ const plugin: Definition = {
         case 'session.step.ended': {
           const tokens = data.tokens as Tokens | undefined
           if (tokens === undefined) return
-          session.fill = (tokens.input ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0)
-          const said = ((tokens.output ?? 0) + (tokens.reasoning ?? 0)) * CHARS_PER_TOKEN
-          await countGrowth(keeperOf(data.sessionID), SOURCES.responses, said)
+          // The next compaction check includes the last completed answer.
+          const answer = (tokens.output ?? 0) + (tokens.reasoning ?? 0)
+          session.fill = (tokens.input ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0) + answer
+          await countGrowth(keeperOf(data.sessionID), SOURCES.responses, answer * CHARS_PER_TOKEN)
           return
         }
         // Only a let-go asked for answers the shift's: one opencode makes by itself is `auto`. While a shift is pending
@@ -1201,20 +1209,29 @@ function errorText(error: unknown): string {
 }
 
 // The growth of the history since the last let-go, counted the way rows are counted as they come.
-function growthIn(messages: readonly unknown[]): Record<string, number> {
+function historyIn(messages: readonly unknown[]) {
   let gauge = FRESH_GAUGE
+  let hinted: number | undefined
   for (const message of messages as { type: string; status?: string; text?: string; content?: unknown }[]) {
     // A let-go that failed or still runs left the history before it whole.
-    if (message.type === 'compaction') gauge = message.status === undefined || message.status === 'completed' ? FRESH_GAUGE : gauge
-    else if (message.type === 'user') gauge = addGrowth(gauge, SOURCES.owner, message.text?.length ?? 0)
-    else if (message.type === 'synthetic') gauge = addGrowth(gauge, SOURCES.attachments, message.text?.length ?? 0)
+    if (message.type === 'compaction') {
+      if (message.status === undefined || message.status === 'completed') {
+        gauge = FRESH_GAUGE
+        hinted = undefined
+      }
+    } else if (message.type === 'user') {
+      gauge = addGrowth(gauge, SOURCES.owner, message.text?.length ?? 0)
+      hinted = retainedReminder(message.text) ?? hinted
+    } else if (message.type === 'synthetic') gauge = addGrowth(gauge, SOURCES.attachments, message.text?.length ?? 0)
     else if (message.type === 'assistant' && Array.isArray(message.content)) {
       for (const block of message.content as { type: string; name?: string; state?: { content?: unknown } }[]) {
-        if (block.type === 'tool') gauge = addGrowth(gauge, block.name ?? SOURCES.tools, contentChars(block.state?.content))
-        else gauge = addGrowth(gauge, SOURCES.responses, contentChars(block))
+        if (block.type === 'tool') {
+          gauge = addGrowth(gauge, block.name ?? SOURCES.tools, contentChars(block.state?.content))
+          hinted = retainedReminder(block.state?.content) ?? hinted
+        } else gauge = addGrowth(gauge, SOURCES.responses, contentChars(block))
       }
     }
   }
 
-  return gauge.growth
+  return { growth: gauge.growth, hinted }
 }

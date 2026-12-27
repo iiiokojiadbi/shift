@@ -40,7 +40,7 @@ For a concrete check, use the [1M window and 690K threshold example](hints.md#th
 
 ## Verify delivery and recovery
 
-- [ ] Lower the threshold after a soft reminder. Raise it or lose the reading after a final reminder. Verify the final can still fire in the first case and stays delivered in the second.
+- [ ] Lower the threshold before the save reminder. Raise it or lose the reading after delivery. Verify the reminder can fire earlier and cannot repeat. Check that the maximum output is never deducted from an input cap or effective trigger a second time.
 - [ ] Race a queued prompt with a tool result. Drop the prompt, cancel a different message, strip a neighboring notice and fail a history read. Check the actual outgoing messages for missing or repeated reminders, including any user-facing status rows.
 - [ ] Exercise refusal, interruption, delayed confirmation and restart at each supported boundary. Run the [prompt cache checks](prompt-cache-checks.md#prompt-cache-checks) for every affected role. Confirm that a retained history keeps its prefix and a replacement gets the correct fresh block once.
 - [ ] Run the [development checks](development.md#commands) and [adapter tests](development.md#tests). Load the packaged adapter in the unmodified host with a local model fixture. Verify the tools and level actually offered in each launch mode.

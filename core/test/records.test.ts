@@ -126,7 +126,7 @@ test('the summarizer gets the hold and is told not to plan', () => {
   expect(text).not.toContain('working on now')
 })
 
-test('the effective limit sets the soft and final milestones, once each per stretch', () => {
+test('the effective limit triggers one save reminder per stretch', () => {
   let gauge = FRESH_GAUGE
   const step = (tokens: number | undefined, threshold?: number) => {
     const hint = shiftHint(gauge, { tokens, window: 500_000, threshold })
@@ -136,12 +136,10 @@ test('the effective limit sets the soft and final milestones, once each per stre
   expect(step(undefined)).toBeNull()
   expect(step(20_000)).toBeNull()
   expect(step(299_999)).toBeNull()
-  const soft = step(300_000)
-  expect(soft).toContain('grown by 280K')
-  expect(soft).not.toContain(SHIFT_CHECKLIST)
-  expect(step(419_999)).toBeNull()
-  const final = step(420_000)
-  expect(final).toContain('420K of 500K used')
+  expect(step(300_000)).toBeNull()
+  expect(step(451_999)).toBeNull()
+  const final = step(452_000)
+  expect(final).toContain('452K of 500K used')
   expect(final).not.toContain(SHIFT_CHECKLIST)
   expect(final).toContain('Do not call shift for this reminder')
   expect(SHIFT_CHECKLIST).toContain('user decisions and knowledge')
@@ -149,7 +147,7 @@ test('the effective limit sets the soft and final milestones, once each per stre
   expect(SHIFT_NOW('Keep the tests')).toContain('Keep the tests')
   for (const item of [...LETTER_SECTIONS, `${ABOUT_MAX} characters`, 'no_changes_needed', 'updated'])
     expect(SHIFT_CHECKLIST).toContain(item)
-  expect(step(420_000)).toBeNull()
+  expect(step(452_000)).toBeNull()
   expect(step(490_000)).toBeNull()
 
   gauge = FRESH_GAUGE
@@ -157,30 +155,31 @@ test('the effective limit sets the soft and final milestones, once each per stre
   expect(small(0)).toBeNull()
   expect(small(154_800)).toBeNull()
   expect(small(200_000)).toBeNull()
-  expect(small(216_719)).toBeNull()
-  expect(small(216_720)).toContain('save your working letter now')
+  expect(small(209_999)).toBeNull()
+  expect(small(210_000)).toContain('save your working letter now')
   expect(small(257_000)).toBeNull()
 
   gauge = { ...FRESH_GAUGE, unassisted: true }
   expect(step(undefined)).toContain('The host replaced the history')
   expect(step(undefined)).toBeNull()
-  expect(step(430_000)).toBeNull()
-  expect(step(454_999)).toBeNull()
-  expect(step(455_000)).toContain('455K of 500K')
+  expect(step(460_000)).toBeNull()
+  expect(step(479_999)).toBeNull()
+  expect(step(480_000)).toContain('480K of 500K')
   gauge = FRESH_GAUGE
   expect(step(490_000)).toBeNull()
   expect(step(494_999)).toBeNull()
   expect(step(495_000)).toContain('495K of 500K')
   expect(step(70_000)).toBeNull()
-  expect(step(300_000)).toContain('grown by 230K')
+  expect(step(300_000)).toBeNull()
+  expect(step(452_000)).toContain('save your working letter now')
 })
 
-test('a late reading skips a soft hint near the final, including on a high starting fill', () => {
+test('a jump across the target delivers the save reminder immediately', () => {
   const reading = (tokens: number) => ({ tokens, window: 500_000, threshold: undefined })
   const gauge = { ...FRESH_GAUGE, base: 20_000 }
   expect(shiftHint(gauge, reading(370_001)).text).toBeNull()
-  expect(shiftHint(gauge, reading(421_000)).text).toContain('421K of 500K')
-  expect(renderStatus({ ...gauge, base: 180_000 }, reading(200_000))).toContain('no soft hint')
+  expect(shiftHint(gauge, reading(467_000)).text).toContain('467K of 500K')
+  expect(renderStatus({ ...gauge, base: 180_000 }, reading(200_000))).toContain('Save reminder at 452K')
 })
 
 test('a hint and the status name what the history grew from', () => {
@@ -190,12 +189,12 @@ test('a hint and the status name what the history grew from', () => {
   let gauge = addGrowth(addGrowth(addGrowth(FRESH_GAUGE, 'Read', 600), 'Bash', 300), 'your responses', 30)
   gauge = addGrowth(gauge, 'Read', 70)
   gauge = shiftHint(gauge, { tokens: 20_000, window: 1_000_000, threshold: undefined }).gauge
-  expect(shiftHint(gauge, { tokens: 600_000, window: 1_000_000, threshold: undefined }).text).toContain('Mostly from: Read 67%, Bash 30%.')
+  expect(shiftHint(gauge, { tokens: 920_000, window: 1_000_000, threshold: undefined }).text).toContain('Mostly from: Read 67%, Bash 30%.')
 
   const status = renderStatus(gauge, { tokens: 300_000, window: 1_000_000, threshold: 800_000 })
   expect(status).toContain('Used: 300K of 1000K window; the harness lets the history go by itself at 800K.')
   expect(status).toContain('Since the last shift: +280K.')
-  expect(status).toContain('next soft hint at 480K; final at 672K.')
+  expect(status).toContain('Save reminder at 736K.')
   expect(status).toContain('Grown mostly from: Read 67%, Bash 30%.')
   expect(renderStatus(FRESH_GAUGE, { tokens: undefined, window: 1_000_000, threshold: undefined })).toContain('No reading yet')
 })

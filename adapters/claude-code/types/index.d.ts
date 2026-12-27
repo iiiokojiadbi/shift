@@ -4,9 +4,9 @@ export type ShiftReview = 'updated' | 'no_changes_needed'
 export type Gauge = {
   base: number | null
   hinted: number | null
-  milestone?: 'soft' | 'final'
+  startedHigh?: boolean
   progressAt?: number
-  offeredHint?: { id: number; milestone?: 'soft' | 'final' }
+  offeredHint?: { id: number; reminder: boolean }
   offeredProgress?: number
   offeredRecovery?: number
   native?: { id: string; root: string; session: string; delivery: string; revision: string }

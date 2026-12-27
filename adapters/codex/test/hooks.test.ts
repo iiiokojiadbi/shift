@@ -428,7 +428,7 @@ test('parallel installed hooks claim a threshold once', async () => {
   }
   await usage(60000)
   await hook('SessionStart')
-  await usage(205632)
+  await usage(210400)
   const outputs = await Promise.all(Array.from({ length: 12 }, () => hook('PostToolUse')))
   expect(outputs.filter(t => t.includes('Shift hint:'))).toHaveLength(1)
 })
@@ -1233,7 +1233,7 @@ for (const rotate of [false, true]) {
       event({ type: 'token_count', info: { model_context_window: 258400, last_token_usage: { total_tokens: tokens } } })
     await writeFixture(transcript, usage(60000))
     await hook('SessionStart')
-    await appendFile(transcript, usage(206137) + event({ type: 'task_started', turn_id: 'a' }))
+    await appendFile(transcript, usage(211137) + event({ type: 'task_started', turn_id: 'a' }))
     expect(await hook('UserPromptSubmit', { turn_id: 'a', prompt: 'Work' })).toContain('save your working letter now')
     await appendFile(transcript, event({ type: 'turn_aborted', turn_id: 'a', reason: 'interrupted' }))
     const path = rotate ? join(root, 'resumed') : transcript
@@ -1477,7 +1477,7 @@ test('a project started mid-turn discovers memory-only support before the first 
   await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFixture(join(root, '.shift/board'), BOARD)
   await writeFixture(join(root, '.shift/decisions'), 'none')
-  for (const total_tokens of [60000, 206137]) {
+  for (const total_tokens of [60000, 211137]) {
     const info = { model_context_window: 258400, last_token_usage: { total_tokens } }
     await appendFile(transcript, JSON.stringify({ payload: { type: 'token_count', info } }) + '\n')
     const output = await hook('PostToolUse')

@@ -33,7 +33,6 @@ import {
   type GaugeKeeper,
   gaugeStatus,
   HELD,
-  hintOptions,
   holdOwner,
   initialSession,
   isNotice,
@@ -61,12 +60,14 @@ import {
   ownerStarted,
   pendingNative,
   type Project,
+  promptBudget,
   registerShift,
   renderSessionFiles,
   restoredNative,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
+  reusableSessionFiles,
   SESSION_FILES_VERSION,
   sessionDoctrine,
   type SessionFile,
@@ -109,6 +110,7 @@ import {
   WAIT_ENTRY,
 } from './pi/branch'
 import { piWorker } from './pi/worker'
+import { branchReminder } from './reminders'
 import { startupPort, toolPath } from './store'
 
 const nativeEntry = 'shift:native'
@@ -308,11 +310,11 @@ export default function shift(pi: ExtensionAPI): void {
           version?: number
           doctrine?: string
         } | null
-        if (saved?.version !== SESSION_FILES_VERSION || !saved.others || !saved.doctrine || saved.root !== ctx.cwd) {
+        if (!saved || !reusableSessionFiles(saved.version) || !saved.others || !saved.doctrine || saved.root !== ctx.cwd) {
           looks = FRESH_LOOKS
           break
         }
-        doctrine = saved.doctrine
+        doctrine = saved.version === SESSION_FILES_VERSION ? saved.doctrine : ''
         counts = saved.counts ?? ''
         mapFile = saved.map
         // Earlier branches always delivered the map first.
@@ -601,14 +603,16 @@ export default function shift(pi: ExtensionAPI): void {
     // A session's first run refreshes the tocs and the map before the documents' stamps are first looked at.
     const fresh = mapFile === undefined
     if (fresh) {
-      doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
       const { files, map } = await initialSession(loadedProject, carried ?? looks.map?.suggested)
       records = files
-      const mapIndex = records.findIndex(file => file.name === 'map')
-      mapFile = records[mapIndex] ?? null
+      mapFile = records.find(file => file.name === 'map') ?? null
       looks = { ...looks, map, mapNotes: [] }
       carried = undefined
       counts = await taskCounts(loadedProject)
+    }
+    if (fresh || !doctrine) {
+      doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
+      const mapIndex = mapFile ? records.indexOf(mapFile) : -1
       const others = mapFile ? records.toSpliced(mapIndex, 1) : records
       pi.appendEntry(fileEntry, { version: SESSION_FILES_VERSION, root: ctx.cwd, map: mapFile, mapIndex, counts, others, doctrine })
       pi.appendEntry(mapEntry, mapCheckpoint(looks))
@@ -887,7 +891,7 @@ export default function shift(pi: ExtensionAPI): void {
           if (source !== null) counted = addGrowth(counted, source, messageChars(message))
         }
 
-        return counted.growth
+        return { growth: counted.growth, hinted: branchReminder(ctx.sessionManager.getBranch()) }
       },
       base: async () => shiftBase(await project(), ctx.sessionManager.getSessionId()),
       reading: async () => {
@@ -896,10 +900,11 @@ export default function shift(pi: ExtensionAPI): void {
         const settings = compaction(ctx)
 
         return {
-          ...hintOptions((await project()).settings.hints),
+          progress: (await project()).settings.hints.progress,
           tokens: usage?.tokens ?? undefined,
           window,
           threshold: settings.enabled ? measuredThreshold(window, window - settings.reserveTokens) : null,
+          inputBudget: ctx.model?.contextWindow === window ? promptBudget(window, ctx.model.maxTokens) : undefined,
         }
       },
     }

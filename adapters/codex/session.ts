@@ -22,7 +22,6 @@ import {
   type Gauge,
   gaugeStatus,
   handoverModules,
-  hintOptions,
   initialSession,
   isSaved,
   isShiftReview,
@@ -163,7 +162,7 @@ export class Session {
         },
         history: async () => ({}),
         base: async () => shiftBase(await projectAt(root, id), id),
-        reading: async () => ({ ...this.reading, ...hintOptions((await projectAt(root, id)).settings.hints) }),
+        reading: async () => ({ ...this.reading, progress: (await projectAt(root, id)).settings.hints.progress }),
       },
     }
   }

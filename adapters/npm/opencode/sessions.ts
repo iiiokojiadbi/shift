@@ -19,6 +19,7 @@ import {
   type Replacement,
   type ReportReplacement,
   restoredLoop,
+  reusableSessionFiles,
   SESSION_FILES_VERSION,
   sessionFiles,
   type ShiftStart,
@@ -84,7 +85,7 @@ export type Session = {
   gauge: Gauge
   looks: Looks
   carried?: Suggestions
-  // The last step's prompt size: the history as the model read it.
+  // The last completed step including output and reasoning.
   fill: number | undefined
   // Preserve the end reason while a prompt can race the terminal event's I/O.
   run: 'running' | 'idle' | 'interrupted'
@@ -146,7 +147,9 @@ export function sessionStore(
     const block = old
       ? {
           doctrine: begun.doctrine,
-          files: renderSessionFiles(await sessionFiles(current, { refresh: false }), await taskCounts(current)),
+          files: reusableSessionFiles(saved.version)
+            ? saved.block!.files
+            : renderSessionFiles(await sessionFiles(current, { refresh: false }), await taskCounts(current)),
         }
       : saved?.block
     const removed = pending && begun.enabled && (await discarded(current, pending))

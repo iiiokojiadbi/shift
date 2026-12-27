@@ -172,6 +172,31 @@ test('OMP refreshes an unversioned main block even if its capability number stil
   expect(resumed.entries.filter(e => e.customType === 'shift:main-block')).toHaveLength(2)
 })
 
+test('OMP updates the instructions without replacing the map or dropping a queued notice', async () => {
+  const root = await project('BeforeUpgrade')
+  const first = host(root)
+  await first.emit('session_start')
+  const original = await first.prompt()
+  await first.emit('context', { messages: [] })
+  const block = first.entries.find(e => e.customType === 'shift:main-block')!.data as { version: number; doctrine: string }
+  block.version = 9
+  block.doctrine = 'Old reminder instructions'
+  await writeFixture(join(root, 'docs/example.md'), '## AfterUpgrade\n')
+  const second = host(root)
+  second.entries.push(...first.entries)
+  await second.emit('session_start')
+  const started = await second.prepare()
+  expect(started?.systemPrompt.join('\n')).toBe(original)
+  expect(started?.message?.content).toContain('AfterUpgrade')
+  // The first offer has no receipt yet. A reload still owes this notice.
+  const third = host(root)
+  third.entries.push(...second.entries)
+  await third.emit('session_start')
+  expect(await third.note()).toContain('AfterUpgrade')
+  await third.emit('context', { messages: [] })
+  expect(await third.note()).not.toContain('AfterUpgrade')
+})
+
 test('OMP can start mid-session and closes observations for denied tools', async () => {
   const root = await scratch('omp')
   const h = host(root)
@@ -1247,14 +1272,14 @@ test('OMP reserves time for the letter at background preparation without changin
     return { thresholdPercent: (100 * reported) / size, speculationPercent: hints === null ? null : (100 * hints) / size }
   })
   Object.assign(h.ctx, {
-    model: { provider: 'probe', id: 'model' },
+    model: { provider: 'probe', id: 'model', contextWindow: window, maxTokens: 32_768 },
     getContextUsage: () => ({ tokens, contextWindow: window }),
     getContextBreakdown: async () => ({ contextWindow: window, thresholdTokens: threshold }),
   })
   const status = async () => JSON.stringify(await h.execute('shift_status'))
   await h.emit('session_start')
   await h.prompt()
-  expect(await status()).toContain('final at 195K')
+  expect(await status()).toContain('Save reminder at 195K')
   expect(calls).toBeGreaterThan(0)
   h.ctx.compact = async () => {}
   await h.emit('session_start')
@@ -1262,15 +1287,15 @@ test('OMP reserves time for the letter at background preparation without changin
   for (hints of [null, 0, -1, threshold, NaN, window + 1]) {
     const text = await status()
     expect(text).toContain('at 223K')
-    expect(text).toContain('final at 187K')
+    expect(text).toContain('Save reminder at 178K')
   }
   hints = 194970
   reported = threshold - 50
-  expect(await status()).toContain('final at 187K')
+  expect(await status()).toContain('Save reminder at 178K')
   reported = threshold
   const text = await status()
   expect(text).toContain('at 223K')
-  expect(text).toContain('final at 195K')
+  expect(text).toContain('Save reminder at 195K')
   tokens = 194969
   expect(await h.note()).not.toContain('save your working letter now.')
   tokens++
@@ -1280,6 +1305,16 @@ test('OMP reserves time for the letter at background preparation without changin
   await h.emit('context', { messages: [] })
   tokens = 195000
   expect(await h.note()).not.toContain('save your working letter now.')
+  const resumed = host(h.ctx.cwd)
+  resumed.entries.push(...h.entries, { ...JSON.parse('{"type":"message"}'), message: { role: 'developer', content: reminder } })
+  resumed.ctx.getContextUsage = h.ctx.getContextUsage
+  await resumed.emit('session_start')
+  expect(JSON.stringify(await resumed.execute('shift_status'))).toContain('already given at 195K')
+  tokens = 220000
+  expect(await resumed.note()).not.toContain('save your working letter now')
+  resumed.entries.push(JSON.parse('{"type":"reset_boundary"}'))
+  await resumed.emit('session_start')
+  expect(JSON.stringify(await resumed.execute('shift_status'))).not.toContain('already given')
 })
 
 test('OMP takes the active boundary once per turn and refreshes for status and model changes', async () => {
@@ -1304,17 +1339,17 @@ test('OMP takes the active boundary once per turn and refreshes for status and m
   }
   await h.emit('session_start')
   await h.prompt()
-  expect(await status()).toContain('next soft hint at 414K; final at 580K')
+  expect(await status()).toContain('Save reminder at 635K.')
   const before = calls
   tokens = 413_999
   expect(await tool()).not.toContain('Shift hint')
   tokens++
-  expect(await tool()).toContain('Review the board')
+  expect(await tool()).not.toContain('Shift hint')
   expect(await tool()).not.toContain('Shift hint')
   expect(calls).toBe(before)
   model.id = 'two'
   thresholdTokens = 800_000
-  tokens = 579_600
+  tokens = 634_800
   expect(await tool()).not.toContain('Shift hint')
   expect(calls).toBe(before + 1)
   thresholdTokens = 690_000
@@ -1330,8 +1365,8 @@ test('OMP takes the active boundary once per turn and refreshes for status and m
   expect(await h.note()).toContain('The host replaced the history')
   await h.emit('context', { messages: [] })
   thresholdTokens = 690_000
-  expect(await status()).toContain('no soft hint before the final; final at 580K')
-  tokens = 579_600
+  expect(await status()).toContain('Save reminder at 635K.')
+  tokens = 634_800
   expect(await tool()).toContain('save your working letter now')
 })
 
@@ -1365,14 +1400,14 @@ test('OMP ignores a delayed breakdown after a model change, even at the same win
   const old = tool('old')
   await started.promise
   model.id = 'current'
-  expect(await tool('current')).toContain('Review the board')
+  expect(await tool('current')).not.toContain('Shift hint')
   release.resolve()
   expect(await old).not.toContain('Shift hint')
-  tokens = 756_000
+  tokens = 828_000
   expect(await tool('final')).toContain('save your working letter now')
 })
 
-test('OMP reports an unknown threshold without a valid breakdown and respects disabled soft reminders', async () => {
+test('OMP tolerates a retired setting and waits for a matching breakdown', async () => {
   const root = await project('Limits')
   await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[hints]\nsoft = false\n')
   const h = host(root)
@@ -1395,11 +1430,17 @@ test('OMP reports an unknown threshold without a valid breakdown and respects di
       throw Error('unavailable')
     },
   })
-  expect(await status()).toContain('final at 840K')
+  expect(await status()).toContain('Save reminder at 920K')
+  const model = { provider: 'probe', id: 'small', contextWindow: 1_000_000, maxTokens: 100_000 }
+  Object.assign(h.ctx, { model })
+  expect(await status()).toContain('Save reminder at 828K')
+  model.contextWindow = 500_000
+  expect(await status()).toContain('Save reminder at 920K')
+  model.contextWindow = 1_000_000
   Object.assign(h.ctx, { getContextBreakdown: async () => ({ contextWindow: 1_000_000, thresholdTokens: 690_000 }) })
   tokens = 414_000
   expect(await h.note()).not.toContain('Shift hint')
-  expect(await status()).toContain('no soft hint before the final; final at 580K')
-  tokens = 579_600
+  expect(await status()).toContain('Save reminder at 635K.')
+  tokens = 634_800
   expect(await h.note()).toContain('save your working letter now')
 })

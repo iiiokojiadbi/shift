@@ -32,7 +32,7 @@ export function shiftTerms(shadow: boolean) {
 }
 
 export function shiftCycle(level: SupportLevel) {
-  const routine = `At a context reminder, follow its timing. Review the board and ${REVIEW_SCOPE} at the next stage boundary for a soft reminder. At the final reminder update the board and save your private working letter now, then keep working. Revise Next if the plan changes. The host replaces history when needed. If no letter arrives after replacement, use shift_read(name="board") and shift_read(name="letter") before resuming. Check the latest request and actual results. Skip completed work.`
+  const routine = `Keep the board, letter and ${REVIEW_SCOPE} current as you finish each stage. When Shift asks you to save progress, update the board and save your private working letter now, then keep working. Revise Next if the plan changes. The host replaces history when needed. If no letter arrives after replacement, use shift_read(name="board") and shift_read(name="letter") before resuming. Check the latest request and actual results. Skip completed work.`
   if (level === 1) return `${MEMORY_ONLY} ${routine}`
   return `${routine}
 

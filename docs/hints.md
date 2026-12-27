@@ -5,60 +5,54 @@
 - Delivery
 - Why not a percentage
 
-Reminders give the main agent time to save progress before the host replaces history. Shift uses context growth and the active limit to time them. See the [research notes](research.md#lessons-from-billion-context).
+Shift asks the main agent once per stretch to save progress and keep working. The host decides when to replace history. A large result can cross the reminder target and the host's threshold before the next reading, so keep the letter current during the work.
 
 ## The rule
 
-Shift uses the automatic threshold for the active session as the effective limit L. The base is the first reading after a shift. A host can change its threshold while keeping the same window.
+Use `shift_status` to see the window, the automatic threshold when known, and the target for the save reminder. The target is a token count, measured from the start of the context. It does not require a minimum amount of new work.
 
-- With a confirmed threshold, Shift measures the remaining room up to that threshold.
-- With automatic replacement explicitly off, Shift warns about filling the reported window.
-- With an unknown threshold, Shift also uses the reported window. The host may replace the history before a reminder arrives. A missing measurement does not prove that automatic replacement is off.
+1. Use the host's confirmed automatic threshold as the limit. It can be lower than the model window, for example when the host reserves room for a reply. Never deduct output twice. When automatic replacement is explicitly off, use the reported window.
+2. When the threshold is unknown, use the reported window or a smaller input budget if the adapter can estimate one. For a model with a separate output limit, subtract that allowance from the total context capacity, then take the smaller of the result and any input cap. The estimate only schedules the reminder. Status and progress still distinguish an unknown threshold from disabled automation.
+3. Leave 8% of this limit for saving work and for the delay until the next reading. Leave at least 48,000 tokens where possible, but never reserve more than 20% of a small limit. Round the resulting target to the nearest token.
+4. When [OMP confirms a background preparation marker](adapter-omp.md#activation-and-context-limits) for this session and threshold, use that marker directly. The host already positioned it ahead of replacement.
+5. Deliver the reminder on the first available reading at or above the target. If a new stretch already starts there, wait for 5% of the limit in new growth, capped at half the remaining room with a minimum of one token.
 
-When connecting a client, [find and verify the automatic compaction threshold](adding-a-host.md#find-the-automatic-compaction-threshold). See [host measurements](adapters.md#slots) for the available signals and [calibrated reminder targets](adapter-codex.md#codex) for specific windows. The targets belong to Shift. They do not establish the host's threshold.
+| Limit used for timing | Save reminder | Room left |
+|---|---:|---:|
+| 1,000,000 | 920,000 | 80,000 |
+| 690,000 | 634,800 | 55,200 |
+| 475,000 | 427,000 | 48,000 |
+| 258,400 | 210,400 | 48,000 |
+| 128,000 | 102,400 | 25,600 |
 
-- **Context updates (optional).** In `.shift/settings.toml`, set `progress = true` in `[hints]` to show the main agent estimated tokens left until L for every 50,000 tokens of growth from the base. The default is `false`. An update suggests keeping Next current if plans change. It does not invite a shift. A jump across several steps produces one estimate. A shift reminder takes priority at the same reading, even if the window size later changes, and updates stop at the final reminder. These estimates use normal host readings, which may lag behind actual usage.
-- **Soft.** Set `[hints] soft = false` to skip this reminder, including calibrated host targets. By default, ask for a review at the next stage boundary from 60% of L after at least 200K tokens of growth. The reading must still leave 10% of L before the final target.
-- **Final.** The default target is 84% of L. [OMP](adapter-omp.md#activation-and-context-limits) can use the confirmed background preparation marker itself for the final reminder. A stretch that starts at or above it waits for 5% of L in new growth, capped at half the remaining room with a minimum of one token. A large jump can deliver the final directly. Each stretch gets at most one final reminder.
-- **Recovery.** On confirmed history replacement, [save a native snapshot](architecture.md#how-a-shift-runs) when an eligible letter exists. A waiting letter takes priority. If the snapshot is stale or unavailable, ask for a board check. A private letter with an unknown or changed delivery baseline can also prompt a read. Shared files cannot establish authorship.
-- **Rebase.** A fill below the base or the last hint starts a new count there.
+For example, a 1M window with an automatic threshold of 690K uses the 690K row. A stretch starting at 520K reaches the target at 634,800 tokens. One starting at 660K reaches it at 675K. Check [how each adapter measures usage](adapters.md#slots) before [adding a host](adding-a-host.md#find-the-automatic-compaction-threshold).
 
-| Effective limit | Soft (low starting fill) | Final | Room left at final |
-|---|---|---|---|
-| 1M | 600K | 840K | 160K |
-| 690K | 414K | 579,600 | 110,400 |
-| 500K | 300K | 420K | 80K |
-| 258K | — | 216,720 | 41,280 |
-| 128K | — | 107,520 | 20,480 |
-
-For example, a 1M window with an automatic threshold of 690K uses the 690K row. With a base of 520K the required 200K of growth would put the soft reminder past the final target. Only the final reminder applies. The agent sees it at the first available reading at or above 579,600.
-
-The agent may shift before the first hint on the user's request. Otherwise it keeps working and maintaining its records.
+**Optional progress estimates.** In `.shift/settings.toml`, set `progress = true` in `[hints]` to show the main agent the estimated distance to the known threshold or reported window every 50,000 tokens of growth. The default is `false`. A jump across several steps gives one estimate. Estimates stop at the save reminder. An old boolean `hints.soft` setting has no effect and can be removed.
 
 ## The gauge
 
-The gauge is the stretch's count: the fill it started from, the fill and kind of the last reminder, whether the last let-go was unasked, and the growth per source. The harness gives no token count per row, so every row of the main history is counted in characters by source — a tool by its name, the agent's own responses, the user's messages, attachments and reminders — and a hint names the largest shares: "Mostly from: Bash 51%, your responses 30%". This breakdown helps the agent decide which results to summarize in its working letter.
+The gauge tracks the first fill after a shift, the fill at the save reminder, pending delivery and the sources of context growth. Shift estimates source shares from the number of characters added by tools, responses, user input, attachments and reminders. Those shares help the agent decide what to summarize. They do not set the token threshold.
 
-The core keeps the gauge over a `GaugeKeeper` port; the adapter only stores it and reads its history. The gauge lives in the harness's memory, so a fresh process (a restart, a resumed session) restores it once, at the first look with a reading of the fill: the base from the last shift's `about.md` if that shift was this session's, the growth from the history as it is, plus whatever it counted meanwhile, and the last milestone inferred from the base and the current fill if the gauge has no saved hint.
+Adapters supply readings through the `GaugeKeeper` port. A fresh process can restore the base from the last saved shift for this session and reconstruct growth from history. When resuming, Shift uses the saved gauge or a retained save reminder from the current stretch. Crossing a new target after an update cannot establish that the agent received the old reminder. A suggestion to review work at a stage boundary does not count.
 
-Keep the kind of a delivered reminder across changes in the window, model or settings. A lower threshold can make a final reminder due after a soft one. A higher or missing threshold cannot turn a delivered final into a soft reminder or restart progress estimates. A fresh history without a checkpoint can infer crossings from the restored base and the current reading. A saved reminder keeps its recorded milestone.
+Lowering the limit can bring the reminder forward. Only a high first reading qualifies for the extra growth allowance, even if a later limit puts the target below the starting fill. Raising it or losing the reading cannot repeat a delivered reminder. A confirmed replacement starts a new count. A fill below the base or the fill at the last reminder also starts a new count there.
 
-A prompt reserves its reminder and any progress step it covers until the host confirms delivery. A parallel tool result can still carry a final reminder while a soft one is pending. It cannot repeat the reserved reminder. When a hook retains just the reminder, confirm it independently and leave missing notices for the next delivery. A confirmed cancellation releases the reservation for the next tool. The next prompt reevaluates an unconfirmed offer unless the host is [preparing or queuing it](adapter-opencode.md#opencode). A late receipt can only confirm its own offer, even if a new stretch starts at the same fill.
+A prompt reserves its reminder until the host confirms delivery. An estimate waiting for admission leaves the save reminder available to a concurrent tool. A cancelled prompt releases its reservation. Late receipts apply only to their own offer. See [queued prompts](adapter-opencode.md#opencode).
 
 ## Delivery
 
-In both Full and Full + Exp, a soft reminder asks for a review at a stage boundary. The final reminder asks the agent to update the board and letter now, then keep working. It can revise Next while a summary is in progress. Neither reminder asks for the shift tool.
+In Full and Full + Exp, the save reminder asks the agent to check the board, save its working letter now and keep working. It can revise Next while a summary is in progress. The reminder never calls for the shift tool.
 
 Once the host confirms an automatic replacement, the agent can receive the recovery hint even before the new history has a token count. The first available count sets the new baseline. A prompt carrying the hint reserves it while tools finish. If the prompt is dropped, the next prompt retries it. A waiting letter takes precedence. Otherwise the hint tells the agent to read the board with `shift_read(name="board")`, check the current case if resuming one and, when needed, read its working letter with `shift_read(name="letter")`.
 
-A hint goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — or between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history, so each milestone is delivered once per stretch. A host can show reminders to the user. Private recovery text stays in the agent context. In [opencode](adapter-opencode.md#opencode) the terminal shows the prepared prompt or a notification for a tool result. Other hosts can display a separate row. No hint while a shift is pending.
+A hint goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — or between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history, so the reminder stays available across later turns. A host can show reminders to the user. Private recovery text stays in the agent context. In [opencode](adapter-opencode.md#opencode) the terminal shows the prepared prompt or a notification for a tool result. Other hosts can display a separate row. No hint while a shift is pending.
 
 Only an explicit request for a new history calls for `shift(action="prepare")` in Full + Exp. The response includes the review checklist, letter format and wait instructions. Preparation leaves the history intact. Save the letter before submitting `after="wait"` and `review`.
 
 Preparation reports the estimated tokens left before automatic compaction only when the host supplies both usage and a valid automatic threshold. The window alone is not a deadline. Below 20,000 remaining tokens, prioritize critical checks and the letter. Carry unfinished checks in **Unverified**. With more room, take time to check the evidence. The estimate can change while you work.
 
-`shift_status` starts with the active main session mode, Full or Full + Exp. When a reading is available it reports the fill and window, whether the automatic threshold is known, unknown or disabled, the growth since the last shift, the next reminders and the largest sources of growth.
+`shift_status` starts with the active main session mode, Full or Full + Exp. When a reading is available it reports the fill and window, whether the automatic threshold is known, unknown or disabled, the growth since the last shift, the save reminder and the largest sources of growth.
 
 ## Why not a percentage
 
-A bare fill percentage is a bad signal: a model that sees "20%" anchors on it and refuses to fold, and the percentage says nothing about what to fold — 30% of a window can be one useful file or a dozen test logs. Two signals with different meanings instead: growth since the last shift ("there is something to let go") and the fill against the harness's own limit ("it is time, or the harness does it without your letter").
+A single percentage of the model window can arrive too late when a client reserves space for output or sets a smaller automatic threshold. A fixed token reserve would consume too much of a small window and leave too little room for a large result on a long task. The shared rule scales the margin with the usable limit. See [the research notes](research.md#lessons-from-billion-context).

@@ -10,10 +10,9 @@ export type ShiftReview = (typeof SHIFT_REVIEWS)[number]
 export type Gauge = {
   base: number | null
   hinted: number | null
-  // Earlier checkpoints recorded only the fill. A later limit cannot identify the reminder we sent.
-  milestone?: 'soft' | 'final'
+  startedHigh?: boolean
   progressAt?: number
-  offeredHint?: { id: number; milestone?: 'soft' | 'final' }
+  offeredHint?: { id: number; reminder: boolean }
   offeredProgress?: number
   offeredRecovery?: number
   native?: NativeSnapshot
@@ -67,7 +66,6 @@ export type AboutMeta = {
   result: string
 }
 
-export type HintTargets = { soft: number | null; final: number }
 // A capability of the current main session, independent of role and project settings.
 export type SupportLevel = 1 | 2
 export type Reading = {
@@ -76,8 +74,10 @@ export type Reading = {
   window: number
   // null means explicitly disabled. An absent measurement is inconclusive.
   threshold: number | null | undefined
-  hintTargets?: HintTargets
-  softHints?: boolean
+  // A verified start of background summarization for this threshold.
+  preparation?: number
+  // Conservative prompt room when only the model limits are available.
+  inputBudget?: number
   progress?: boolean
 }
 

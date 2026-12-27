@@ -29,7 +29,7 @@ export type Context = {
   mode: string
   agent: { kind: 'main' | 'sub'; name?: string }
   sessionManager: { getCwd?(): string; getSessionId(): string; getEntries(): readonly Entry[]; getBranch(): readonly Entry[] }
-  model?: { provider: string; id: string }
+  model?: { provider: string; id: string; contextWindow?: number; maxTokens?: number }
   getContextBreakdown?(): Promise<{ contextWindow: number; thresholdTokens?: number } | undefined>
   getContextUsage(): { tokens: number; contextWindow: number } | undefined
   ui: { notify(text: string, level: Level): void }

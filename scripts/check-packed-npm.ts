@@ -51,6 +51,7 @@ try {
     man.exports['./tui'],
     'omp/turn.ts',
     'pi/branch.ts',
+    'reminders.ts',
     'opencode/limits.ts',
     'archive/documents/anchors.mjs',
     'archive/backup/publish.mjs',

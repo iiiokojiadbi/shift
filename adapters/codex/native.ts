@@ -276,9 +276,7 @@ async function serve() {
               content: [
                 {
                   type: 'text',
-                  text: [supportLabel(level), status(state.usage, project.settings.hints.soft, level), level === 1 ? SERVER_HINT : '']
-                    .filter(Boolean)
-                    .join('\n'),
+                  text: [supportLabel(level), status(state.usage), level === 1 ? SERVER_HINT : ''].filter(Boolean).join('\n'),
                 },
               ],
             })

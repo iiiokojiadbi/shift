@@ -37,7 +37,7 @@ App Server 0.179.0 reports the usable window in `thread/tokenUsage/updated`. Its
 
 The hooks use the last complete usage reading in a batch to choose a reminder. Earlier readings can set the base. An interrupted offer restores the previous reminder and progress step, then checks the latest window and support level before retrying.
 
-The reminder targets come from the reported usable window. The 475,000-token window has a soft target at 300,000 and a final target at 410,000. The 258,400-token window has a single final target at 205,632, calibrated against an observed 244,800-token automatic threshold. With a 220,000-token threshold and the same reported window, 14,368 tokens remain. Other windows use the [shared rule](hints.md#the-rule).
+Both adapters apply the [shared rule](hints.md#the-rule) to usable capacity. A 475,000-token window puts the reminder at 427,000. A 258,400-token window puts it at 210,400. With a session threshold of 220,000 and the latter window, that leaves 9,600 tokens. An earlier session threshold can precede the reminder.
 
 The reported window is usable capacity. In CLI 0.170.0 the default total-scope automatic threshold is 90% of the raw model window, capped by any lower resolved model limit. Usable capacity is calculated separately from the model's headroom percentage. Identical reported windows can therefore have different automatic thresholds. A post-turn threshold, asynchronous processing or a move to a smaller model can change when the history is actually replaced. See the [limit calculation](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/core/src/session/context_window.rs) and [turn loop](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/core/src/session/turn.rs).
 

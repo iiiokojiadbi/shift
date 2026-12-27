@@ -632,7 +632,8 @@ test('the standing instructions route to small topics without repeating the cata
   expect(doctrine).toContain('shift:summary')
   expect(doctrine).toContain('reread the whole item')
   expect(doctrine).toContain('Read it in full before editing')
-  expect(doctrine).toContain('At a context reminder')
+  expect(doctrine).toContain('When Shift asks you to save progress')
+  expect(doctrine).not.toMatch(/soft reminder|final reminder/)
   const guide = tool('shift_guide')
   for (const text of [doctrine, guide.description, tool('shift').description]) {
     expect(text).not.toMatch(/once per project|before your first shift/i)
@@ -1168,7 +1169,7 @@ test('every main level maintains project knowledge even when shifts are restrict
     expect(rules.includes('before the host replaces history')).toBe(level === 1)
     expect(rules.includes('Only an explicit request')).toBe(level === 2)
     expect(rules).toContain('keep working')
-    expect(rules).toContain('At the final reminder update the board and save your private working letter now')
+    expect(rules).toContain('When Shift asks you to save progress, update the board and save your private working letter now')
     expect(rules).toContain('shift_read(name="board") and shift_read(name="letter") before resuming')
     expect(rules).not.toContain('after="continue"')
     expect(start.doctrine.includes('Only the main chat can shift.')).toBe(level !== 1)

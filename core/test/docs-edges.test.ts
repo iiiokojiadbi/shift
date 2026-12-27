@@ -103,7 +103,7 @@ test('a document written again before its note went is settled again', async () 
 })
 
 test('a hint offered before a let-go is not taken into the stretch after it', async () => {
-  let gauge: Gauge = { ...FRESH_GAUGE, base: 20_000, hinted: 800_000, milestone: 'soft', whole: true }
+  let gauge: Gauge = { ...FRESH_GAUGE, base: 20_000, whole: true }
   let reset = true
   const keeper: GaugeKeeper = {
     read: async () => gauge,
@@ -116,7 +116,7 @@ test('a hint offered before a let-go is not taken into the stretch after it', as
     },
     history: async () => ({}),
     base: async () => 20_000,
-    reading: async () => ({ tokens: 850_000, window: 1_000_000, threshold: undefined }),
+    reading: async () => ({ tokens: 950_000, window: 1_000_000, threshold: undefined }),
   }
   const offered = await offerHint(keeper)
   await offered?.take()
@@ -144,7 +144,7 @@ test("the map's opener is the mod's whole comment; a link decodes every escape a
 })
 
 test("a hint found by a change the harness ran again on a newer gauge is the last run's, or none", async () => {
-  let gauge: Gauge = { ...FRESH_GAUGE, base: 20_000, hinted: 800_000, milestone: 'soft', whole: true }
+  let gauge: Gauge = { ...FRESH_GAUGE, base: 20_000, whole: true }
   let first = true
   const keeper: GaugeKeeper = {
     read: async () => gauge,
@@ -153,13 +153,13 @@ test("a hint found by a change the harness ran again on a newer gauge is the las
       if (first) {
         first = false
         change(gauge)
-        gauge = { ...gauge, hinted: 850_000, milestone: 'final' }
+        gauge = { ...gauge, hinted: 950_000 }
       }
       gauge = change(gauge)
     },
     history: async () => ({}),
     base: async () => 20_000,
-    reading: async () => ({ tokens: 850_000, window: 1_000_000, threshold: undefined }),
+    reading: async () => ({ tokens: 950_000, window: 1_000_000, threshold: undefined }),
   }
   expect(await offerHint(keeper)).toBeNull()
 })
