@@ -2,6 +2,22 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.92.0
+
+### Upgrade note
+
+- [Update and restart your client](docs/install.md#upgrade-an-existing-project). Existing schema 4 projects need no conversion. Shift ignores the old `hints.soft` setting. If a resumed chat still gives the old two-reminder instructions, start a new chat.
+
+### Changed
+
+- The main agent gets [one reminder](docs/hints.md#the-rule) to update the board, save its working letter and keep working. Optional progress estimates remain separate. `shift_status` shows when the reminder is due.
+- With a known automatic compaction threshold, Shift uses the earlier of 92% of that threshold and the full-window target. In [OMP](docs/adapter-omp.md#activation-and-context-limits), a confirmed background preparation marker takes priority. With a 262,144-token window and a 222,822-token threshold, the reminder comes at 204,996 tokens without that marker or at 194,970 with it.
+- [OpenCode](docs/adapter-opencode.md#opencode) counts output and reasoning from the last completed step. Without a terminal report, Shift estimates input space from the model limits and the default buffer.
+
+### Fixed
+
+- On [resume](docs/hints.md#the-gauge), Shift checks whether the agent received a save reminder before the restart. A changed threshold alone cannot establish delivery. Refreshing the instructions from 0.91.0 preserves the original document map and pending change notices.
+
 ## 0.91.0
 
 ### Upgrade note
