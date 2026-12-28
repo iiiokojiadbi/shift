@@ -13,7 +13,6 @@ import { recordLabel } from '../records/names'
 import { documentationSwitch } from '../texts/prompts'
 import { noticeHeading } from '../texts/suggestions'
 import { contentCheck, describeChange, type MapMode, mapMode, outlinePrint } from './changes'
-import { observeLinks } from './link-notices'
 import { deliveredMap, type MapCursor } from './map-reads'
 import { type ConfirmedEdit } from './record-changes'
 import { type SessionSnapshot, sessionSnapshot } from './session'
@@ -35,7 +34,6 @@ type DocumentPrint = ReviewWatch &
   }
 export type MapPrints = SuggestionCursor & {
   cursor?: MapCursor
-  linkIssues?: string[]
   mode?: MapMode
   text: string
   map: Record<string, string>
@@ -152,20 +150,14 @@ export async function observeMap(
     }
   }
   const text = fingerprint(source)
-  const links = await observeLinks(project, snapshot, previous?.linkIssues)
-  if (
-    JSON.stringify(previous?.linkIssues) === JSON.stringify(links.issues) &&
-    !missed.size &&
-    previous?.text === text &&
-    sameDocumentStamps(project, previous, stamps)
-  ) {
+  if (!missed.size && previous?.text === text && sameDocumentStamps(project, previous, stamps)) {
     check.finish(previous)
     return { prints: previous, note: '' }
   }
   const { other, entries } = mapParts(source)
   const documents: Record<string, DocumentPrint> = Object.create(null)
   const addresses: AddressNotices = []
-  const changes: string[] = [...(switched ? [documentationSwitch(mode)] : []), ...links.lines]
+  const changes: string[] = switched ? [documentationSwitch(mode)] : []
   const notices = other
     .split('\n')
     .filter(line => /^(Pinned:|off:)/.test(line))
@@ -180,10 +172,6 @@ export async function observeMap(
       session.assetRoots,
       session.presentation?.plan.folded,
     )
-  if (links.issues) {
-    prints.linkIssues = links.issues
-    if (!previous && prints.cursor) prints.cursor.initialLinkIssues = links.issues
-  }
   const events: DocumentEvents = deferred ?? new Map()
   let shown: Suggestions | undefined
   if (previous && prints.notices !== previous.notices) {

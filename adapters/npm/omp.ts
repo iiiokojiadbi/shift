@@ -5,7 +5,9 @@ import {
   acknowledgeWorkerWrite,
   acknowledgeWrite,
   afterTool,
+  annotationLine,
   atPrompt,
+  attachSkills,
   beforeTool,
   canContinue,
   checkpointChanged,
@@ -49,13 +51,17 @@ import {
   RESUME_DESCRIPTION,
   resumeGo,
   resumeWithInput,
-  reusableSessionFiles,
   SESSION_FILES_VERSION,
   sessionDoctrine,
   SHIFT_COMMAND,
   SHIFT_NOW,
   SHIFT_NOW_DESCRIPTION,
   type ShiftRole,
+  skillAccess,
+  type SkillFile,
+  skillNotices,
+  type SkillReceipt,
+  skillRows,
   startSession,
   startWithCounts,
   type Suggestions,
@@ -75,6 +81,7 @@ import { branchReminder } from './reminders'
 import { projectAt, startupPort, toolPath } from './store'
 
 type Block = { version: number; level: SupportLevel; root: string; doctrine: string; files: string | null }
+const skillEntry = 'shift:skill-receipt'
 const cueEntry = 'shift:cue'
 const nativeEntry = 'shift:native'
 const blockEntry = 'shift:main-block'
@@ -106,6 +113,7 @@ async function sessionBoundaries(ctx: Context, window: number): Promise<Boundari
 
 export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, markers = sessionBoundaries) {
   let role: ShiftRole = 'unverified'
+  let promptSkills: SkillFile[] = []
   let session = ''
   let root = ''
   let enabled = false
@@ -217,13 +225,18 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       shift: () => ({ sessionId: async () => identity(ctx), now: async () => Date.now(), loop: branch }),
     })
   }
-  const load = (ctx: Context) => (roleFor(ctx) === 'main' && turn ? turn.project() : projectAt(ctx.cwd, identity(ctx)))
+  const load = async (ctx: Context) => {
+    const p = await (roleFor(ctx) === 'main' && turn ? turn.project() : projectAt(ctx.cwd, identity(ctx)))
+    if (p.settings.enabled && roleFor(ctx) === 'main' && current(ctx)) await attachSkills(p, promptSkills)
+    return p
+  }
   function reset(replaced = false) {
     carried = replaced ? (looks.map?.suggested ?? carried) : undefined
     carriedWorker = replaced ? replacedWatch(memory?.watch ?? carriedWorker) : undefined
     workerBatch.clear()
     boundary = undefined
     block = undefined
+    promptSkills = []
     delivered = undefined
     expectedMessage = undefined
     cue = false
@@ -307,10 +320,10 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       }
       if (entry.customType === blockEntry) {
         const saved = entry.data as Block
-        if (saved.root === root && reusableSessionFiles(saved.version) && saved.level === level) block = saved
+        if (saved.root === root && saved.version === SESSION_FILES_VERSION && saved.level === level) block = saved
         else {
           if (saved.root === root) carried = looks.map?.suggested
-          looks = FRESH_LOOKS
+          looks = saved.root === root ? { ...FRESH_LOOKS, mapNotes: looks.mapNotes, ownerStarted: looks.ownerStarted } : FRESH_LOOKS
         }
         break
       }
@@ -540,7 +553,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
   // On revive the host discards the prompt hook's return value. Its context
   // transform works on a fresh copy for each request, outside the transcript.
   omp.on('context', async (event, ctx) => {
-    if (!current(ctx) || !enabled) return
+    if (!current(ctx)) return
     const token = generation
     // A policy change can discard a prepared prompt and immediately run the
     // hook again. Consume its one-time notes only on the accepted request.
@@ -554,7 +567,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       delivered = undefined
       await confirm()
     }
-    if (!current(ctx, token)) return
+    if (!enabled || !current(ctx, token)) return
     // In the middle of a turn there may be no new prompt hook. This transform
     // also sees composer predictions. Replay only a fixed public cue.
     if (roleFor(ctx) === 'main') {
@@ -591,12 +604,66 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     delivered = undefined
     expectedMessage = undefined
     const token = generation
+    promptSkills = []
     if (roleFor(ctx) === 'main') await turn?.prompt()
     if (!current(ctx, token)) return
     const project = await load(ctx)
     if (!current(ctx, token)) return
     await show(ctx, project)
-    if (!current(ctx, token) || !enabled || roleFor(ctx) === 'unverified') return
+    if (!current(ctx, token) || roleFor(ctx) === 'unverified') return
+    let additions = ''
+    let confirmSkills: (() => void) | undefined
+    if (roleFor(ctx) === 'main') {
+      const lines = event.systemPrompt.flatMap(part => [...part.matchAll(/^<skills>\r?\n([\s\S]*?)^<\/skills>$/gm)].map(item => item[1]))
+      const entries = ctx.skills ?? []
+      const listed = entries.filter(
+        item =>
+          !item.hide &&
+          ['user', 'project'].includes(item._source?.level ?? '') &&
+          entries.filter(other => other.name === item.name).length === 1 &&
+          lines.length === 1 &&
+          lines[0]?.split(/\r?\n/).includes('- ' + item.name + ': ' + item.description),
+      )
+      const files: SkillFile[] = listed.map(item => ({
+        file: item.filePath,
+        name: item.name,
+        scope: item._source?.level === 'user' ? 'global' : 'project',
+      }))
+      if (files.length) {
+        const scoped = { ...project }
+        await attachSkills(scoped, files)
+        const view = await skillRows(scoped).catch(() => undefined)
+        if (!current(ctx, token)) return
+        if (view) {
+          const entries = ctx.sessionManager.getBranch()
+          const boundary = entries.findLastIndex(item => 'type' in item && (item.type === 'compaction' || item.type === 'reset_boundary'))
+          const last = entries.findLast((item, i) => i > boundary && item.customType === skillEntry)
+          const prior = last?.data as { session: string; root: string; enabled: boolean; receipt: SkillReceipt } | undefined
+          const receipt = prior?.session === session && prior.root === root && prior.enabled === enabled ? prior.receipt : undefined
+          const notice = await skillNotices(
+            view,
+            receipt,
+            enabled ? row => annotationLine(scoped, row) : undefined,
+            skillAccess(scoped, view),
+          )
+          if (!current(ctx, token)) return
+          additions = notice.text
+          confirmSkills = () => {
+            if (!current(ctx, token)) return
+            promptSkills = files
+            if (additions || Object.keys(receipt ?? {}).length !== Object.keys(notice.receipt).length)
+              omp.appendEntry(skillEntry, { session, root, enabled, receipt: notice.receipt })
+          }
+          if (!enabled && !additions) confirmSkills()
+        }
+      }
+    }
+    if (!enabled) {
+      if (!additions) return
+      expectedMessage = additions
+      delivered = async () => confirmSkills?.()
+      return note(additions)
+    }
     revived = event.reason === 'revive' && child(ctx)
     wakeNotes = []
     if (revived) return
@@ -629,15 +696,9 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
         doctrine: sessionDoctrine(project.settings, level, canContinue('omp')).doctrine,
         files: renderSessionFiles(files, counts),
       }
-      looks = { ...looks, map, mapNotes: [] }
+      looks = { ...looks, map }
     }
-    if (fresh || block.version !== SESSION_FILES_VERSION) {
-      if (!fresh)
-        block = {
-          ...block,
-          version: SESSION_FILES_VERSION,
-          doctrine: sessionDoctrine(project.settings, level, canContinue('omp')).doctrine,
-        }
+    if (fresh) {
       omp.appendEntry(blockEntry, block)
       omp.appendEntry(checkpointEntry, { root, checkpoint: mapCheckpoint(looks) })
     }
@@ -645,6 +706,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     boundary = undefined
     const told = await atPrompt(courier(ctx, project), { runStarts: true, owner: !manual, restoring: !!manual })
     if (manual?.prompt) told.notes.push(manual.prompt)
+    if (additions) told.notes.push(additions)
     const id = manual?.waiting ?? told.waiting
     let shiftStart = manual?.start ?? told.start
     if (!fresh && (manual?.restored || (id && isSaved(id)))) {
@@ -662,11 +724,12 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     await observeStart(project, 'omp', session, shiftStart, { doctrine, files })
     if (!branch.current) return
     const content = told.notes.join('\n\n')
-    if (told.startupNotice || manual?.prompt || (gauge.offeredRecovery !== undefined && gauge.native && told.hint))
+    if (additions || told.startupNotice || manual?.prompt || (gauge.offeredRecovery !== undefined && gauge.native && told.hint))
       expectedMessage = content
     const customType = id || manual?.cached ? branch.offer(id ?? '', content, manual?.cached) : 'shift'
     delivered = async () => {
       resume = undefined
+      confirmSkills?.()
       await told.delivered(false)
     }
     return {

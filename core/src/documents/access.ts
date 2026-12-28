@@ -1,8 +1,9 @@
-import { BOARD, DECISIONS, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, knowledgeGroup, LETTER, MAP, SETTINGS } from '../layout'
+import { annotationFilename, BOARD, DECISIONS, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, LETTER, MAP, SETTINGS } from '../layout'
 import { dirname, documentFile, isInside, normalize } from '../paths'
 import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
 import { docRoots, type Settings } from '../project/settings'
+import { visibleSkill } from '../records/skills'
 import { knowledgePath } from './addresses'
 import { omitted } from './exclusions'
 import { linkablePath } from './links'
@@ -118,7 +119,7 @@ export function workerAccess(project: Project) {
       if (document || [BOARD, LETTER, SETTINGS].some(name => name.toLowerCase() === path.toLowerCase())) return false
       if (/^\.shift\/(drafts|sessions)\//i.test(path)) return false
     } else {
-      if (privateFile(path) || (dirname(path) === KNOWLEDGE && !knowledgeGroup(path.slice(KNOWLEDGE.length + 1)))) return false
+      if (privateFile(path) || (dirname(path) === KNOWLEDGE && !annotationFilename(path.slice(KNOWLEDGE.length + 1)))) return false
       if (dirname(path) !== KNOWLEDGE && (!isDoc(path, docRoots(docs), docs.maxDepth, shadow) || omitted(docs.exclude, path))) return false
     }
     if (!documentFile(path, shadow) && !shared.includes(path)) return false
@@ -150,7 +151,7 @@ export function entryName(entry: string): string {
 }
 
 export function mainKnowledge(project: Project, path: string) {
-  return knowledgePath(path) && (path.includes(':') ? !!project.working?.key(path) : alwaysPath(project, path, true))
+  return knowledgePath(path) && alwaysPath(project, path, true)
 }
 
 export function sourceAccess(p: Project) {
@@ -158,7 +159,20 @@ export function sourceAccess(p: Project) {
   const checked = new Map<string, Promise<boolean>>()
   return async (targets: { path: string }[]) => {
     for (const target of targets) {
-      const path = target?.path
+      let path = target?.path
+      if (typeof path === 'string' && path.startsWith('@skills/')) {
+        const skill = visibleSkill(p, path)
+        if (!skill) return false
+        const root = (await p.store.realPath?.(p.root)) ?? p.root
+        const relative = path.split('/').slice(2).join('/')
+        if (!relative || relative.split('/').some(part => !part || part.startsWith('.'))) return false
+        const physical = relative === 'SKILL.md' ? skill.file : dirname(skill.file) + '/' + relative
+        if (!physical.startsWith(root + '/')) {
+          if (skill.scope !== 'global') return false
+          continue
+        }
+        path = physical.slice(root.length + 1)
+      }
       if (
         typeof path !== 'string' ||
         !isInside(path) ||

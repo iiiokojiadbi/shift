@@ -1,29 +1,23 @@
-import { KNOWLEDGE, MAP } from '../layout'
-import { basename, dirname } from '../paths'
+import { MAP } from '../layout'
+import { basename } from '../paths'
 import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
-import { readKnowledge } from '../project/store'
-import { agentName } from '../records/names'
-import { knowledgeMap } from '../records/validation'
-import { type KnowledgeFile } from '../types'
 import { alwaysFiles, alwaysPath, mainKnowledge, workerAccess } from './access'
 import { addressedEntry, addressSources, retainAddresses } from './address-map'
 import { type AddressSource, type FileAddresses, hasAddresses, withAddresses } from './addresses'
-import { annotateMap, type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, type LinkTarget, linkTarget } from './links'
-import { type Doc, MAP_END, MAP_START, mapBounds, mapEntryPath, mapHeading, mapParts, renderMap, withMap, workerMap } from './map-format'
+import { type Doc, MAP_END, MAP_START, mapBounds, mapHeading, mapParts, renderMap, withMap, workerMap } from './map-format'
 import { documentGroups, mapSupplement, orderMap } from './map-layout'
 import { emptyShadowScope, type ShadowIndex, shadowInventory } from './scan'
-import { shadowSections, shadowTarget } from './shadow'
-import { fitDocuments, type MapItem, type StartupMap, visibleMapText } from './startup-map'
+import { shadowSections } from './shadow'
+import { fitDocuments, type MapItem, type StartupMap } from './startup-map'
 
-function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
+function shadowDocs(snapshot: ShadowIndex) {
   const docs: Doc[] = []
   for (const [path, { hints, shape }] of Object.entries(snapshot)) {
     if (!shape) {
       docs.push({ path, description: 'unavailable', sections: [], pins: [] })
       continue
     }
-    if (!shape.archived) targets.push(shadowTarget(path, shape))
     const sections = shadowSections(shape, hints).filter(row => !row.pin)
     const pins = [...(shape.pins ?? []), ...(hints?.pins ?? [])]
     docs.push({ path, description: hints?.description || null, sections, pins, archived: !!shape.archived })
@@ -50,12 +44,11 @@ async function startupDocuments(
   project: Project,
   { source, display, worker }: { source: string; display: string; worker: boolean },
   snapshot: ShadowIndex,
-  knowledgeFiles: KnowledgeFile[],
   projection: Projection,
 ): Promise<MapView> {
   // Charge the labels the reader will see. The observer still needs canonical paths and link text.
   const entries = mapParts(display).entries
-  const sources = addressSources(entries.keys(), snapshot, knowledgeFiles)
+  const sources = addressSources(entries.keys(), snapshot)
   if (hasAddresses(project)) {
     const shared = workerAccess(project)
     try {
@@ -66,7 +59,7 @@ async function startupDocuments(
           const view = await projectDocuments(project, source, snapshot, entries, sources, files, projection)
           const lines = view.text.split('\n')
           const { start, end } = mapBounds(lines)
-          const delivered = projection.issued ? await projection.issued(agentMap(view.text)) : lines.slice(start + 1, end).join('\n')
+          const delivered = projection.issued ? await projection.issued(view.text) : lines.slice(start + 1, end).join('\n')
           retainAddresses(delivered, files)
           return { view, files }
         },
@@ -99,8 +92,7 @@ async function projectDocuments(
   if (end < 0) return { text: source }
   const first = mapHeading(lines, '## Documents', start, end)
   if (first < 0) return { text: source }
-  const knowledge = mapHeading(lines, '## Knowledge', first, end)
-  const after = knowledge >= 0 ? knowledge : end
+  const after = end
   const formatted = new Map<string, string>()
   const items: MapItem[] = []
   let pending = false
@@ -132,7 +124,7 @@ async function projectDocuments(
     const out: string[] = []
     for (let i = from; i < to; i++) {
       const line = lines[i]!
-      const path = mapEntryPath(/^- `([^`]+)`/.exec(line)?.[1], from === knowledge)
+      const path = /^- `([^`]+)`/.exec(line)?.[1]
       if (path && rows.has(path)) {
         out.push(rows.get(path)!)
         i += entries.get(path)!.split('\n').length - 1
@@ -186,24 +178,20 @@ type MapOptions = {
   inventory?: boolean
   agent?: boolean
   extras?: Map<string, string>
-  arrow?: (index: number, link: KnowledgeLink) => void
 }
 
 export async function presentedMap(
   project: Project,
   raw: string,
-  { allowed, session = false, contextOnly, snapshot, assets, inventory, issued, agent = false, extras, arrow }: MapOptions = {},
+  { allowed, session = false, contextOnly, snapshot, assets, inventory, issued, agent = false, extras }: MapOptions = {},
 ): Promise<MapView> {
   const rawRules = raw
-  const targets: LinkTarget[] = []
   if (!snapshot) ({ snapshot, assets } = await shadowInventory(project))
-  const docs = shadowDocs(snapshot, targets)
-  const knowledgeFiles = await readKnowledge(project)
-  const knowledge = knowledgeMap(knowledgeFiles)
+  const docs = shadowDocs(snapshot)
   const scope = docs.length ? undefined : await emptyShadowScope(project)
-  raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], knowledge, scope))
+  raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], scope))
   const extra =
-    session || agent || arrow || inventory
+    session || agent || inventory
       ? await mapSupplement(project, assets ?? [], session, contextOnly).catch((error: unknown) => {
           if (agent || inventory) throw error
           return {
@@ -221,21 +209,12 @@ export async function presentedMap(
   const supplement = extra?.complete
   const worker = !!allowed
   const text = allowed ? await workerMap(raw, allowed) : raw
-  const linked = await addMapLinks(project, text, targets, allowed)
-  // An authored summary can be identical to a link. Mark only generated
-  // rows with a prefix absent from the input; never infer origins by count.
-  const links = arrow && linked ? ([] as KnowledgeLink[]) : undefined
-  let linkTag: string | undefined
-  if (links) {
-    linkTag = '↳'
-    while (text.includes('↳ ' + linkTag) || text.includes('← ' + linkTag)) linkTag += linkTag
-  }
-  const display = linked?.(session || agent, links ? row => `${linkTag}${links.push(row) - 1}:` : undefined) ?? text
+  const display = text
   let presentation: ShadowPresentation | undefined
   let result = display
   if ((session || agent) && snapshot) {
-    const source = session && linked ? linked(false) : display
-    const view = await startupDocuments(project, { source, display, worker }, snapshot, knowledgeFiles, {
+    const source = display
+    const view = await startupDocuments(project, { source, display, worker }, snapshot, {
       session,
       contextOnly,
       issued,
@@ -243,7 +222,6 @@ export async function presentedMap(
     result = view.text
     presentation = view.presentation
   }
-  if (session || agent) result = agentMap(result)
   if (!worker && project.settings.files.always.length) {
     const files = extras ? [...extras.keys()].filter(path => alwaysPath(project, path)) : [...(await alwaysFiles(project)).keys()]
     if (files.length) {
@@ -260,8 +238,7 @@ export async function presentedMap(
     if (end < 0 && extra.complete) result = [result, '', MAP_START, '', MAP_END].join('\n')
     if (end >= 0 && !(snapshot && (session || agent))) {
       const first = mapHeading(lines, '## Documents', start, end)
-      const last = mapHeading(lines, '## Knowledge', first, end)
-      const after = last < 0 ? end : last
+      const after = end
       if (first >= 0) {
         const docs = documentGroups(lines.slice(first, after).join('\n').trimEnd(), path => !!snapshot[path]?.hints?.description)
         result = [...lines.slice(0, first), docs, '', ...lines.slice(after)].join('\n')
@@ -269,65 +246,14 @@ export async function presentedMap(
     }
     result = orderMap(result, extra)
   }
-  if (!project.settings.docs.sources.length && !knowledge && !supplement && !rawRules.trim() && !result.includes('## Always')) result = ''
-  if (!arrow || !links?.length || !linkTag)
-    return {
-      text: result,
-      observed: snapshot ? undefined : text,
-      presentation,
-      supplement,
-      locations: extra?.locations,
-      collections: extra?.collections,
-      assetRoots: extra?.assetRoots,
-    }
-  const lines = result.split('\n')
-  for (const [i, line] of lines.entries()) {
-    if (/^ +[↳←] /.test(line)) lines[i] = visibleMapText(line, linkTag, id => arrow(i, links[id]!))
+  if (!project.settings.docs.sources.length && !supplement && !rawRules.trim() && !result.includes('## Always')) result = ''
+  return {
+    text: result,
+    observed: snapshot ? undefined : text,
+    presentation,
+    supplement,
+    locations: extra?.locations,
+    collections: extra?.collections,
+    assetRoots: extra?.assetRoots,
   }
-  return { text: lines.join('\n'), presentation }
-}
-
-// Only generated headers change. Preserve the authored rules outside the map.
-function agentMap(text: string) {
-  if (!text.includes(KNOWLEDGE + '/')) return text
-  const lines = text.split('\n')
-  const { start, end } = mapBounds(lines)
-  for (let i = start + 1; i < end; i++) {
-    const line = lines[i]!
-    if (line.startsWith('- '))
-      lines[i] = line.replace(
-        /^(- (?:\d+ )?`)\.shift\/(knowledge\/[^/`]+\.md)`(?= — |\s*$)/,
-        (_, prefix, file) => prefix + agentName(file) + '`',
-      )
-  }
-  return lines.join('\n')
-}
-
-async function addMapLinks(project: Project, text: string, targets: LinkTarget[], allowed?: ReturnType<typeof workerAccess>) {
-  if (!text.includes('## Knowledge')) return
-  const links = await knowledgeLinks(project)
-  if (!links.length) return
-  const lines = text.split('\n')
-  const { start, end } = mapBounds(lines)
-  if (end < 0) return
-  // A displayed ## can become ambiguous through a nested heading, invisible in the
-  // map. Recheck just the linked paths, once each, before suggesting a section.
-  for (const path of new Set(links.flatMap(row => [row.file, row.document]))) {
-    if (allowed && !(await allowed(path))) continue
-    if (path === MAP || !linkablePath(path)) continue
-    if (dirname(path) !== KNOWLEDGE) continue
-    const source = await project.store.read(`${project.root}/${path}`)
-    if (source !== null) targets.push(linkTarget(path, source))
-  }
-  return annotateMap(
-    lines,
-    start,
-    end,
-    links
-      .filter(row => !linkProblem(row, targets))
-      .map(row => {
-        const address = targets.find(target => target.path === row.document)?.addresses?.get(row.section)
-        return address ? { ...row, section: address } : row
-      }),
-  )
 }

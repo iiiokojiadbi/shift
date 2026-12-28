@@ -45,15 +45,7 @@ export {
 export { outline, brokenLinks, shadowChecks } from './documents/checks'
 export { workerMap, MAP_START, MAP_END, type Doc, renderMap, withMap, mapBounds, mapParts, pinnedOver } from './documents/map-format'
 export { followWrite, settleDocs, docsReport } from './documents/upkeep'
-export {
-  docOutline,
-  archivedKnowledge,
-  mappedSource,
-  readMapped,
-  docsMentioning,
-  exactHeadingRange,
-  addressedReads,
-} from './documents/read'
+export { docOutline, mappedSource, readMapped, docsMentioning, exactHeadingRange, addressedReads } from './documents/read'
 export { shadowIndex, shadowMapIndex, type ShadowIndex, docStamps } from './documents/scan'
 export { type ShadowPresentation, mapForObservation, presentedMap } from './documents/map-render'
 export {
@@ -89,3 +81,6 @@ export {
 export * from './context/session'
 export { keepRecordsOut, staleLayout } from './project/privacy'
 export { guideText, sessionDoctrine } from './context/instructions'
+
+export * from './records/skills'
+export { openedSkill, attachSkills, skillAccess, skillRows, annotationLine } from './records/annotations'

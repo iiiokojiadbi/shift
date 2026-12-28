@@ -2,11 +2,9 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  changeLink,
   codeMap,
   discardShift,
   editRecord,
-  linkView,
   mapAddress,
   projectView,
   sessionPreview,
@@ -66,7 +64,7 @@ export function routes({ catalog, port, origin, archive }) {
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
       const match =
-        /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|links|builtins|decisions|map|records|instructions|document|code|history|contexts|sizes|backup)$/.exec(
+        /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|builtins|decisions|map|records|instructions|document|code|history|contexts|sizes|backup)$/.exec(
           url.pathname,
         )
       const project = match && (await registeredProject(match[1]))
@@ -85,9 +83,8 @@ export function routes({ catalog, port, origin, archive }) {
         id = url.searchParams.get('id')
       const editable = section === 'document' || section === 'decisions'
       const address = section === 'document' && url.searchParams.get('address')
-      const topic = section === 'document' && url.searchParams.get('topic')
-      const link = section === 'document' && url.searchParams.get('link')
-      const selection = link ? { link, heading: url.searchParams.get('heading') ?? '' } : address || topic ? { address, topic } : undefined
+      if (url.searchParams.has('topic') || url.searchParams.has('link')) return send(400, { error: 'Unknown document selector' })
+      const selection = address ? { address } : undefined
       async function documentView(change) {
         const saved = await editRecord(current, section, id, change, true, change ? undefined : selection)
         if (section === 'document' && id && !saved.sourceFile) {
@@ -122,7 +119,6 @@ export function routes({ catalog, port, origin, archive }) {
           return send(200, await projectView(current, section, id, url.searchParams.get('heading') || undefined, 'worker'))
         if ((section === 'map' || section === 'decisions') && (view === 'main' || view === 'worker'))
           return send(200, await sessionPreview(current, section, view))
-        if (section === 'links') return send(200, await linkView(current, url.searchParams.get('view') === 'choices'))
         if (section === 'map' && url.searchParams.get('view') === 'index') return send(200, await projectView(current, 'navigation'))
         if (editable && url.searchParams.get('view') === 'edit') return send(200, await documentView())
         if (section === 'cases' && url.searchParams.get('view') === 'prefix') return send(200, await cases(project.root, 'prefix'))
@@ -150,7 +146,7 @@ export function routes({ catalog, port, origin, archive }) {
         return send(200, data)
       }
       if (url.searchParams.get('view') === 'worker') return send(405, { error: 'Read-only preview' })
-      if (req.method !== 'POST' || (!editable && !['cases', 'ideas', 'links'].includes(section) && !(section === 'history' && id)))
+      if (req.method !== 'POST' || (!editable && !['cases', 'ideas'].includes(section) && !(section === 'history' && id)))
         return send(405, { error: 'Unsupported method' })
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
         return send(415, { error: 'Expected application/json' })
@@ -166,7 +162,6 @@ export function routes({ catalog, port, origin, archive }) {
         if (action !== 'discard') return send(405, { error: 'Unsupported method' })
         return send(200, await discardShift(current, id, input?.revision))
       }
-      if (section === 'links') return send(200, await changeLink(current, action, input))
       if (editable) {
         if (action !== 'replace' || !input || url.searchParams.has('heading')) return send(400, { error: 'Invalid document operation' })
         return send(200, await documentView(input))

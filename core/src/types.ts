@@ -1,4 +1,4 @@
-import type { AFTER, KINDS, SHIFT_REVIEWS } from './layout'
+import type { AFTER, SHIFT_REVIEWS } from './layout'
 import type { Placement } from './project/settings'
 
 export type ShiftAfter = (typeof AFTER)[number]
@@ -27,9 +27,7 @@ export type NativeSnapshot = { id: string; root: string; session: string; delive
 
 export type ShiftInput = { after: ShiftAfter; review: ShiftReview }
 
-export type Kind = keyof typeof KINDS
-
-// A file of `knowledge/`: its name with `.md` and its text.
+// A Markdown annotation selected for this snapshot.
 export type KnowledgeFile = { name: string; text: string }
 
 // A file loaded into every session, its path from the project's root.

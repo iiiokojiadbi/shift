@@ -164,7 +164,7 @@ export function shadowFile(root, path) {
 // A link, unreadable component or directory is never proof of deletion.
 export function absentAddress(history, store, path) {
   try {
-    if (path.startsWith('.shift/knowledge/')) return !store.working.has(agentName(path.slice(7)))
+    if (path.startsWith('.shift/annotations/')) return !store.working.has(agentName(path.slice(7)))
     const file = physical(realpathSync(dirname(dirname(history))), path, true)
     if (file) lstatSync(file)
   } catch (error) {

@@ -4,16 +4,15 @@ import { activeCases, readCases } from '../context/tasks'
 import { readingPath, workerAccess } from '../documents/access'
 import { addressTargets, knowledgePath, observeAddressSource, unavailableID } from '../documents/addresses'
 import { documentVersion } from '../documents/edits'
-import { reviewLinks } from '../documents/link-review'
-import { isLinkId } from '../documents/links'
 import { addressedReads, mappedSource } from '../documents/read'
 import { GLOSSARY } from '../layout'
 import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '../markdown'
 import { type Project } from '../project/load'
 import type { ShiftRole } from '../project/role'
 import { annotationPage, formatAnnotationPage, readAnnotations } from '../records/annotations'
-import { readNotice, type ReadReports } from '../records/mechanisms'
+import { annotationGraph } from '../records/graph'
 import { knowledgeFile, recordLabel, recordPath } from '../records/names'
+import { readNotice, type ReadReports } from '../records/read-notice'
 import { recordLines } from '../records/replacement'
 import { agentRevision } from '../records/revisions'
 import { readSourceMap } from '../records/source-map'
@@ -165,6 +164,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
   if (text === null) {
     if (!editable) throw Error('Record missing.')
     if (key && !p.working?.session) return { path, text: 'Record missing. A session identity is required to edit records.' }
+    if (knowledge) return { path, text: 'Record missing. Create another annotation with prepare and annotation="new".' }
     const draft = key && !worker ? 'checkout or ' : ''
     return { path, text: `Record missing. Use ${draft}replace with revision="new", lines="all" and the complete text in replacement.` }
   }
@@ -239,44 +239,41 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
   return blocks
 }
 
-async function readLink(project: Project, call: ReadAccess, id: string) {
-  const { links } = await reviewLinks(project, { worker: call.role === 'worker' || call.subagent, select: row => row.id === id })
-  const link = links[0]
-  if (!link) throw Error('Knowledge link unavailable.')
-  await call.checkRead?.(link.file)
-  await call.checkRead?.(link.document)
-  const label = (path: string) => recordLabel(path)
-  return [
-    id + ' · ' + (link.problem || 'Resolved'),
-    label(link.file) + ' → ' + link.topic,
-    label(link.document) + (link.section ? ' → ' + link.section : ''),
-  ].join('\n')
-}
-
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
   if (raw.sources !== undefined || raw.query !== undefined) return readSourceMap(project, raw, call.checkRead)
   call = { ...call, reports: new Map() }
+  if (raw.link !== undefined) throw Error('Unknown read selector.')
+  if (raw.annotation === 'graph') {
+    if (Object.keys(raw).some(k => raw[k] !== undefined && !['annotation', 'path', 'name', 'source'].includes(k)))
+      throw Error('Use graph with a path, annotation name or place ID.')
+    const path = raw.path === undefined ? undefined : field(raw, 'path')
+    if (path) await call.checkRead?.(path)
+    return JSON.stringify(
+      await annotationGraph(project, {
+        path,
+        annotation: raw.name === undefined ? undefined : field(raw, 'name'),
+        place: raw.source === undefined ? undefined : field(raw, 'source'),
+      }),
+    )
+  }
   const selection = raw.annotation
   const page = selection === 'at' || selection === 'review'
   const named =
     selection === 'at' && raw.path === undefined && typeof raw.name === 'string' && (raw.name === 'glossary' || !!knowledgeFile(raw.name))
   if (raw.after !== undefined && !page) throw Error('Use after only with annotation="at" or "review".')
-  if (raw.link !== undefined || raw.case !== undefined || raw.annotation !== undefined) {
-    const key = raw.link !== undefined ? 'link' : raw.case !== undefined ? 'case' : 'annotation'
+  if (raw.case !== undefined || raw.annotation !== undefined) {
+    const key = raw.case !== undefined ? 'case' : 'annotation'
     const value = raw[key]
     const extra = Object.keys(raw).filter(k => k !== key && raw[k] !== undefined)
     let text: string
-    if (key === 'link') {
-      if (typeof value !== 'string' || !isLinkId(value) || extra.length) throw Error('Use link alone with a knowledge link ID, e.g. k-12.')
-      text = await readLink(project, call, value)
-    } else if (key === 'case') {
+    if (key === 'case') {
       if (typeof value !== 'string' || !/^(?:list|archived|[A-Z][A-Z0-9]{0,11}-[1-9]\d*)$/.test(value) || extra.length)
         throw Error('Use case alone with list, archived or a case or epic ID.')
       await call.checkRead?.('.shift/cases/data.mdb')
       text = await readCases(project, value)
     } else if (
       typeof value !== 'string' ||
-      !/^(?:#\d+|annotations|at|review)$/.test(value) ||
+      !/^(?:G?#\d+|annotations|at|review)$/.test(value) ||
       extra.some(k => !page || (k !== 'after' && !(selection === 'at' && k === (named ? 'name' : 'path'))))
     )
       throw Error('Use annotation alone with #ID, annotations or review, or use "at" with a project path or a knowledge or glossary name.')

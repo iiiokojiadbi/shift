@@ -40,14 +40,13 @@ test('history reads and incomplete writes never initialize a missing archive', a
     ['working-list', {}],
     ['page', { entries: [], total: 0 }],
     ['list', []],
-    ['links-list', []],
+    ['annotation-index', []],
     ['search', []],
     ['letter-state', 'missing'],
   ])
     assert.deepEqual(await call({ action }), empty)
   for (const action of ['waiting', 'read']) await assert.rejects(call({ action }), /no saved shifts/)
-  for (const action of ['begin', 'finish', 'working-delete', 'link-remove'])
-    await assert.rejects(call({ action }), /missing initial records/)
+  for (const action of ['begin', 'finish']) await assert.rejects(call({ action }), /missing initial records/)
   await assert.rejects(call({ action: 'invalid-operation' }), /unknown archive operation/)
   const draft = { file: 'board', session: 'reader' }
   assert.deepEqual(await call({ ...draft, action: 'draft-list' }), {})
@@ -67,7 +66,7 @@ test('a failed first transaction leaves empty history usable by the next writer'
   assert.equal(existsSync(path), true)
   assert.deepEqual(await call({ action: 'working-list' }), {})
   assert.deepEqual(await call({ action: 'list' }), [])
-  await assert.rejects(call({ action: 'working-delete', file: 'knowledge/test.md' }), /no saved shift/)
+  await assert.rejects(call({ action: 'link-add' }), /unknown archive operation/)
   const id = await call(begin('valid'))
   assert.equal((await call({ action: 'read', id })).id, id)
 })
@@ -215,14 +214,10 @@ test('draft checkout preserves a concurrent edit and uses the same filesystem id
   assert.deepEqual(await archiveCall(path, { ...checkout, action: 'draft-list' }), {})
 })
 
-test('long session IDs and file names are preserved', async () => {
+test('long session IDs and literal snapshot keys are preserved', async () => {
   const path = temporary()
   const session = 'session'.repeat(500)
   const request = begin('long')
-  const name = `runbook:${'x'.repeat(4000)}`
-  const records = await archiveCall(path, write(name, 'note'))
-  assert.equal((await archiveCall(path, { action: 'working-list' }))[name].text, 'note')
-  await archiveCall(path, { action: 'working-delete', file: name, revision: records[name].revision })
   request.files = { ...request.files, ['__proto__']: 'name from the request' }
   const id = await archiveCall(path, request)
   await archiveCall(path, outcome(id, { session, wait: true }))
@@ -460,34 +455,6 @@ test('document revisions serialize processes and reconcile changed, removed and 
     symlinkSync(path, join(root, 'linked.md'))
     await assert.rejects(archiveCall(history, { action: 'document-read', file: 'linked.md' }), /Linked/)
   }
-})
-
-test('links are private metadata independent of record revisions, concurrent writers and snapshot rotation', async () => {
-  const path = temporary()
-  const call = r => archiveCall(path, r)
-  const add = { action: 'link-add', file: '.shift/knowledge/experience-edits.md', topic: 'Release', document: 'docs/guide.md' }
-  assert.deepEqual(await call({ action: 'links-list' }), [])
-  const first = await call(add)
-  assert.deepEqual(await call({ action: 'search', query: 'Release' }), [])
-  const saved = await call(write('board', 'original'))
-  const extra = { ...add, section: 'Prepare' }
-  const [a, b, c] = await Promise.all([cliCall(path, extra), cliCall(path, extra), cliCall(path, { ...add, topic: 'Checks' })])
-  assert.equal(a.id, b.id)
-  assert.notEqual(a.id, c.id)
-  assert.equal((await call({ action: 'links-list' })).length, 3)
-  await call({ action: 'link-remove', id: first.id })
-  const again = await call(add)
-  assert.notEqual(again.id, first.id)
-  await assert.rejects(call({ action: 'link-remove', id: first.id }), /Revision conflict/)
-  for (const key of ['one', 'two']) {
-    const id = await call(begin(key))
-    await call(outcome(id))
-  }
-  assert.deepEqual(await call({ action: 'working-list', key: 'with-links' }), {
-    records: saved,
-    links: await call({ action: 'links-list' }),
-  })
-  assert.equal((await call({ action: 'links-list' })).length, 3)
 })
 
 test('letter comparison uses the accepted private version only after delivery, across rotation and retries', async () => {

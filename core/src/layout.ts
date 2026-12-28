@@ -45,9 +45,6 @@ export const DOCS_PINNED_MAX_CHARS = 4000
 // a walk endless. A document deeper is not mapped.
 export const DOCS_MAX_DEPTH = 8
 
-// A knowledge file past this is split by topic.
-export const KNOWLEDGE_MAX_LINES = 400
-
 export const DIR = '.shift'
 
 // Shared selectors use a reserved namespace to separate records from project paths.
@@ -58,7 +55,7 @@ export const NAMES = {
   glossary: 'glossary',
   map: 'map',
   settings: 'settings',
-  knowledge: 'knowledge',
+  knowledge: 'annotations',
   about: 'about',
 } as const
 export const BOARD = `${DIR}/${NAMES.board}`
@@ -84,17 +81,7 @@ export const NEXT = LETTER_SECTIONS[1]
 export const HOLD = LETTER_SECTIONS[3]
 export const AFTER = ['wait', 'continue'] as const
 export const SHIFT_REVIEWS = ['updated', 'no_changes_needed'] as const
-export const KNOWLEDGE_GROUPS = ['runbook', 'experience', 'mechanism'] as const
-export function knowledgeGroup(name: string) {
-  return KNOWLEDGE_GROUPS.find(
-    kind => name.startsWith(kind + '-') && name.endsWith('.md') && name.length > kind.length + 4 && !/[/\\\0]/.test(name),
-  )
-}
-export const KINDS = {
-  runbook: ['**Shows.**'],
-  experience: ['**Why.**', '**Do.**'],
-  mechanism: [],
-} as const satisfies Record<string, readonly string[]>
+export const annotationFilename = (file: string) => /^[1-9]\d*\.md$/.test(file)
 
 // The length limit for the description shown in shift history.
 export const ABOUT_MAX = 400

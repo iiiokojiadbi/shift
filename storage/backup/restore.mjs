@@ -10,14 +10,26 @@ function restoreMemory(db, files) {
   store.initialize()
   const value = path => JSON.parse(files[path])
   if (files['map-entries.json']) db.putSync('meta:map-entries', value('map-entries.json'))
-  if (files['annotations.json']) db.putSync('meta:annotations', value('annotations.json'))
-  if (files['annotation-creations.json']) db.putSync('meta:annotation-creations', value('annotation-creations.json'))
-  store.setLinks(value('links.json'))
-  if (files['sources.json']) db.putSync('meta:sources', value('sources.json'))
-  db.putSync('sequence:knowledge-links', BigInt(value('links-sequence.json')))
+  const marks = BigInt(value('annotation-sequence.json'))
+  db.putSync('sequence:annotation', marks)
   if (files['addresses/index.json']) db.putSync('meta:addresses', value('addresses/index.json'))
   let high = 0n
   for (const path of Object.keys(files)) {
+    if (/^bindings\/[0-9a-f]{64}\.json$/.test(path)) {
+      const row = value(path)
+      if (
+        path !== `bindings/${row.id}.json` ||
+        row.id !== digest(JSON.stringify([row.path, row.section])) ||
+        row.keys.length !== row.sources.length
+      )
+        throw Error('Invalid binding')
+      store.bindings.set(row.id, row)
+    }
+    if (/^receipts\/[0-9a-f]{64}\.json$/.test(path)) {
+      const receipt = value(path)
+      if (!/^#[1-9]\d*$/.test(receipt.id) || BigInt(receipt.id.slice(1)) > marks) throw Error('Invalid creation receipt')
+      db.putSync('creation:' + path.slice(9, -5), receipt)
+    }
     if (/^addresses\/[0-9a-f]{64}\.json$/.test(path)) {
       const record = value(path)
       if (
@@ -37,15 +49,16 @@ function restoreMemory(db, files) {
       db.putSync('shadow:' + digest(record.path), record)
     }
     if (path.startsWith('revisions/') || path.startsWith('letters/')) {
-      const { name, revision, text } = value(path)
+      const { name, revision, text, origin, previous } = value(path)
       const body = path.startsWith('letters/') ? text : files[recordPath(name)]
       if (!/^r-[a-f0-9]{16}$/.test(revision) || typeof body !== 'string') throw Error('Invalid record revision')
       const number = BigInt(`0x${revision.slice(2)}`)
       if (number > high) high = number
-      store.working.set(name, { revision, text: body })
+      if (name.startsWith('#') && BigInt(name.slice(1)) > marks) throw Error('Invalid annotation sequence')
+      store.working.set(name, { revision, text: body, origin, previous })
     }
     if (/^shifts\/s-[a-f0-9]{16}\.json$/.test(path)) {
-      const { id, about, completion, files: rows } = value(path)
+      const { id, about, completion, places, files: rows } = value(path)
       if (!rows['letter']) rows['letter'] = '[Letter omitted from backup]'
       const hashes = Object.fromEntries(
         Object.entries(rows).map(([key, body]) => {
@@ -57,6 +70,7 @@ function restoreMemory(db, files) {
       store.shifts.set(id, {
         id,
         about,
+        places,
         key: `restored-${id}`,
         initial: digest(files[path]),
         state: 'complete',
@@ -96,7 +110,7 @@ export async function restore(source, target, revision, protect) {
         : repo.head()
   const files = Object.fromEntries(Object.keys(repo.tree(commit)).map(path => [path, repo.content(commit, path)]))
   const config = JSON.parse(files['format.json'])
-  if (config.format !== 2 || !files['records/board.md'] || !files['settings.toml']) throw Error('Expected a complete Shift backup')
+  if (config.format !== 3 || !files['records/board.md'] || !files['settings.toml']) throw Error('Expected a complete Shift backup')
   const root = resolve(target)
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const destination = join(root, '.shift')

@@ -13,12 +13,7 @@ import { workerContext, workerProfile } from './instructions'
 import { deliveredMap } from './map-reads'
 
 // Rebuild a cached main block when its instructions no longer match the tool contract.
-export const SESSION_FILES_VERSION = 11
-
-// The last two instruction updates preserve files and their observation checkpoint.
-export function reusableSessionFiles(version?: number) {
-  return version === 9 || version === 10 || version === SESSION_FILES_VERSION
-}
+export const SESSION_FILES_VERSION = 12
 
 // Only files go to the host. Keep the complete index and budget decision
 // together until observation or measurement finishes, even if files are copied.
@@ -87,10 +82,9 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
 }
 
 export type WorkerMemory = {
+  version: number
   root: string
   observation: ReturnType<typeof workerContext>['observation']
-  // Before rules moved into the instructions, the snapshot marked their exact span in the files.
-  rulesSpan?: { start: number; end: number }
   watch?: WorkerWatch
   tools?: boolean
   editShared?: boolean
@@ -98,7 +92,10 @@ export type WorkerMemory = {
 
 // The rendered files belong to the history. Advance the watch separately, only when the host accepts a notice.
 export async function workerMemory(project: Project, saved?: WorkerMemory | WorkerWatch, options?: KnowledgeOptions) {
-  const prior = saved?.root === project.root && 'observation' in saved && saved.observation.role === 'worker' ? saved : undefined
+  const prior =
+    saved?.root === project.root && 'observation' in saved && saved.version === SESSION_FILES_VERSION && saved.observation.role === 'worker'
+      ? saved
+      : undefined
   const watch = saved && 'files' in saved ? saved : prior?.watch
   const profile = workerProfile(options)
   const tools = profile !== 'context'
@@ -109,19 +106,12 @@ export async function workerMemory(project: Project, saved?: WorkerMemory | Work
   let observation = prior?.observation ?? current.observation
   if (prior && !sameTools) {
     // Refresh permissions without rereading or replacing the delivered project data.
-    let files = prior.observation.files
-    const span = prior.rulesSpan
-    if (span && files) {
-      const divider = '\n\n---\n\n'
-      const end = files.startsWith(divider, span.end) ? span.end + divider.length : span.end
-      files = files.slice(0, span.start) + files.slice(end)
-    }
-    observation = { ...current.observation, files }
+    observation = { ...current.observation, files: prior.observation.files }
   }
   const memory = {
+    version: SESSION_FILES_VERSION,
     root: project.root,
     observation,
-    rulesSpan: sameTools ? prior?.rulesSpan : undefined,
     watch: current.watch,
     tools,
     editShared,

@@ -30,6 +30,7 @@ import {
   nativeShift,
   observeContext,
   observeStart,
+  openedSkill,
   OWNER_NOT_STARTED,
   ownerStarted,
   type Project,
@@ -43,6 +44,7 @@ import {
   resumeGo,
   resumeWithInput,
   runEnded,
+  SESSION_FILES_VERSION,
   sessionDoctrine,
   sessionRoleFor,
   SHIFT_COMMAND,
@@ -162,13 +164,13 @@ async function roleOf($: EngineInterface, event?: object, teammate = false): Pro
 }
 
 async function workerKey($: EngineInterface, agent?: string) {
-  return `worker-block:${await sessionKey($)}:${agent ?? ''}`
+  return `worker-block:${SESSION_FILES_VERSION}:${await sessionKey($)}:${agent ?? ''}`
 }
 
-async function storedWorker($: EngineInterface, key: string, id: string) {
-  const saved = await $.store.get(key).catch(() => undefined)
-  if (saved !== undefined) return (saved as WorkerMemory | null) ?? undefined
-  return (await $.store.get(`worker-watch:${await $.session.id()}:${id}`).catch(() => undefined)) as WorkerWatch | undefined
+async function storedWorker($: EngineInterface, key: string) {
+  const saved = (await $.store.get(key).catch(() => undefined)) as WorkerMemory | WorkerWatch | null | undefined
+  if (!saved || ('observation' in saved && saved.version !== SESSION_FILES_VERSION)) return
+  return saved
 }
 
 async function resetWorker($: EngineInterface, agent?: string) {
@@ -179,7 +181,7 @@ async function resetWorker($: EngineInterface, agent?: string) {
     return next
   })
   await $.store.delete(key + ':map').catch(() => undefined)
-  const prior = agent ? undefined : await storedWorker($, key, await $.session.id())
+  const prior = agent ? undefined : await storedWorker($, key)
   const saved = prior && replacedWatch('observation' in prior ? prior.watch : prior)
   await $.store.set(key, saved ?? null).catch(() => undefined)
   if (agent) await update($, restoring, keys => [...keys.filter(k => k !== key), key])
@@ -211,7 +213,7 @@ async function workerUpdate($: EngineInterface, event: object) {
   try {
     const agent = 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : undefined
     const key = await workerKey($, agent)
-    const saved = await storedWorker($, key, agent ?? (await $.session.id()))
+    const saved = await storedWorker($, key)
     const restore = child && (await read($, restoring)).includes(key)
     if (!saved && !restore && !named) return
     const project = await projectOf($)
@@ -385,7 +387,7 @@ export const register: Register = on => {
     const done = await next(e)
     if (!e.agent_id || (await roleOf($, undefined, true)) !== 'worker') return done
     const key = await workerKey($, e.agent_id)
-    const prior = await storedWorker($, key, e.agent_id)
+    const prior = await storedWorker($, key)
     const restore = (await read($, restoring)).includes(key)
     if (!restore && prior && 'observation' in prior) return done
     const project = await projectOf($)
@@ -395,6 +397,23 @@ export const register: Register = on => {
     await $.store.set(key, { ...block.memory, classic: true }).catch(() => undefined)
     await observeContext(project, 'claude-code', e.agent_id, 'subagent-start', block.memory.observation)
     return { ...done, additionalContext: [...(done.additionalContext ?? []), block.text] }
+  })
+
+  on('skill.prompt', async ($, e, next) => {
+    const result = await next(e)
+    if (
+      !e.path ||
+      !['userSettings', 'projectSettings'].includes(e.source) ||
+      e.frontmatter['disable-model-invocation'] === true ||
+      (await read($, nonTerminal)) ||
+      (await roleOf($, e)) !== 'main'
+    )
+      return result
+    const p = await projectOf($)
+    const extra = await openedSkill(p, { name: e.skill, file: e.path, scope: e.source === 'userSettings' ? 'global' : 'project' }).catch(
+      () => '',
+    )
+    return extra ? { ...result, text: result.text + '\n\n' + extra } : result
   })
 
   on('prompt.compose', async ($, e, next) => {
@@ -412,7 +431,7 @@ export const register: Register = on => {
       const session = child ? ('agentId' in e && typeof e.agentId === 'string' ? e.agentId : undefined) : project.actor
       const key = await workerKey($, child ? session : undefined)
       const restore = child && session && (await read($, restoring)).includes(key)
-      const last = session && !restore ? await storedWorker($, key, session) : undefined
+      const last = session && !restore ? await storedWorker($, key) : undefined
       if (child && last && 'classic' in last) return composed
       const block = await registerSub(project, !child && (await read($, editor))).context(last)
       if (!block) return composed
@@ -557,9 +576,8 @@ export const register: Register = on => {
             role === 'main' && !childEvent(e)
               ? mapReader(courierOf($))
               : async change => {
-                  const id = e.agentId ?? (await $.session.id())
                   const key = await workerKey($, e.agentId)
-                  const saved = await storedWorker($, key, id)
+                  const saved = await storedWorker($, key)
                   if (!saved || !('observation' in saved) || !saved.watch) return
                   const cached = (await $.store.get(key + ':map')) as MapCursor | undefined
                   let cursor: MapCursor | undefined
@@ -575,7 +593,7 @@ export const register: Register = on => {
           workerReceipt: async (...args) => {
             if (args[0].actor !== (await $.session.id())) return
             const key = await workerKey($)
-            const saved = await storedWorker($, key, args[0].actor)
+            const saved = await storedWorker($, key)
             if (saved && 'observation' in saved) await $.store.set(key, { ...saved, watch: acknowledgeWorkerWrite(saved.watch, ...args) })
           },
           subagent: e.agentId !== undefined,

@@ -7,11 +7,9 @@ import { isInside, normalize } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
-import { annotationRecovery, type SourceIssue, sourceIssues, sourceRecovery } from '../texts/suggestions'
-import { annotationChanges } from './annotations'
+import { type SourceIssue, sourceIssues, sourceRecovery } from '../texts/suggestions'
 import { recordLabel } from './names'
 import { expansion, overlaps, samePlace } from './places'
-import { isMechanism, mechanismSources } from './validation'
 
 export type Target = {
   path: string
@@ -61,7 +59,7 @@ export async function hasSourceProof(p: Project, path: string) {
 }
 
 function navigationOwner(p: Project, path: string, section?: string) {
-  return !path.startsWith('case:') && path !== GLOSSARY && (!!section || isMechanism(path))
+  return !path.startsWith('case:') && path !== GLOSSARY && (!!section || path.startsWith(KNOWLEDGE + '/'))
 }
 
 export async function sourceReports(
@@ -133,12 +131,7 @@ export async function existingBinding(p: Project, path: string, section = '', ex
   return { path, section, reason: row.reason, sources }
 }
 
-export async function saveSources(
-  p: Project,
-  binding: Binding,
-  revision?: string,
-  change?: { recheck: true } | { label: number } | { extract: { revision: string; text: string; count: number } },
-) {
+export async function saveSources(p: Project, binding: Binding, revision?: string, change?: { recheck: true } | { label: number }) {
   if (!p.store.nativeRecords || p.problem || !p.settings.enabled) throw Error('Select a configured Shift project.')
   const { path, section, sources } = binding
   if (
@@ -149,16 +142,12 @@ export async function saveSources(
   )
     throw Error('Choose a visible record and project sources.')
   const entries = await sourceIndex(p)
+  if (path.startsWith(KNOWLEDGE + '/') && !(await recordKey(p, path))) throw Error('Choose a visible annotation.')
   const previous = entries.find(item => item.path === path && (item.section ?? '') === (section ?? ''))
   if (previous && !(await sourceAccess(p)(previous.sources))) throw Error('Choose a visible record and project sources.')
   if (sources.some(s => s.focus) && !navigationOwner(p, path, section))
-    throw Error('Choose a mechanism or a section of knowledge or documentation for code navigation.')
-  let mechanism
-  if (sources.length && isMechanism(path) && !section) {
-    mechanism = await p.store.read(p.root + '/' + path)
-    if (!mechanism || mechanismSources(mechanism).some(file => !sources.some(target => target.path === file && !target.routeOnly)))
-      throw Error('Cover every mechanism entry point before confirming.')
-  }
+    throw Error('Choose an annotation or document section for code navigation.')
+  const internal = await recordKey(p, path)
   if (revision !== undefined) {
     if (!/^s-[0-9a-f]{64}$/.test(revision)) throw Error('Use the revision from a source preview.')
     const kept = await keepRecordsOut(p)
@@ -170,7 +159,8 @@ export async function saveSources(
     previous: previous?.revision,
     ...change,
     revision,
-    mechanism,
+    origin: p.actor ? 'Main' : 'CLI',
+    ownerRevision: internal ? (await p.working?.all())?.[internal]?.revision : undefined,
     settings: p.settingsText,
     internal: await recordKey(p, path),
   })
@@ -277,7 +267,6 @@ export function sourceNotice(p: Project, path: string, text: string, rows: Sourc
   const routes = []
   const points: StartingPoint[] = []
   try {
-    const mechanism = isMechanism(path)
     const ranges = range && (Array.isArray(range) ? range : [range])
     let outline: ReturnType<typeof shadowBoundaries> | undefined
     for (const row of rows) {
@@ -311,7 +300,7 @@ export function sourceNotice(p: Project, path: string, text: string, rows: Sourc
         const selector = s.lines ? 'was L' + s.lines : (s.symbol ?? s.section ?? s.pointer)
         routes.push({ claim: row.id, label: s.path + (selector ? ' (' + selector + ')' : '') })
       }
-      if (row.state !== 'match' && (row.section || !mechanism)) warnings.push(claimIssue(p, row, row.state))
+      if (row.state !== 'match') warnings.push(claimIssue(p, row, row.state))
     }
     if (path !== GLOSSARY && (ranges || path.startsWith(KNOWLEDGE + '/'))) {
       for (const { key, file, selection, lines, section, first, note, routeOnly, routeLines } of selectedPoints(rows, ranges)) {
@@ -357,7 +346,7 @@ export function renderSources(rows: (SourceNotice | undefined)[]) {
       }
     }
   }
-  // Only an individual mechanism can already have points after its explanation.
+  // Only a single annotation can already have points after its explanation.
   let count = rows.reduce((total, row) => total + (row?.offered ?? 0), 0)
   for (const { index, point } of winners.values()) {
     if (++count <= STARTING_POINTS) lines[index]!.push(point.line)
@@ -416,15 +405,22 @@ export async function observeSources(
     const next: SourceWatch = {}
     const issues: SourceIssue[] = []
     const recovered = []
-    const marks = await annotationChanges(p, previous, next, lines)
-    for (const row of await sourceReports(p)) {
-      next[row.id] = row.state
+    const keyOf = ({ path, lines, section, symbol, pointer }: Target) =>
+      textFingerprint(JSON.stringify([path, lines, section, symbol, pointer]))
+    const reports = await sourceReports(p)
+    const skills = p.working?.skillRecords()
+    for (const row of reports) {
+      if (skills?.has(row.path)) continue
+      const status = row.state
+      const evidence = 'evidence:' + row.id
+      const pending = row.sources.filter(s => !s.routeOnly && !['match', 'moved'].includes(s.state)).map(s => [keyOf(s), s.state])
+      if (pending.length) next[evidence] = JSON.stringify(pending)
+      next[row.id] = status
       const route = 'route:' + row.id
       // A queued warning owns its delivery bit. A later observation may
       // replace the set of missing routes without accepting that warning.
       const targets = route + ':targets'
-      const key = ({ path, lines, section, symbol, pointer }: Target) =>
-        textFingerprint(JSON.stringify([path, lines, section, symbol, pointer]))
+      const key = keyOf
       const missing = lostRoutes(row)
       if (missing.length) {
         next[route] = true
@@ -434,10 +430,11 @@ export async function observeSources(
       if (missing.length && !previous[route]) issues.push(claimIssue(p, row, 'route'))
       const prior = previous[row.id]
       // A saved pending bit does not tell us which problem the reader saw.
-      const before = prior === true && row.state !== 'match' ? row.state : prior || 'match'
-      if (row.state !== 'match' && row.state !== before) issues.push(claimIssue(p, row, row.state))
+      const before = prior === true && status !== 'match' ? status : prior || 'match'
+      if (status !== 'match' && (status !== before || (next[evidence] && before === 'review' && next[evidence] !== previous[evidence])))
+        issues.push(claimIssue(p, row, status))
       // Each claim can recover its evidence and its routes independently.
-      const matched = row.state === 'match' && before !== 'match'
+      const matched = status === 'match' && before !== 'match'
       // Deleting a broken route while keeping a working sibling is not a recovery.
       const lost = previous[targets]
       let restored = false
@@ -450,7 +447,7 @@ export async function observeSources(
       if (matched || restored) recovered.push({ label: agentSourceLabel(p, row), matched, restored, first: matched && before !== 'review' })
     }
     lines.push(...sourceIssues(issues, role))
-    return { watch: next, recovery: [annotationRecovery(marks), sourceRecovery(recovered)].filter(Boolean).join('\n') }
+    return { watch: next, recovery: sourceRecovery(recovered) }
   } catch {
     return { watch: previous ?? {}, recovery: '' }
   }

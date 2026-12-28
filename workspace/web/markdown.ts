@@ -7,7 +7,7 @@ import { markdownSource } from '../markdown-source'
 
 // Only the sanitizer prefixes IDs, keeping the generated footnote links and targets in sync.
 const processor = markdownSource().use(rehype, { clobberPrefix: '' }).use(sanitize)
-// Built-in templates use angle brackets for placeholders such as runbook-<subject>.md.
+// Built-in templates use angle brackets for placeholders such as <path>.
 const instructions = processor().data('micromarkExtensions', [{ disable: { null: ['htmlFlow', 'htmlText'] } }])
 
 export function markdown(text: string, linkCases: boolean | string[] = false, kind?: 'instructions') {

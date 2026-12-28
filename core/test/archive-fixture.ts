@@ -2,7 +2,6 @@
 // transactions, retention, retries and the on-disk format.
 type Entry = { id: string; about: string; state: string; files: Record<string, string> }
 export type ArchiveFixture = {
-  links?: unknown[]
   working?: Record<string, { revision: string; text: string }>
   entries: Entry[]
   waiting: Record<string, string>
@@ -15,13 +14,9 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
   switch (query.action) {
     case 'map-entries':
       return '[]'
-    case 'links-list':
-      return JSON.stringify(state.links ?? [])
     case 'working-list':
-      if (query.key === 'migration')
-        return JSON.stringify({ format: 'SQLite', records: state.working ?? {}, waiting: Object.keys(state.waiting).length, pending: 0 })
-      if (query.key === 'upgrade') return 'false'
-      if (query.key === 'with-links') return JSON.stringify({ records: state.working ?? {}, links: state.links ?? [] })
+      if (query.key === 'migration') return JSON.stringify({ format: 'SQLite', waiting: Object.keys(state.waiting).length, pending: 0 })
+      if (query.key === 'records') return JSON.stringify({ records: state.working ?? {}, annotations: [], sources: [] })
       return JSON.stringify(state.working ?? {})
     case 'working-write': {
       state.working ??= {}

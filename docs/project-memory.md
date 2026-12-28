@@ -4,7 +4,7 @@
   - Case reads and the board snapshot
   - Current focus
 - Decisions, glossary and map
-  - Map and topic summaries
+  - Map and annotation titles
   - Change notices and the document cache
 - Saved shifts
   - Restore a waiting letter
@@ -44,7 +44,7 @@ The [built-in rules](workspace-context.md#read-the-context) live in the startup 
 
   Shift filters new session blocks. The complete record remains available for editing and in saved shifts. A host can copy previous messages into a child, and processes with file access can still read project data. Update every host before using targeted rules. Older versions may send the full record and reject the new duration syntax.
 
-  Give each independent requirement its own bullet. Keep wording that determines meaning. Combine only duplicates or refinements of the same requirement. Never merge independent rules just to save space. Follow the project's knowledge policy for reusable procedures (Runbooks), pitfalls (Experience) and explanations (Mechanisms). Shared project contracts belong in project documentation.
+  Give each independent requirement its own bullet. Keep wording that determines meaning. Combine only duplicates or refinements of the same requirement. Never merge independent rules just to save space. Keep procedures in skills and reusable findings in project annotations. Shared project contracts belong in project documentation.
 
   The `decisions` record has no line limit. Review its token cost at 3,000 and 5,000 tokens per role. The main and worker totals include file framing and visible decisions. Built-in rules count toward instructions instead. An upward crossing for either role gives the main agent one short reminder in the write result or the existing change notice. A drop below a threshold allows another reminder on the next crossing. Opening a large record or resuming a session does not trigger reminders. If the local tokenizer is unavailable, reports label their estimates and automatic reminders stay quiet. Size never blocks a save or shift, truncates a rule or changes recipients.
 
@@ -58,20 +58,13 @@ The [built-in rules](workspace-context.md#read-the-context) live in the startup 
 - **glossary** holds project vocabulary and meanings agreed with the user. Shift supplies its own terminology in the instructions and leaves existing entries alone. Give each term a `## <term>` heading and a one-line `Means` definition. Add `Variants` for other spellings, `Avoid` for misleading names and `Where` for scope. Use `Unconfirmed` until the user verifies an inferred meaning.
 - **map** contains the user's rules for keeping knowledge and a map. Read the complete current map with `shift_read(name="map", full=true)`. In [Shadow Docs](shadow-docs.md#shadow-docs), Shift builds it at read time, including when the project has no map record. The rules remain separate from the generated entries.
 
-### Map and topic summaries
+### Map and annotation titles
 
 Shift computes the current map in memory. It preserves authored rules outside the generated block. It never writes the computed entries back to the record or the source documents.
 
 After changing code, check the relevant sections in the map and pass the changed paths together to `docs_mentioning(files=["src/a.ts", "src/b.ts"])`. The result lists each matching document once without repeating the input filenames. The search ignores folders and matches whole names. `No matches.` only means the names were absent from the documents visible to the caller. A section can still describe the behavior. Pass even one path in `files`.
 
-Each runbook and experience topic needs a one-sentence summary immediately below its level-two heading. For ordinary documents use private hints.
-
-```md
-## Delivery
-<!-- shift:summary Trace when a reminder reaches the next prompt or tool result. -->
-```
-
-When revising a topic, reread its summary against the finished text. The Documents section of `shift_setup` lists missing knowledge summaries. Headings without a hint still appear.
+For [annotations](annotations.md), lead with a useful question or short finding. The same ID remains on the map when the text grows. Heading paths are available on request. Open a linked file to verify its details.
 
 ### Change notices and the document cache
 

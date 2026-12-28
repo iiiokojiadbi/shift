@@ -24,6 +24,14 @@ export async function writeFixture(path: string, text: string, options?: { mode?
   const current = await record(path, session)
   if (!current) return writeFile(path, text, { mode: options?.mode })
   const { archiveCall, db, name, entry } = current
+  if (!entry && name.startsWith('#')) {
+    const settings = await readFile(join(db, '../settings.toml'), 'utf8').catch(() => null)
+    const fields = { settings, id: 'new', places: [], detach: [], replacement: text }
+    const { revision } = await archiveCall(db, { action: 'annotation-preview', ...fields })
+    const saved = await archiveCall(db, { action: 'annotation-save', ...fields, revision })
+    if (saved.id !== name) throw Error('Unexpected annotation fixture ID')
+    return
+  }
   await archiveCall(db, { action: 'working-write', session, changes: { [name]: { text, revision: entry?.revision ?? '' } } })
 }
 export async function readFixture(path: string) {

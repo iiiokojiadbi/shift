@@ -7,29 +7,25 @@ import { createSignal, onSettled, Show } from 'solid-js'
 import { exactHeadingRange } from '../../../core/src/documents/read'
 import { sectionRange, type ShadowHints, shadowMode } from '../../../core/src/markdown'
 import { budgetLevel, type DecisionBudget } from '../../../core/src/records/decision-budget'
-import type { MechanismStatus } from '../../../core/src/records/mechanisms'
 import { decisionPage, type Duration, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
 import { slug } from '../../heading-slug'
-import { knowledgeTopicRange, marginNotes } from '../../navigation'
+import { marginNotes } from '../../navigation'
 import { checkDecisionBlocks, decisionError } from '../composer/decisions'
 import { Visual } from '../composer/visual'
-import { date, t } from '../i18n'
+import { t } from '../i18n'
 import { fragment } from '../markdown'
 import { api, icon, run } from '../ui'
 import { Annotations, type Canvas, type Notes } from './annotations'
 import { CodeLinks, type CodePoint } from './code'
 import { Action, Confirmation } from './controls'
-import { Related, type RelatedView } from './related'
 import styles from './reader.module.css'
 
 interface Reader {
   text: string
   navigation?: HTMLElement
-  mechanism?: MechanismStatus
   code?: CodePoint[]
   codeEndpoint?: string
   presentation?: string | HTMLElement
-  related?: RelatedView
   mapTargets?: { label: string; open: () => Promise<void> }[]
   follow?: (href: string) => Promise<void>
   edit?: {
@@ -39,7 +35,6 @@ interface Reader {
     sourceFile?: boolean
     addressHeading?: string
     range?: ReturnType<typeof sectionRange>
-    topic?: string
     shadow?: boolean
     hints?: ShadowHints
     guard: (check: () => boolean) => void
@@ -183,40 +178,15 @@ function excerpt(source: string, { first, after }: ReturnType<typeof sectionRang
   }
 }
 
-function checkLabel(check: MechanismStatus) {
-  if (check.state === 'unknown') return t('mechanismUnknown')
-  if (check.state === 'unverified') return t('mechanismUnverified')
-  return [
-    check.state === 'match' && t('mechanismMatch'),
-    check.changed?.length ? t('mechanismChanged', { paths: check.changed.join(', ') }) : '',
-    check.unavailable?.length ? t('mechanismMissing', { paths: check.unavailable.join(', ') }) : '',
-    check.at && date(check.at),
-    check.branch,
-    check.commit?.slice(0, 8),
-    check.dirty && t('mechanismDirty'),
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
 function TextView(props: Reader) {
   const edit = props.edit
-  const related = props.related
   if (!edit && props.path && !props.path.endsWith('.md'))
     return (
       <article class={styles.article}>
         <pre>{props.text}</pre>
       </article>
     )
-  if (!edit)
-    return related ? (
-      <>
-        {article(props)}
-        <Related view={related} ready={() => true} />
-      </>
-    ) : (
-      article(props)
-    )
+  if (!edit) return article(props)
   const decisions = edit.decisions
   const mode = !!(edit.shadow || edit.sourceFile) && shadowMode(props.path ?? '')
   const sourceEditor = mode === 'txt' || mode === 'mdx'
@@ -226,9 +196,8 @@ function TextView(props: Reader) {
   function currentSection(hints?: ShadowHints) {
     if (!props.section) return
     try {
-      const range = edit?.topic
-        ? knowledgeTopicRange(original, edit.topic)
-        : edit?.addressHeading && props.path
+      const range =
+        edit?.addressHeading && props.path
           ? exactHeadingRange(original, props.path, edit.addressHeading)
           : sectionRange(original, props.section, mode, hints)
       return excerpt(original, range)
@@ -286,7 +255,6 @@ function TextView(props: Reader) {
     observer.observe(spread)
     return () => observer.disconnect()
   })
-  const [check, setCheck] = createSignal(props.mechanism)
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal('')
   const [discard, setDiscard] = createSignal(false)
@@ -330,7 +298,7 @@ function TextView(props: Reader) {
           .map(node => node.attrs.originalGroup)
         text = saveDecisionPage(original, decisions, text, audience(), order)
       }
-      const selectedEdit = part && (edit.addressHeading || edit.topic || edit.range) ? text : undefined
+      const selectedEdit = part && (edit.addressHeading || edit.range) ? text : undefined
       if (part) text = part.replace(text)
       if (sourceEditor && original.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
       // Older workspace servers return only the saved text. Check it again
@@ -342,7 +310,6 @@ function TextView(props: Reader) {
       }
       const result = await api(edit.path, { action: 'replace', input: { text, revision } })
       setBudget(result.budget)
-      setCheck(result.mechanism)
       setPoints(result.code)
       revision = result.revision
       original = result.text
@@ -400,21 +367,7 @@ function TextView(props: Reader) {
       data-show-notes={(!!notes() && panel().visible) || undefined}
     >
       <div class={styles.mode}>
-        {props.navigation && (
-          <div class={styles.location}>
-            {props.navigation}
-            <Show keyed when={check()}>
-              {status => {
-                const label = () => (dirty() ? t('mechanismUnverified') : checkLabel(status))
-                return (
-                  <small class={styles.proof} title={label()}>
-                    {label()}
-                  </small>
-                )
-              }}
-            </Show>
-          </div>
-        )}
+        {props.navigation && <div class={styles.location}>{props.navigation}</div>}
         <Show keyed when={decisions && budget()}>
           {totals => (
             <div class={styles.budget} data-decision-budget="">
@@ -545,11 +498,6 @@ function TextView(props: Reader) {
               />
             )}
           </Show>
-          {related && (
-            <Show keyed when={generation()}>
-              {_key => <Related view={part ? related : { ...related, section: undefined }} ready={ready} />}
-            </Show>
-          )}
         </div>
       </div>
       <Show when={discard()}>

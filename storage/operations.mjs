@@ -1,5 +1,4 @@
 import { annotationIndex } from './annotations.mjs'
-import { mechanismOperation } from './mechanisms.mjs'
 import { contentID, currentRecords, recordKey, workingOperation } from './records.mjs'
 import { sourceIndex } from './sources.mjs'
 
@@ -9,6 +8,7 @@ const read = { readOnly: true, create: false }
 const write = { readOnly: false, create: false }
 const create = { readOnly: false, create: true }
 const initialize = { ...create, initialize: true }
+
 const emptyList = { ...read, empty: () => [] }
 
 function completeShift(r) {
@@ -31,11 +31,6 @@ const access = {
   'address-view': read,
   'address-save': create,
   'letter-state': { ...read, empty: () => 'missing' },
-  'mechanism-status': { ...read, empty: () => ({ state: 'unverified' }) },
-  'mechanism-confirm': create,
-  'links-list': emptyList,
-  'link-add': create,
-  'link-remove': write,
   'shadow-list': read,
   'shadow-inspect': read,
   'shadow-review': read,
@@ -46,10 +41,10 @@ const access = {
   'shadow-retire': write,
   'working-list': { ...read, empty: () => ({}) },
   'working-write': initialize,
-  'working-delete': write,
   page: { ...read, empty: () => ({ entries: [], total: 0 }) },
   list: emptyList,
   search: emptyList,
+  'history-places': emptyList,
   read,
   waiting: read,
   'native-shift': write,
@@ -130,6 +125,14 @@ function save(store, entry, files) {
     return [name, digest]
   })
   entry.files = { ...entry.files, ...Object.fromEntries(digests) }
+  if (Object.keys(files).some(name => name.startsWith('#'))) {
+    const paths = new Map(annotationIndex(store).map(row => [row.id, row.paths]))
+    entry.places = Object.fromEntries(
+      Object.keys(files)
+        .filter(name => paths.has(name))
+        .map(name => [name, paths.get(name)]),
+    )
+  }
   store.shifts.set(entry.id, entry)
 }
 
@@ -507,9 +510,11 @@ function search(store, r) {
   const lower = value => value.replaceAll('İ', 'i').replaceAll('Σ', 'σ').toLowerCase()
   const query = lower(r.query.trim())
   if (!query || r.limit < 1 || r.limit > 50) throw new Error('pass search text and a limit between 1 and 50')
+  const visible = new Set(r.visible)
   const matches = []
   for (const [, entry] of store.shifts.entries(true)) {
     for (const name of ['about', ...Object.keys(entry.files)].sort(byteOrder)) {
+      if (name.startsWith('#') && !visible.has(entry.id + '/' + name)) continue
       const body = name === 'about' ? entry.about : store.contents.get(entry.files[name])
       if (body === undefined) throw new Error(`missing content for ${name}`)
       if (lower(body).includes(query)) matches.push(`${entry.id} · ${name}`)
@@ -517,32 +522,6 @@ function search(store, r) {
     }
   }
   return matches
-}
-
-// Only metadata changes here. Link IDs are immutable and never reused, even after unlink/relink.
-function updateLinks(store, r) {
-  const rows = store.links()
-  if (r.action === 'link-remove') {
-    if (!rows.some(row => row.id === r.id)) throw Error('Revision conflict: link removed. Read the links again.')
-    store.setLinks(rows.filter(row => row.id !== r.id))
-    return { id: r.id, deleted: true }
-  }
-  const { file, topic, document, section } = r
-  if (!file || !topic || !document || [file, topic, document, section].some(field => /[\r\n\0]/.test(field)))
-    throw Error('Invalid knowledge link')
-  const matches = rows.filter(row => row.file === file && row.topic === topic && row.document === document)
-  const existing = matches.find(row => row.section === section)
-  if (existing) return existing
-  // An explicit add in Shadow Docs can confirm the unique path of a former short link.
-  const legacy = r.sectionAlias && matches.find(row => row.section === r.sectionAlias)
-  if (legacy) {
-    const resolved = { ...legacy, section }
-    store.setLinks(rows.map(row => (row.id === legacy.id ? resolved : row)))
-    return resolved
-  }
-  const row = { id: `k-${store.next('knowledge-links').toString(16)}`, file, topic, document, section }
-  store.setLinks([...rows, row])
-  return row
 }
 
 // The owner can explicitly abandon an interrupted operation. Compare the exact
@@ -579,27 +558,17 @@ export function transact(store, r) {
   if (r.action === 'take' || (r.action === 'waiting' && r.key === 'missed')) return missed(store, r)
   if (r.action === 'discard') return discard(store, r)
   if (r.action === 'letter-state') return letterState(store, r)
-  if (r.action === 'mechanism-status' || r.action === 'mechanism-confirm') return mechanismOperation(store, r)
-  if (r.action === 'links-list') return store.links?.() ?? []
-  if (r.action === 'link-add' || r.action === 'link-remove') return updateLinks(store, r)
   if (r.action === 'working-list' && r.key) {
-    const upgrade = store.proof('meta:upgrade-review') === true
-    if (r.key === 'upgrade') return upgrade
-    if (r.key === 'with-links')
+    if (r.key === 'records')
       return {
         records: currentRecords(store, r.session),
-        links: store.links?.() ?? [],
         ...(store.proof('meta:map-entries')?.length ? { hasEntries: true } : {}),
-        ...(store.proof('meta:annotations') ? { annotations: annotationIndex(store) } : {}),
-        ...(store.proof('meta:sources')?.length ? { sources: sourceIndex(store) } : {}),
-        ...(upgrade ? { upgrade } : {}),
+        annotations: annotationIndex(store),
+        sources: sourceIndex(store),
       }
     if (r.key === 'migration') {
-      // Match the shared import view. Never expose a session's private working letter.
       return {
         format: 'SQLite',
-        converted: upgrade,
-        records: currentRecords(store, ''),
         waiting: [...store.waiting.entries()].length,
         pending: [...store.shifts.entries()].filter(([, entry]) => entry.state === 'pending' || entry.state === 'unsettled').length,
       }
@@ -615,7 +584,6 @@ export function transact(store, r) {
   switch (r.action) {
     case 'working-list':
     case 'working-write':
-    case 'working-delete':
       return workingOperation(store, r)
     case 'native-current':
       return nativeCurrent(store, r)
@@ -631,6 +599,10 @@ export function transact(store, r) {
       return list(store, r)
     case 'page':
       return page(store, r)
+    case 'history-places':
+      return [...store.shifts.entries()].flatMap(([id, entry]) =>
+        Object.entries(entry.places ?? {}).map(([name, paths]) => ({ id, name, paths })),
+      )
     case 'search':
       return search(store, r)
     case 'read': {

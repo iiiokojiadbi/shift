@@ -340,11 +340,15 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
     await observeUsage(project, label, Array.isArray(batch) ? batch.length : 1)
     const scoped = { ...call, role, project: async () => project }
     if (row.name === RECORD_TOOL && [raw.entry, raw.annotation, raw.places, raw.detach].some(v => v !== undefined)) {
-      if (role !== 'main') return { deny: MAIN_SHIFT_TOOLS }
+      if (
+        role !== 'main' &&
+        !(editor && raw.annotation === 'new' && raw.entry === undefined && raw.places === undefined && raw.detach === undefined)
+      )
+        return { deny: MAIN_SHIFT_TOOLS }
       try {
         const stale = await staleLayout(project)
         if (stale) return { deny: stale }
-        return { result: await (raw.entry !== undefined ? editMapEntry(project, raw) : editAnnotation(project, raw)) }
+        return { result: await (raw.entry !== undefined ? editMapEntry(project, raw) : editAnnotation(project, raw, editor)) }
       } catch (error) {
         return { deny: String(error) }
       }

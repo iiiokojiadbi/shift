@@ -4,6 +4,7 @@ import {
   registerSub,
   replacedWatch,
   retainPending,
+  SESSION_FILES_VERSION,
   type Suggestions,
   type WorkerMemory,
   type WorkerWatch,
@@ -16,7 +17,6 @@ type WorkerPatch = {
   suggested: Suggestions
   mode?: WorkerWatch['mode']
   sources?: Record<string, string | boolean | null>
-  linkIssues?: Record<string, boolean>
 }
 
 export type WorkerOffer = {
@@ -95,13 +95,6 @@ export function workerPatch(state: WorkerState, before: WorkerWatch, after: Work
   }
   // Each queued turn owns only its changed links. Accepting a later turn
   // must not acknowledge the earlier turn's independent warnings.
-  if (after.linkIssues) {
-    const prior = new Set(before.linkIssues)
-    const current = new Set(after.linkIssues)
-    if (!before.linkIssues) patch.linkIssues = {}
-    for (const id of current) if (!prior.has(id)) (patch.linkIssues ??= {})[id] = true
-    for (const id of prior) if (!current.has(id)) (patch.linkIssues ??= {})[id] = false
-  }
   if (after.mode !== before.mode) patch.mode = after.mode
   // Another offer may own part of the observed state. Only acknowledge
   // claims, routes and marks that changed in this delivery.
@@ -120,14 +113,6 @@ function applyWorkerPatch(watch: WorkerWatch, patch: WorkerPatch) {
   }
   const next = { ...watch, files }
   if (Object.keys(patch.suggested).length) next.suggested = mergeClaims(watch.suggested, patch.suggested)
-  if (patch.linkIssues) {
-    const issues = new Set(watch.linkIssues)
-    for (const [id, broken] of Object.entries(patch.linkIssues)) {
-      if (broken) issues.add(id)
-      else issues.delete(id)
-    }
-    next.linkIssues = [...issues]
-  }
   if (patch.mode) next.mode = patch.mode
   if (patch.sources) {
     const sources = { ...watch.sources }
@@ -154,7 +139,6 @@ export function commitWorkerPatch(state: WorkerState, patch: WorkerPatch, throug
     for (const path in patch.files) delete older.patch.files[path]
     // An older prompt can still own a different title in the same file.
     for (const path in patch.suggested) if (!older.patch.suggested[path]?.length) delete older.patch.suggested[path]
-    if (older.patch.linkIssues) for (const id in patch.linkIssues) delete older.patch.linkIssues[id]
     if (patch.mode) delete older.patch.mode
     if (older.patch.sources) for (const id in patch.sources) delete older.patch.sources[id]
   }
@@ -190,6 +174,7 @@ export function workerSessions(
   // Enqueued inputs are still cancellable. Only advance the watch when the notice appears in history.
   async function workerState(sessionID: string): Promise<WorkerState | undefined> {
     let state = (await ctx.storage.get(workerKey(sessionID))) as WorkerState | undefined
+    if (state && state.version !== SESSION_FILES_VERSION) return
     if (!state) {
       const old = (await ctx.storage.get(`worker-watch:${sessionID}`)) as WorkerCarry | undefined
       if (old?.root !== root) return

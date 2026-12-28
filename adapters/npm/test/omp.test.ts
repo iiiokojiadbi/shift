@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
@@ -233,14 +233,17 @@ test('OMP stays inactive in noninteractive main sessions and preserves unrelated
   }
 })
 
-test('OMP refreshes an unversioned main block even if its capability number still matches', async () => {
+test('OMP refreshes an incompatible main block even if its capability number still matches', async () => {
   const root = await project('Upgrade')
   const h = host(root)
-  h.entries.push({ customType: 'shift:main-block', data: { root, level: 1, doctrine: 'Old instructions', files: null } })
+  h.entries.push({
+    customType: 'shift:main-block',
+    data: { root, version: 11, level: 1, doctrine: 'Old instructions', files: 'Stale map' },
+  })
   await h.emit('session_start')
   const current = await h.prompt()
   expect(current).toContain('Shift Full.')
-  expect(current).not.toContain('Old instructions')
+  expect(current).not.toMatch(/Old instructions|Stale map/)
   const resumed = host(root)
   resumed.entries.push(...h.entries)
   await resumed.emit('session_start')
@@ -248,15 +251,12 @@ test('OMP refreshes an unversioned main block even if its capability number stil
   expect(resumed.entries.filter(e => e.customType === 'shift:main-block')).toHaveLength(2)
 })
 
-test('OMP updates the instructions without replacing the map or dropping a queued notice', async () => {
+test('OMP keeps the current map and retries a queued notice across reloads', async () => {
   const root = await project('BeforeUpgrade')
   const first = host(root)
   await first.emit('session_start')
   const original = await first.prompt()
   await first.emit('context', { messages: [] })
-  const block = first.entries.find(e => e.customType === 'shift:main-block')!.data as { version: number; doctrine: string }
-  block.version = 9
-  block.doctrine = 'Old reminder instructions'
   await writeFixture(join(root, 'docs/example.md'), '## AfterUpgrade\n')
   const second = host(root)
   second.entries.push(...first.entries)
@@ -264,7 +264,10 @@ test('OMP updates the instructions without replacing the map or dropping a queue
   const started = await second.prepare()
   expect(started?.systemPrompt.join('\n')).toBe(original)
   expect(started?.message?.content).toContain('AfterUpgrade')
-  // The first offer has no receipt yet. A reload still owes this notice.
+  // An incompatible system block cannot cancel an unaccepted document notice.
+  const saved = second.entries.findLast(row => row.customType === 'shift:main-block')!.data as { version: number; doctrine: string }
+  saved.version = 11
+  saved.doctrine = 'Stale instructions'
   const third = host(root)
   third.entries.push(...second.entries)
   await third.emit('session_start')
@@ -1551,4 +1554,40 @@ test('OMP tolerates a retired setting and waits for a matching breakdown', async
   expect(await status()).toContain('Save reminder at 635K.')
   tokens = 634_800
   expect(await h.note()).toContain('save your working letter now')
+})
+
+test('OMP admits a skill notice once and remembers deletion after reopening a branch', async () => {
+  const root = await project('SkillTest')
+  const file = join(await scratch('omp-skill'), 'SKILL.md')
+  await writeFile(file, 'Read this')
+  const write = async (input: object) => {
+    const call = async (revision?: string) =>
+      JSON.parse(await nodeStore.archive!(root, JSON.stringify({ action: 'global-note', file, input, revision })))
+    return call((await call()).revision)
+  }
+  const note = await write({ text: 'OMP skill suggestion.' })
+  const before = async (h: ReturnType<typeof host>) => {
+    Object.assign(h.ctx, { skills: [{ name: 'demo', description: 'Example', filePath: file, _source: { level: 'user' } }] })
+    const result = (await h.emit('before_agent_start', { systemPrompt: ['<skills>\n- demo: Example\n</skills>'] })) as {
+      message?: { content: string }
+    }
+    return result?.message?.content ?? ''
+  }
+  const h = host(root)
+  await h.emit('session_start')
+  const prepared = await before(h)
+  expect(prepared).toContain('OMP skill suggestion.')
+  await h.emit('context', { messages: [] })
+  const again = await before(h)
+  expect(again).toContain('OMP skill suggestion.')
+  await h.emit('context', { messages: [{ content: again }] })
+  expect(await before(h)).not.toContain('OMP skill suggestion.')
+  await write({ id: note.id, previous: note.revision, remove: true })
+  const reopened = host(root)
+  reopened.entries.push(...h.entries)
+  await reopened.emit('session_start')
+  const removed = await before(reopened)
+  expect(removed).toContain(note.id + ' · skill annotation no longer available.')
+  await reopened.emit('context', { messages: [{ content: removed }] })
+  expect(await before(reopened)).not.toContain('no longer available')
 })

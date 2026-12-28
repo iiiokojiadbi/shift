@@ -1,9 +1,9 @@
-import { DECISIONS, GLOSSARY, KNOWLEDGE, knowledgeGroup, MAP } from '../layout'
+import { annotationFilename, DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../layout'
 import { lineCount, sectionRange, shadowBoundaries, shadowMode } from '../markdown'
 import { basename, dirname, documentFile, fromRoot, isInside, normalize, resolvePath } from '../paths'
 import { type Project } from '../project/load'
 import { docRoots } from '../project/settings'
-import { knowledgeFile, recordLabel } from '../records/names'
+import { recordLabel } from '../records/names'
 import { decisionsForSession } from '../records/validation'
 import { alwaysFiles, alwaysPath, excludedDoc, isDoc, mainKnowledge, readingPath, SHADOW_PATH_ERROR, workerAccess } from './access'
 import { addressSources } from './address-map'
@@ -93,16 +93,15 @@ export async function docOutline(
       const first = ((page ?? 1) - 1) * OUTLINE_PAGE
       const paths = new Set(filtered.slice(first, first + OUTLINE_PAGE).map(([name]) => name))
       for (const [name] of visible) paths.add(name)
-      const sources = addressSources(paths, Object.fromEntries(visible), [])
+      const sources = addressSources(paths, Object.fromEntries(visible))
       return withAddresses(project, sources, renderFolder, inFolder).catch(() => renderFolder())
     }
     const source = await liveAddressSource(project, path, worker ? 'worker' : 'main')
     const { text, hints, shape } = source
     const target = options.target
-    const knowledge = knowledgePath(path)
     function render(file?: FileAddresses) {
       const range = target?.title ? exactRange(source, target) : section ? sectionRange(text, section, shadowMode(path), hints) : undefined
-      const [title, ...content] = outlineRows(recordLabel(path), shape, hints, range, { filter, knowledge: knowledge ? text : undefined })
+      const [title, ...content] = outlineRows(recordLabel(path), shape, hints, range, { filter })
       const details = filter ? content.filter(row => row.name) : content
       const rows = details.map(row => row.text)
       function decorate(line: string, index: number) {
@@ -146,16 +145,6 @@ export async function docOutline(
   return [`${recordLabel(path)} — ${lineCount(text)} lines`, `  ${description(text) ?? 'no description'}`, ...rows].join('\n')
 }
 
-// Legacy names can contain characters forbidden in project paths. Accept
-// only the exact round-tripping archive key, never a disk fallback.
-export async function archivedKnowledge(project: Project, path: string) {
-  const working = project.working
-  if (!working || !knowledgePath(path)) return
-  const key = working.key(path)
-  if (!key || working.path(key) !== path || !knowledgeFile(key)) return
-  return (await working.all())[key]
-}
-
 export async function mappedSource(
   project: Project,
   input: string,
@@ -173,13 +162,7 @@ export async function mappedSource(
   const allowed = role === 'worker' ? workerAccess(project) : undefined
   const shared = (role === 'worker' && path === DECISIONS) || (path === GLOSSARY && !!role && (await workerAccess(project)(path, false)))
   const knowledge = dirname(path) === KNOWLEDGE
-  if (knowledge && !knowledgeGroup(basename(path))) throw Error('Choose a knowledge name from the map.')
-  if (knowledge && role !== 'worker' && path.includes(':')) {
-    const record = await archivedKnowledge(project, path)
-    await observeAddressSource(project, path, record?.text ?? null)
-    if (!record) throw Error(unavailableID)
-    return { text: record.text, shadow: false as const, hints: undefined }
-  }
+  if (knowledge && !annotationFilename(basename(path))) throw Error('Choose a knowledge name from the map.')
   const { docs } = project.settings
   const doc = !excludedDoc(project.settings, path) && isDoc(path, docRoots(docs), docs.maxDepth, !!docs.sources.length)
   if (
@@ -255,9 +238,7 @@ async function liveAddressSource(project: Project, path: string, role: 'main' | 
   if (knowledge) {
     const text = !privateKnowledge
       ? await project.store.read(project.root + '/' + path)
-      : path.includes(':')
-        ? (await archivedKnowledge(project, path))?.text
-        : (await alwaysFiles(project, path, true)).get(path)
+      : (await alwaysFiles(project, path, true)).get(path)
     if (text != null) return { ...addressSource(path, text), text, path }
   }
   const entry = knowledge ? undefined : (await shadowIndex(project, [path]))[path]

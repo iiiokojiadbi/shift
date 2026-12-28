@@ -1,5 +1,5 @@
-import type { KnowledgeLink } from '../documents/links'
-import { DIR, KNOWLEDGE, NAMES } from '../layout'
+import { sourceAccess, workerAccess } from '../documents/access'
+import { DIR, GLOSSARY, KNOWLEDGE, NAMES } from '../layout'
 import { basename, dirname, fromRoot } from '../paths'
 import { ARCHIVE_DB, archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
@@ -33,7 +33,6 @@ type Current = Record<string, CurrentRecord>
 type Origin = 'Main' | 'Worker' | 'Web' | 'CLI'
 type WorkingView = {
   records: Current
-  links: KnowledgeLink[]
   sources?: SourceEntry[]
   annotations?: AnnotationEntry[]
   hasEntries?: boolean
@@ -41,8 +40,6 @@ type WorkingView = {
 
 export type MigrationView = {
   format: 'SQLite'
-  converted: boolean
-  records: Record<string, CurrentRecord>
   waiting: number
   pending: number
 }
@@ -50,7 +47,7 @@ export type MigrationView = {
 // An archive removed before the first read can return an empty object.
 export function workingCall(
   p: Project,
-  request: { action: 'working-list'; key: 'with-links'; session: string },
+  request: { action: 'working-list'; key: 'records'; session: string },
 ): Promise<Record<string, never> | WorkingView>
 export function workingCall(p: Project, request: { action: 'working-list'; key: 'migration' }): Promise<MigrationView>
 export function workingCall(p: Project, request: { action: 'working-list'; session: string; key?: never }): Promise<Current>
@@ -58,22 +55,21 @@ export function workingCall(
   p: Project,
   request: { action: 'working-write'; session: string; changes: Current; origin?: Origin },
 ): Promise<Current>
-export function workingCall(p: Project, request: { action: 'working-delete'; file: string; revision: string }): Promise<string>
 export function workingCall(p: Project, request: Record<string, unknown>): Promise<unknown> {
   return archiveCall(p, request)
 }
 
-function linkedView(view: Record<string, never> | WorkingView): view is WorkingView {
-  return 'records' in view && Array.isArray(view.links)
+function recordView(view: Record<string, never> | WorkingView): view is WorkingView {
+  return 'records' in view && Array.isArray(view.annotations)
 }
 
 // A project object lives for one operation. Its first record read takes a
 // consistent view; revisions fence both later edits and snapshot acceptance.
 export class WorkingRecords {
-  links: KnowledgeLink[] = []
   sources: SourceEntry[] = []
   annotations: AnnotationEntry[] = []
   hasEntries = false
+  private readonly excluded: Record<string, string> = {}
   private loaded: Promise<Current> | undefined
   constructor(
     private project: Project,
@@ -81,20 +77,38 @@ export class WorkingRecords {
     readonly session: string,
   ) {}
 
+  placeReader() {
+    const allowed = sourceAccess(this.project)
+    const canRead = workerAccess(this.project)
+    return async (paths: string[]) => {
+      for (const path of paths) if (!(path === GLOSSARY ? await canRead(path, false) : await allowed([{ path }]))) return false
+      return true
+    }
+  }
+
   all(): Promise<Current> {
     this.loaded ??= this.disk.exists(`${this.project.root}/${ARCHIVE_DB}`).then(async exists => {
       if (!exists) return {}
-      // Read private links and working Markdown in one transaction and one process.
+      // Read annotation links and working Markdown in one transaction and one process.
       const view = await workingCall(this.project, {
         action: 'working-list',
         session: this.session,
-        key: 'with-links',
+        key: 'records',
       })
-      if (linkedView(view)) {
-        this.links = view.links
+      if (recordView(view)) {
         this.annotations = view.annotations ?? []
         this.hasEntries = view.hasEntries === true
         this.sources = Array.isArray(view.sources) ? view.sources : []
+        const visible = this.placeReader()
+        for (const mark of this.annotations) {
+          if (await visible(mark.paths)) continue
+          this.excluded[mark.id] = mark.revision
+          delete view.records[mark.id]
+        }
+        this.annotations = this.annotations.filter(row => !this.excluded[row.id])
+        this.sources = this.sources.filter(
+          row => !this.excluded[agentName(row.path.slice(DIR.length + 1))] || !row.path.startsWith(KNOWLEDGE + '/'),
+        )
         return view.records
       }
       if (Object.keys(view).length) throw Error('Reload the matching archive runtime before editing.')
@@ -103,8 +117,14 @@ export class WorkingRecords {
     return this.loaded
   }
 
+  // Skill annotations use a separate, permission-checked receipt. The
+  // ordinary observer must see the same records before and after admission.
+  skillRecords() {
+    return new Set(this.annotations.filter(row => row.paths.some(path => path.startsWith('@skills/'))).map(row => this.path(row.id)))
+  }
+
   async revisions() {
-    return Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [name, r.revision]))
+    return { ...Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [name, r.revision])), ...this.excluded }
   }
 
   path(name: string) {
@@ -130,11 +150,6 @@ export class WorkingRecords {
         ? Promise.resolve({ ...before, ...Object.fromEntries(Object.entries(updated).filter(([n]) => Object.hasOwn(changes, n))) })
         : undefined
     return updated
-  }
-
-  async remove(file: string, revision: string) {
-    await workingCall(this.project, { action: 'working-delete', file, revision })
-    this.loaded = undefined
   }
 
   store(): Store {

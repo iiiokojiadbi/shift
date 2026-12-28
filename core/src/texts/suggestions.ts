@@ -65,11 +65,6 @@ export function sourceRecovery(rows: { label: string; matched: boolean; restored
   return [matches && phrase + claims(matches), routes && 'Code routes are available again for ' + claims(routes)].filter(Boolean).join(' ')
 }
 
-export function annotationRecovery(ids: string[]) {
-  if (ids.length === 1) return ids[0] + ' — annotation sources match again.'
-  return ids.length ? `Sources match again for ${ids.length} annotations.` : ''
-}
-
 export function documentAdvice(groups: { added: string[]; edited: string[]; review: string[] }, targets: string, first: boolean) {
   const paths = (files: string[]) => files.slice(0, 7).join(', ') + (files.length > 7 ? ` (+${files.length - 7} more)` : '')
   return [

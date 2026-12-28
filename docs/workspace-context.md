@@ -2,7 +2,7 @@
 
 - Read the context
 - Records and knowledge
-- Mechanisms and the code map
+- Annotations and the code map
 - Follow and review links
 - Find a record by name
 - Read saved shifts
@@ -21,11 +21,11 @@ The Full + Exp preview shows a host with continuation support. OMP offers only t
 
 The **Shift** group also lists readable project records. Links to the working letter or user decisions are excluded. `map` opens the interactive map, `glossary` defines project terms and `board` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit user rules. **Documentation** lists mapped documents.
 
-**Runbooks**, **Experience** and **Mechanisms** open independently in the sidebar. Each section has its own icon and record count. Within a group, look for the short name, such as `adapter` under **Mechanisms**. Links, search and entries with matching names use the full name, such as `mechanism:adapter` or `experience:testing`. Empty sections stay hidden. Open **Runbooks** for procedures or **Experience** for lessons, traps and observations. From either side, follow a link, add a connection or remove it without editing the text.
+Open **Annotations** for Markdown shared in this project. The sidebar and current map use the same ID. A title can change without moving the record.
 
-## Mechanisms and the code map
+## Annotations and the code map
 
-**Mechanisms** contain standalone explanations of code in every documentation mode. Open one to compare its selected files with the last verification. The status shows changed or unavailable paths and any recorded Git context. Saving an edit leaves the explanation unverified until the agent [checks it again](knowledge.md#knowledge-and-where-it-goes). Mechanisms have no links panel. Agents can open the [source map](source-checks.md#check-knowledge-against-project-sources) for the full set of places, including routes with no verification role.
+Use `shift_read(annotation="#42")` for the text and its connections. [Skills](knowledge.md#supplement-an-installed-skill) remain in their client locations.
 
 **Code map** lists [selected starting points](source-checks.md#starting-points). A navigation-only entry shows the route without a verified excerpt. Check a broken route separately from changes to the evidence. Search by file, symbol, topic or note. A lost line route shows the former selection, marked as historical. Open a point to read the selected source beside its explanation, then choose **Open record** to visit the full record. The record also lists its own starting points below the text. Closing a preview there returns you to the same place. On a phone the explanation appears above the code. Scroll the code horizontally to read long lines.
 
@@ -33,32 +33,13 @@ The preview checks the binding again when you open it. A verified move shows the
 
 ## Follow and review links
 
-For runbook and experience links, the first name supplies a topic. The map lists linked documents under that topic with a left arrow and the link ID. A runbook points to related experience with a right arrow. Use exact, unique `##` headings. Shadow Docs saves the full heading path, such as `Auth → Users`. Adding that path again for an existing, unambiguous short link preserves the link ID. Omit the last argument to suggest the topic for the whole target. From a runbook you can connect an experience topic to a step or connect a procedure to documentation. Each link is visible from both ends in the workspace.
-
-```sh
-sft link runbook:releases "Prepare the release" docs/development.md Release
-sft link experience:releases Releasing runbook:releases "Publish the npm release"
-sft link experience:build Cache docs/build.md
-sft links runbook:releases
-sft links k-12
-sft links --review k-12
-sft links --review
-sft links --review docs/development.md
-sft links --json
-sft unlink k-1
-```
-
-Use `sft links k-12` with the ID from a warning to inspect one connection, even after the target returns. With `--review`, text output distinguishes a resolved ID, an unknown ID and an unmatched path. JSON contains only matching rows, so omit `--review` to distinguish a resolved row from an unknown ID. Project paths in `sft link` and `sft links` can start with `./`.
-
-Use `sft links --review` for counts by target, then supply a path or knowledge name to see individual IDs, topics and reasons. With `--json` the result stays an array of individual rows. Each group can include several unrelated reasons to follow a link. Check them separately. A missing or inactive document can be temporarily unavailable.
-
-Use the ID from your own list for removal. Adding the same link twice returns its existing ID. If a file or section disappears, inspect the unresolved connection with `sft links`, add the corrected link and remove the stale one. The metadata stays in the project's private history database.
+Use `sft annotations docs/guide.md` to find related notes. Inspect the reason for a warning with `sft annotations --review` and the claim's evidence with `sft sources --review`. Read [the same connections in either direction](annotations.md#read-the-graph).
 
 ## Find a record by name
 
-Use `sft records --knowledge` to list just the available knowledge names. Add `--json` for an array of names.
+Run `sft records` for the top-level records, `sft records board` for the board and `sft glossary` for terminology. Use `sft map` to find an annotation ID and `sft document '#42'` to read the note. Quote the ID in shell commands.
 
-Run `sft records` to list the top-level records and `sft records board` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. Use `sft document runbook:releases "Prepare the release"` to open a knowledge topic. Find knowledge names under Knowledge in the startup map or `sft map`. The latter prints the full map, including individual assets. Compare the `map` row in `shift_sizes(role="main", details=true)` or use `role="worker"` to estimate startup cost. The Documents figure excludes asset listings. Describe a common asset folder when its contents serve one purpose. Exclude unwanted caches explicitly, e.g. add `"docs/cache/"` to `docs.exclude`. Use the same knowledge name in `sft document`, `sft link`, `sft links`, `sft sources` and `sft annotations`. Their current map, link and source results use these names in text and JSON. Saved snapshots, internal link targets and recorded paths keep their original identities. Use [annotation queries](annotations.md#shared-annotations) to find related marks by path or review state. The browser shows logical names for internal records, which live in SQLite. Project documents keep their paths. For the version prepared at a particular time, open a shift or session context.
+Compare `sft map --startup main` and `sft map --startup worker` for the current projections. Use `shift_sizes(role="main",details=true)` for a breakdown. The full map includes individual assets.
 
 ## Read saved shifts
 
@@ -78,7 +59,7 @@ For an abandoned pending or unsettled shift, open the snapshot and select **Dele
 
 **Context size** estimates the text Shift supplies, excluding the host’s own instructions, tools and conversation. Switch between main and worker. Expand the map for each file’s contribution and `decisions` for the selected role’s groups. Group counts are approximate because the tokenizer measures the whole delivered file separately. Full documents and local knowledge available on request and archived letter sizes are listed separately outside the total. Use the arrow beside a file to open it. The map and user decisions open with the selected role’s filters. Expand previous shifts to see the cost of each included description or letter. The working letter stays private. The workspace estimates it from the last completed shift when available.
 
-In the Shadow Docs preview, a numbered file opens the whole document, even when another folder has a file with the same name. Use the working map for headings and named ranges. The startup preview still includes knowledge topics. Follow a document link under a topic to see the relevant passage. The worker preview is read-only. Use **Back** to return to the size report.
+In the Shadow Docs preview, a numbered file opens the whole document, even when another folder has a file with the same name. Use the working map for headings and named ranges. An annotation ID opens the current record. The worker preview is read-only. Use **Back** to return to the size report.
 
 The view opens while Shift calculates the report. You can leave and come back during the calculation. On return, Shift reuses a calculation in progress or shows the previous report while updating it. If you save changes in the same tab, Shift discards pending results and starts a fresh calculation when you return. The browser keeps separate reports for main and worker in memory until you leave the project. If the calculation fails, select **Try again**.
 

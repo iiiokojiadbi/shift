@@ -2,7 +2,7 @@ import { mapBounds, startupPins } from '../core/src/documents/map-format'
 import { type ShadowIndex } from '../core/src/documents/scan'
 import { sectionTrail, shadowSections } from '../core/src/documents/shadow'
 import { DIR } from '../core/src/layout'
-import { type HeadingMode, headings, shadowBoundaries, type ShadowHints, type ShadowReview, type ShadowSection } from '../core/src/markdown'
+import { type HeadingMode, shadowBoundaries, type ShadowHints, type ShadowReview, type ShadowSection } from '../core/src/markdown'
 import { knowledgeFile } from '../core/src/records/names'
 
 // Local labels never replace link targets. Store an explicit path only when the rendered text is ambiguous.
@@ -13,13 +13,10 @@ interface MapRow {
   path?: string
   section?: string
   address?: string
-  topic?: string
   label?: string
   knowledge?: boolean
   always?: boolean
 }
-
-export type RelatedRows = Record<number, { path: string; section: string; link?: string }>
 
 // Resolve only the document rows that survived role filtering and folding.
 // The same basename or local heading can appear in several branches.
@@ -50,43 +47,33 @@ export function sessionTargets(text: string, snapshot: ShadowIndex) {
   return targets
 }
 
-export function mapLinks(
-  text: string,
-  labels: MapLabels = {},
-  related?: RelatedRows,
-  targets?: Awaited<ReturnType<typeof sessionTargets>>,
-): MapRow[] {
+export function mapLinks(text: string, labels: MapLabels = {}, targets?: Awaited<ReturnType<typeof sessionTargets>>): MapRow[] {
   const lines = text.split('\n')
   const { start, end } = mapBounds(lines)
   let path: string | undefined
-  let knowledge = false
-  let number: string | undefined
   let indent = ''
   return lines.map((line, i) => {
     if (i <= start || i >= end) return { line }
-    if (line.startsWith('## ')) knowledge = line.trimEnd() === '## Knowledge'
+    const id = /^- (#[1-9]\d*)(?: |$)/.exec(line)?.[1]
+    if (id) {
+      path = undefined
+      return { line, path: DIR + '/' + knowledgeFile(id), label: id, knowledge: true }
+    }
     const always = line.startsWith('* ')
-    // The size preview uses the agent's knowledge names and optional short addresses.
     const file = /^[-*] (?:(\d+) )?`([^`]+)`/.exec(line)
-    const named = knowledge && file && knowledgeFile(file[2]!)
-    if (file?.[1] && !named) {
+    if (file?.[1]) {
       path = undefined
       return { line, ...targets?.[i] }
     }
     if (targets?.[i]) return { line, ...targets[i] }
     if (file) {
-      path = named ? `${DIR}/${named}` : file[2]
-      number = named ? file[1] : undefined
+      path = file[2]
     } else if (line.trim() && !line.startsWith(' ')) path = undefined
     const row = labels[i]
     const bullet = path && line.startsWith('  - ') && line.trimEnd().slice(4)
-    const summary = bullet && bullet.length > 1 && bullet.endsWith('\\') && lines[i + 1]?.startsWith('    ') && !related?.[i + 1]
+    const summary = bullet && bullet.length > 1 && bullet.endsWith('\\') && lines[i + 1]?.startsWith('    ')
     const title = bullet ? bullet.slice(0, summary ? -1 : undefined) : undefined
-    const code = number && title ? /^([a-z]+\d*|·) /.exec(title) : null
-    const section = row?.section ?? (code ? title!.slice(code[0].length) : title)
-    // A dot means only the section code is unavailable. A fallback H2
-    // still belongs to the numbered file, never to a later replacement.
-    const coded = code && code[1] !== '·'
+    const section = row?.section ?? title
     if (!line.startsWith('    ')) indent = ''
     if (section && row) {
       indent = '  '.repeat(row.depth)
@@ -97,33 +84,19 @@ export function mapLinks(
           line: indent + line,
           path,
           section,
-          address: coded ? number! + code[1] : number,
-          topic: knowledge ? section : undefined,
-          label: row?.label ?? (named ? file[2] : title),
-          knowledge,
+          label: row?.label ?? title,
           ...(always ? { always } : {}),
         }
       : { line: indent + line }
   })
 }
 
-// Knowledge maps list only H2 topics. An H1 or nested entry with the same
-// title does not make a topic ambiguous, but a second H2 does.
-export function knowledgeTopicRange(text: string, topic: string) {
-  const outline = headings(text)
-  const matches = outline.filter(row => row.level === 2 && row.title === topic)
-  if (matches.length !== 1) throw Error('Missing or ambiguous knowledge topic')
-  const first = matches[0]!.line - 1
-  const next = outline.find(row => row.line > first + 1 && row.level <= 2)
-  return { first, after: next ? next.line - 1 : undefined }
-}
-
-export function mapLabels(text: string, snapshot: ShadowIndex, related?: RelatedRows) {
+export function mapLabels(text: string, snapshot: ShadowIndex) {
   const labels: MapLabels = {}
   let sections: ReturnType<typeof shadowSections> = []
   let position = 0
   let trail = sectionTrail()
-  for (const [i, { line, path, section }] of mapLinks(text, {}, related).entries()) {
+  for (const [i, { line, path, section }] of mapLinks(text).entries()) {
     if (!path) continue
     if (!section) {
       const row = snapshot[path]

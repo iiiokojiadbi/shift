@@ -4,7 +4,7 @@ import { withMap } from '../documents/map-format'
 import { docStamps, type ShadowIndex, shadowMapIndex } from '../documents/scan'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from '../documents/shadow'
 import { DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../layout'
-import { type HeadingMode, mappedSections, type ShadowHints, shadowMode, textFingerprint } from '../markdown'
+import { type HeadingMode, headings, type ShadowHints, shadowMode, textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
 import { recordLabel } from '../records/names'
 import { observeSources, type SourceWatch } from '../records/sources'
@@ -13,7 +13,6 @@ import { documentationSwitch } from '../texts/prompts'
 import { noticeHeading } from '../texts/suggestions'
 import type { SessionFile } from '../types'
 import type { WorkerProfile } from './instructions'
-import { observeLinks } from './link-notices'
 import type { MapCursor } from './map-reads'
 import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
 
@@ -41,7 +40,7 @@ export function outlinePrint(text: string, shadow: HeadingMode = false): Outline
   const lines = body.split('\n')
   const hash = textFingerprint(body)
   const base = { hash }
-  const topics = mappedSections(body)
+  const topics = headings(body).filter(heading => heading.level === 2)
   if (!topics.length) return lines.length <= 512 ? { hash, rows: lines.map(textFingerprint) } : base
   const sections: [string, number][] = topics.map((heading, i) => [
     heading.title,
@@ -90,7 +89,6 @@ export type MapMode = ReturnType<typeof mapMode>
 export type NavigationReceipt = AddressWatch & ({ previous: number; next: number; hints: ShadowHints } | { previous?: undefined })
 export type WorkerWatch = SuggestionCursor & {
   cursor?: MapCursor
-  linkIssues?: string[]
   root: string
   replaced?: true
   mode?: MapMode
@@ -241,7 +239,7 @@ export async function workerChanges(
       )
         reviews.push('description (changed)')
       if (!prior) rows.push(`+ ${recordLabel(path)}${await sourceOf(project, path, '', entry.stamp)}`)
-      else if (prior.print.hash !== entry.print.hash) {
+      else if (prior.print.hash !== entry.print.hash || (knowledgePath(path) && !!project.working && prior.stamp !== entry.stamp)) {
         const detail = describeChange(prior.print, entry.print)
         rows.push(`~ ${recordLabel(path)}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`)
       } else if (
@@ -296,9 +294,7 @@ export async function workerChanges(
   }
   await addAddresses(project, rows, addresses, profile === 'context' ? 'Ask the main agent for current addresses.' : undefined)
   const reread = rows.length > 0
-  const links = await observeLinks(project, snapshot, old ? previous?.linkIssues : undefined, true)
-  rows.push(...links.lines)
-  const watch: WorkerWatch = { root: project.root, files, mode, linkIssues: links.issues }
+  const watch: WorkerWatch = { root: project.root, files, mode }
   if (old && previous?.cursor) watch.cursor = previous.cursor
   if (sameProject && previous.suggested) watch.suggested = retainPending(previous.suggested, files)
   if (sameProject && previous.introPending) watch.introPending = true
@@ -313,7 +309,6 @@ export async function workerChanges(
   // visible path that became private must still be retired from the checkpoint.
   const persistWatch =
     !!advice ||
-    JSON.stringify(previous?.linkIssues) !== JSON.stringify(links.issues) ||
     watch.suggested !== previous?.suggested ||
     !old ||
     rows.length > 0 ||

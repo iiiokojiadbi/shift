@@ -6,7 +6,16 @@ import {
   findCutPoint,
   type SessionEntry,
 } from '@earendil-works/pi-coding-agent'
-import { formatK, type LoopState, MOD, type Project, type ShiftRole, type Suggestions } from '../../../core/src/index'
+import {
+  attachSkills,
+  formatK,
+  type LoopState,
+  MOD,
+  type Project,
+  type ShiftRole,
+  type SkillFile,
+  type Suggestions,
+} from '../../../core/src/index'
 import { projectAt } from '../store'
 
 // The custom entry that keeps a wait note across a reload: the extension's own state lives only as long as its runtime.
@@ -69,6 +78,7 @@ export function cannotLetGo(ctx: ExtensionContext, keep: number): string | null 
 }
 
 // The project loaded once for the hook at hand.
+export const promptSkills = new WeakMap<object, { root: string; session: string; files: SkillFile[] }>()
 export async function branchProject(ctx: ExtensionContext, lifecycle?: 'start'): Promise<Project> {
   const actor = ctx.sessionManager.getSessionId()
   const entries = ctx.sessionManager.getBranch()
@@ -77,6 +87,8 @@ export async function branchProject(ctx: ExtensionContext, lifecycle?: 'start'):
   const letter = entries.findLast(entry => entry.type === 'custom' && entry.customType === LETTER_BRANCH)
   const letterSession = letter?.type === 'custom' ? JSON.stringify([actor, letter.data]) : actor
   const project = await projectAt(ctx.cwd, actor, letterSession, lifecycle)
+  const skills = promptSkills.get(ctx.sessionManager)
+  if (skills?.session === actor && skills.root === ctx.cwd && project.settings.enabled) await attachSkills(project, skills.files)
   project.deliveryKey = JSON.stringify([actor, branch])
   return project
 }

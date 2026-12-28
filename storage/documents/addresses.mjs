@@ -34,7 +34,7 @@ export function addressOperation(history, store, request) {
     const prior = store.proof(key(row.path))
     if (!Number.isSafeInteger(row.number) || row.number <= 0 || !Array.isArray(row.slots)) throw Error('Invalid address record')
     if (row.deleted) continue
-    if (row.path.startsWith('.shift/knowledge/')) {
+    if (row.path.startsWith('.shift/annotations/')) {
       if (!row.record || store.working.get(agentName(row.path.slice(7)))?.revision !== row.record) return 'stale'
     } else if (!row.stamp || row.stamp !== currentDocumentStamp(history, store, row.path)) return 'stale'
     if (prior?.number !== row.number) {

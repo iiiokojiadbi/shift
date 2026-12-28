@@ -61,7 +61,7 @@ function remotePath(value) {
   return value
 }
 function projectFiles(config) {
-  const files = { 'format.json': json({ format: 2, history: config.history, letters: config.letters }) }
+  const files = { 'format.json': json({ format: 3, history: config.history, letters: config.letters }) }
   for (const name of ['settings.toml', 'workspace.toml']) {
     const text = regular(join(config.dir, name))
     if (text !== null) files[name] = text
@@ -310,7 +310,7 @@ export const diff = (dir, id) => local(dir).diff(id)
 export function previous(dir, id, name) {
   const repo = local(dir)
   const commit = repo.resolveCommit(id)
-  if (JSON.parse(repo.content(commit, 'format.json')).format !== 2) throw Error('Use the matching Shift version for this backup.')
+  if (JSON.parse(repo.content(commit, 'format.json')).format !== 3) throw Error('Use the matching Shift version for this backup.')
   return repo.content(commit, recordPath(name))
 }
 export async function report(dir) {

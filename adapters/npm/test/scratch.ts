@@ -6,7 +6,7 @@ import { join } from 'node:path'
 // The tests' folders, all under one folder of the system's temporary ones: a test file removes its own with
 // `afterAll(cleanup)`, and what a broken run leaves stays in that one folder.
 const made: string[] = []
-const clientEnv = ['HOME', 'USERPROFILE', 'SHIFT_PROFILE', 'SHIFT_PI_MAIN', 'HC_TERMINAL_ID', 'HC_PARENT']
+const clientEnv = ['XDG_STATE_HOME', 'HOME', 'USERPROFILE', 'SHIFT_PROFILE', 'SHIFT_PI_MAIN', 'HC_TERMINAL_ID', 'HC_PARENT']
 const original = new Map<string, string | undefined>()
 
 function clearEnv(keys: string[]) {
@@ -29,6 +29,7 @@ export async function isolateClients() {
   await isolateWorkspace()
   clearEnv(clientEnv)
   process.env.HOME = process.env.USERPROFILE = home
+  process.env.XDG_STATE_HOME = join(home, 'state')
 }
 
 export async function isolateWorkspace() {

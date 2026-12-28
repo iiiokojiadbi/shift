@@ -1,16 +1,14 @@
 import { measuredThreshold } from '../context/hint'
-import { pendingLinks } from '../context/link-notices'
 import type { MapUpdate } from '../context/map-reads'
 import { reviewTargets } from '../context/suggestions'
 import { reviewFocus } from '../context/tasks'
-import { workerAccess } from '../documents/access'
 import { mapInventory } from '../documents/entries'
 import { shadowInventory } from '../documents/scan'
-import { BOARD, EMPTY_BOARD, KNOWLEDGE, knowledgeGroup } from '../layout'
+import { BOARD, EMPTY_BOARD } from '../layout'
 import type { Project } from '../project/load'
 import { pendingAnnotations } from '../records/annotations'
-import { sourceInventory } from '../records/mechanisms'
 import { recordLabel } from '../records/names'
+import { sourceInventory } from '../records/read-notice'
 import { preparedLetter } from '../texts/doctrine'
 import { missingDescriptions, PREPARE_REVIEW, remainingAdvice } from '../texts/preparation'
 import type { Reading } from '../types'
@@ -52,17 +50,6 @@ async function documents(p: Project, inventorySnapshot?: Awaited<ReturnType<type
   ]
     .filter(Boolean)
     .join('\n')
-}
-
-async function knowledge(p: Project) {
-  const counts = { runbook: 0, experience: 0, mechanism: 0 }
-  const visible = workerAccess(p)
-  if ((await p.store.listing?.(`${p.root}/${KNOWLEDGE}`)) === 'denied') return 'Knowledge count unavailable.'
-  for (const name of await p.store.list(`${p.root}/${KNOWLEDGE}`, 'file')) {
-    const group = knowledgeGroup(name)
-    if (group && (await visible(`${KNOWLEDGE}/${name}`))) counts[group]++
-  }
-  return `Knowledge: ${counts.runbook} runbooks, ${counts.experience} experience records, ${counts.mechanism} mechanisms.`
 }
 
 async function sources(p: Project) {
@@ -122,11 +109,8 @@ export async function prepareShift(p: Project, reading?: () => Promise<Reading>,
     if (board) lines.push(await reviewFocus(p, board))
     const inventory = p.settings.docs.sources.length ? await shadowInventory(p, 'review').catch(() => undefined) : undefined
     lines.push(await documents(p, inventory).catch(() => 'Document check unavailable.'))
-    const links = await pendingLinks(p, inventory?.snapshot, update).catch(() => 'Knowledge link check unavailable.')
-    if (links) lines.push(links)
     const pending = await pendingAnnotations(p).catch(() => null)
     if (pending !== '') lines.push(pending ?? 'Annotation check unavailable.')
-    lines.push(await knowledge(p).catch(() => 'Knowledge count unavailable.'))
     lines.push(await sources(p).catch(() => 'Source check unavailable.'))
   }
   return [...lines, PREPARE_REVIEW, preparedLetter(canContinue)].filter(Boolean).join('\n')

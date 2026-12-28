@@ -9,7 +9,7 @@ import { hintPrint, type ShadowShape, shadowShape } from './shadow'
 
 export class StaleAddressSource extends Error {}
 export const unavailableID = 'Address unavailable. Refresh the map or doc_outline.'
-export type AddressSource = { shape: ShadowShape; hints?: ShadowHints; stamp?: string; topics?: string[] }
+export type AddressSource = { shape: ShadowShape; hints?: ShadowHints; stamp?: string }
 export function addressSource(path: string, text: string, hints?: ShadowHints): AddressSource {
   return { shape: shadowShape(text, false, shadowMode(path)), ...(hints ? { hints } : {}) }
 }

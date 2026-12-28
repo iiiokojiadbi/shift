@@ -1,18 +1,7 @@
 import { afterAll, beforeAll, onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -65,16 +54,24 @@ test('a private backup restores IDs, text, revision fences, links and counters w
   const { root, dir, parent, run } = await setup()
   const request = call(root)
   const runHere = (...args) => run(root, ...args)
-  const source = await request({
-    action: 'working-write',
-    changes: { letter: { text: 'NEVER EXPORT' }, 'experience:edits': { text: 'A' }, 'experience:drop': { text: 'B' } },
+  const source = await request({ action: 'working-write', changes: { letter: { text: 'NEVER EXPORT' } } })
+  const create = async (send, replacement) => {
+    const input = { settings: 'schema_version = 4\n', id: 'new', replacement, places: [], detach: [] }
+    const { revision } = await send({ ...input, action: 'annotation-preview' })
+    return send({ ...input, action: 'annotation-save', revision })
+  }
+  const first = await create(request, 'A')
+  const second = await create(request, 'B')
+  await request({
+    action: 'annotation-save',
+    id: second.id,
+    previous: second.revision,
+    revision: second.revision,
+    settings: 'schema_version = 4\n',
+    places: [],
+    detach: [],
+    remove: true,
   })
-  const revision = source['experience:drop'].revision
-  await request({ action: 'working-delete', file: 'experience:drop', revision })
-  const link = { action: 'link-add', topic: 'Test', file: 'experience:edits', document: 'guide.md' }
-  await request(link)
-  await request({ ...link, topic: 'Other' })
-  await request({ action: 'link-remove', id: 'k-2' })
   runHere('case', 'prefix', 'DOC')
   runHere('case', 'create', 'Group', '--kind', 'epic')
   runHere('case', 'create', 'Child', '--parent', 'DOC-1')
@@ -93,14 +90,14 @@ test('a private backup restores IDs, text, revision fences, links and counters w
   await assert.rejects(restore(repository, target), /without .shift/)
   const recovered = call(target)
   const working = await recovered({ action: 'working-list' })
-  assert.equal(working['experience:edits'].text, 'A')
+  assert.equal(working[first.id].text, 'A')
   assert.equal(working['letter'], undefined)
   assert.equal(run(target, 'backup', 'read', 'board').text, board)
   assert.throws(() => runHere('backup', 'read', 'letter'), /internal project record/)
-  const change = { action: 'working-write', changes: { 'experience:drop': { text: 'C' } } }
+  const change = { action: 'working-write', changes: { [first.id]: { text: 'C', revision: first.revision } } }
   await recovered(change)
-  await assert.rejects(recovered({ ...change, changes: { 'experience:drop': { text: 'D', revision } } }), /changed/)
-  assert.equal((await recovered({ ...link, topic: 'Restored' })).id, 'k-3')
+  await assert.rejects(recovered(change), /changed/)
+  assert.equal((await create(recovered, 'Restored')).id, '#3')
   assert.equal(run(target, 'case', 'show', 'DOC-2').archived, true)
   assert.equal(run(target, 'case', 'show', 'DOC-2').parent, 'DOC-1')
   assert.equal(run(target, 'case', 'create', 'New').id, 'DOC-3')
@@ -473,7 +470,7 @@ test('short address mentions separate incoming hints from target access and gene
   const first = mentions()
   assert.deepEqual(first.target, { path: file, section: 'Recovery', line: 1 })
   assert.deepEqual(first.candidates.map(row => row.section).sort(), ['Policy', 'Sample'])
-  assert.deepEqual(run(root, 'links', file), [])
+  assert.deepEqual(run(root, 'annotations', '--graph', file), { nodes: [], edges: [] })
   assert.deepEqual(run(root, 'docs', 'review').documents, [])
   writeTarget('Intro\n## Recovery\nDelete immediately.')
   const changed = mentions()
@@ -814,7 +811,7 @@ test('sources track a case decision and glossary entry independently of status a
   await terms('# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: two.')
   assert.deepEqual(states(), ['match', 'match'])
   run(root, 'case', 'edit', issue.id, '--revision', '2', '--decision', '- Use a counter')
-  assert.deepEqual(states(), ['match', 'review'])
+  assert.deepEqual(states().sort(), ['match', 'review'])
   put('guide.md', '# Clock\nChanged')
   assert.deepEqual(states(), ['review', 'review'])
 })
@@ -915,8 +912,15 @@ test('sft map prints local headings while JSON retains complete section paths', 
 test('mark plans recheck receipts and allocate against the latest writer under the lock', async () => {
   const { root } = await setup()
   const db = join(root, '.shift/history.db')
-  const state = new Map([['meta:annotations', { sequence: 9, rows: [{ id: '#9', text: 'Legacy', places: [], revision: 'n-legacy' }] }]])
-  const writer = { proof: key => structuredClone(state.get(key)), setProof: (key, value) => state.set(key, structuredClone(value)) }
+  const state = new Map()
+  const counters = { working: 9n, annotation: 9n }
+  const writer = {
+    working: new Map([['#9', { text: 'Original' }]]),
+    bindings: new Map(),
+    next: key => ++counters[key],
+    proof: key => structuredClone(state.get(key)),
+    setProof: (key, value) => state.set(key, structuredClone(value)),
+  }
   const fields = { settings: 'schema_version = 4\n', working: true, id: 'new', replacement: 'Two reasons', places: [], detach: [] }
   const plan = (action, revision) => prepareAnnotation(db, writer, { ...fields, action, revision })
   const a = plan('annotation-preview').preview.revision
@@ -930,7 +934,8 @@ test('mark plans recheck receipts and allocate against the latest writer under t
   const before = structuredClone(state)
   assert.deepEqual(retry.publish(writer), one)
   assert.deepEqual(state, before)
-  assert.equal(state.get('meta:annotations').rows[0].text, 'Legacy')
+  assert.equal(writer.working.get('#9').text, 'Original')
+  assert.equal(counters.annotation, 11n)
 })
 
 test('backup preserves shared marks, retired IDs and lost places without certifying a different tree', async () => {
@@ -966,14 +971,16 @@ test('backup preserves shared marks, retired IDs and lost places without certify
     selected.map(row => row.id),
     [a.id],
   )
+  await assert.rejects(note(target, save), /edited or removed/)
   const report = await note(target, { action: 'annotation-report', selected })
-  assert.equal(report[0].places[0].state, 'unverified')
+  assert.equal(report[0].places[0].state, 'unavailable')
+  assert.equal(report[0].places[0].check, 'unverified')
   assert.equal(report[0].places[0].path, 'guide.txt')
   assert.equal((await create(target, { replacement: 'new question' })).id, '#3')
   const receipts = db => {
     const store = openStore(join(db, '.shift/history.db'), true)
     try {
-      return store.get('meta:annotation-creations')
+      return Object.fromEntries([...store.getRange({ start: 'creation:', end: 'creation;' })].map(({ key, value }) => [key, value]))
     } finally {
       store.close()
     }
@@ -1021,49 +1028,14 @@ for (const letters of [false, true])
     assert.equal(await read('another'), undefined)
   })
 
-test('a copied registration blocks rehearsal until the copy gets its own private backup', async () => {
-  const { transitionKnowledge } = await import('../../scripts/transition-knowledge.mjs')
-  const { transition } = await import('../../scripts/transition-settings.ts')
-  const { root, dir, parent } = await setup()
-  const original = await enable(dir, { history: true })
+test('a copied registration cannot modify the source backup', async () => {
+  const { root, dir, parent, run } = await setup()
+  run(root, 'backup', 'enable')
+  const original = info(dir)
   const marker = readFileSync(join(dir, 'backup-id'), 'utf8')
-  const copy = join(parent, 'rehearsal')
-  cpSync(root, copy, { recursive: true })
-  const home = join(copy, '.shift')
-  const settings = join(home, 'settings.toml')
-  const archive = join(home, 'history.db')
-  const db = openStore(archive)
-  try {
-    db.transactionSync(() => {
-      const key = 'record:board'
-      db.putSync('working:' + contentID('board.md'), ['board.md', db.get(key)])
-      db.removeSync(key)
-      db.putSync('meta:format', 'shift-sqlite-v1')
-    })
-  } finally {
-    db.close()
-  }
-  const before = 'schema_version=3\n[docs]\ndirs=[]\nshadow=[]\n'
-  writeFileSync(settings, before)
-  const copied = join(home, 'backup-id'),
-    aside = join(parent, 'copied-id')
-  assert.throws(() => transitionKnowledge(copy), /copied .shift\/backup-id/)
-  renameSync(copied, aside)
-  const plan = transitionKnowledge(copy)
-  const file = join(parent, 'export')
-  const { digest } = transitionKnowledge(copy, {}, file, plan.revision)
-  const { revision } = await transition(['preview', copy, file, plan.revision, digest])
-  writeFileSync(dataPath(archive), readFileSync(file))
-  renameSync(aside, copied)
-  const apply = () => transition(['apply', copy, revision, join(parent, 'before')])
-  await assert.rejects(apply(), /copied .shift\/backup-id/)
-  assert.equal(readFileSync(settings, 'utf8'), before)
-  renameSync(copied, aside)
-  await apply()
-  assert.equal((await enable(home, { history: true })).state, 'local')
-  const target = join(parent, 'verify')
-  assert.equal((await restore(info(home).repository, target)).verified, true)
-  assert.equal((await call(target)({ action: 'working-list' })).board.text, board)
-  assert.equal(readFileSync(join(dir, 'backup-id'), 'utf8'), marker)
+  const copy = join(parent, 'copy')
+  mkdirSync(join(copy, '.shift'), { recursive: true })
+  writeFileSync(join(copy, '.shift/backup-id'), marker)
+  assert.throws(() => run(copy, 'backup', 'sync'))
   assert.equal(info(dir).commit, original.commit)
 })

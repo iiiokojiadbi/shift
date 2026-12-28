@@ -38,7 +38,7 @@ You can append a request to a shift or restore action. In the original chat a wa
 
 Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for [Managed or Shadow Docs](shadow-docs.md#documentation-sources) when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, user decisions, letters and shifts. Only main receives shift reminders and can initiate a shift. The host controls automatic compaction.
 
-All roles learn how to choose a topic, check a procedure's prerequisites, distinguish similar symptoms and verify the sources of a mechanism or shared annotation. Readers with tools also learn how to use short addresses and request missing map entries. Only writers receive instructions for saving records.
+All roles learn to choose a file, open the relevant annotation and check its evidence. Readers with tools also learn how to use short addresses and request missing entries. Only editors receive instructions for making changes.
 
 For [cases and epics](project-memory.md#board-and-project-tasks), give the helper the ID when possible. It can call `shift_read(case="CASE-1")` or find a card with `shift_read(case="list")`. Without Shift tools, use `sft case list` and `sft case show ID --json` if available, or ask the main agent for the relevant information. All helpers, including editors of shared knowledge, must treat cards as read-only. Send the result to the main agent. Never comment, reply, create, move, link, archive or otherwise change a card through any interface.
 
@@ -55,7 +55,7 @@ Omitted hosts default to `auto`, which respects native children, saved worker ro
 
 Start a fresh chat when switching profiles. A session marked as a worker stays restricted on resume. Where the host identifies a fork, the new chat inherits the worker restriction. A disabled client may still carry the role marker forward to preserve it. Changing the profile cannot withdraw information already in the conversation or limit access through shell commands.
 
-In `auto`, a standalone worker with edit access can use `shift_read` to get a revision and `shift_record` to list by name and replace internal knowledge and glossary records. For an editable mapped document, obtain the revision with `shift_read(numbered=true)` and replace by path. If a save moves lines, [read the numbered text again](records.md#layout) before another line edit. Reread the whole item after a conflict. This grant excludes the generated map, imports, drafts, deletion, history and main-only files. A saved worker marker alone grants no writes.
+In `auto`, a standalone worker with edit access can use `shift_read` to get a revision and `shift_record` to create a text-only annotation, edit shared text by ID and update the glossary. For an editable mapped document, obtain the revision with `shift_read(numbered=true)` and replace by path. If a save moves lines, [read the numbered text again](records.md#layout) before another line edit. Reread the whole item after a conflict. This grant excludes the generated map, imports, drafts, deletion, history and main-only files. A saved worker marker alone grants no writes.
 
 ### Named OMP workers
 
@@ -112,7 +112,7 @@ Suppose your team keeps the same manual in several languages. Ask the agent, “
 3. **Improve discovery.** If the team calls that section “Languages”, include “exclude translations” in the [file description](document-hints.md#private-hints-and-virtual-sections). Leave the rule itself in the manual. If choosing the right file was easy, skip the extra annotation.
 4. **Check the next change.** Each conversation keeps its original map and receives change notices. Check a flagged description against the new text. A named range can stay verified after a move. See [review](document-hints.md#review-a-changed-hint).
 
-Another agent in this working tree can [refresh changed entries](map.md#refresh-the-map). If a translation exception also changes a release check, explain the connection with one [shared annotation](annotations.md#shared-annotations) across the document, runbook and code. Use `sft map` or the [workspace](workspace-context.md#read-the-context) for the full map.
+Another agent in this working tree can [refresh changed entries](map.md#refresh-the-map). If a translation exception also changes a release check, explain the connection with one [shared annotation](annotations.md#shared-annotations) across the document, skill and code. Use `sft map` or the [workspace](workspace-context.md#read-the-context) for the full map.
 
 ## What carries forward
 

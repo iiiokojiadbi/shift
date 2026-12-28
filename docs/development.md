@@ -87,13 +87,13 @@ Run `bun run verify --plan` to see which checks apply. Stage new documents befor
 
 - For literal edits to the lookup, author or reporting advice in `core/src/texts/user.ts`, check the rendered text and permissions in the tool tests. Changes to the preview test also select that browser file. Check [request prefixes](prompt-cache-checks.md#prompt-cache-checks) when the structure, routing or delivery changes.
 - Changes confined to an adapter select its suite. The npm adapters share one suite. Shared storage, common fixtures, protocol changes, build tooling and unknown paths select the full plan. Use `--full` when a change has wider effects than the file list suggests.
-- For ordinary documentation, run the documentation checks. The upgrade chapter in `docs/upgrade.md` ships as code. The knowledge examples in `docs/knowledge.md` are executable fixtures.
+- For ordinary documentation, run the documentation checks. The upgrade chapter in `docs/upgrade.md` ships as code. Changes to that page require the full suite.
 
 Development, commit and release share local results under the Git common directory in `shift-checks/`. Linked worktrees can reuse them. An independent clone starts fresh. Each result covers a command, source and test inputs, dependency installation and runtime. The browser executable matters for browser tests. If a command fails, the next run reuses completed checks on matching inputs. Failed, interrupted, skipped and unstarted checks still need to pass. A changed input during verification invalidates all new results from that run. An explicit `bun run test` always runs fresh, and external tarball probes never supply source results.
 
 For example, after the npm suite fails, correcting an assertion in an existing npm test invalidates that suite, lint and build checks, and type checks. Editing an ordinary manual also reruns the documentation checks. Other successful suites can carry over. Use `bun run verify --full --plan` to see which results still apply.
 
-The [planner](../scripts/check-plan.ts) assigns ordinary manuals and standalone test files to their consumers. Keep fixtures shared across suites outside those file groups. When a test or build starts reading a manual as input, declare it shared alongside `docs/upgrade.md` and `docs/knowledge.md`. Shared code, helpers, new paths and removals invalidate the common input snapshot.
+The [planner](../scripts/check-plan.ts) assigns ordinary manuals and standalone test files to their consumers. Keep fixtures shared across suites outside those file groups. When a test or build starts reading a manual as input, declare it shared alongside `docs/upgrade.md`. Shared code, helpers, new paths and removals invalidate the common input snapshot.
 
 When all suites are needed, the workspace and app server suites run alongside a third group that runs the core, archive, plugin and npm suites in sequence. Standalone `test:*` commands prepare their own inputs. Wait for the current checks to finish before replacing `dist/plugin/` with another build.
 
@@ -143,7 +143,7 @@ For local marketplace installs, run `bun run build` and register the absolute pa
 
 ## Release
 
-The maintainer keeps the release procedure in the local Shift runbook **Releases**. A fresh clone includes the [catalog design](architecture.md#marketplace-catalogs) and the [release checks](../scripts/release-npm.ts). It does not include private runbooks. Obtain the procedure and publication approval from the maintainer before publishing.
+The maintainer keeps the release procedure in the private **Releases** skill. A fresh clone includes the [catalog design](architecture.md#marketplace-catalogs) and the [release checks](../scripts/release-npm.ts). It does not include private skills. Obtain the procedure and publication approval from the maintainer before publishing.
 
 When temporarily disabling code, put `// TEMP-DISABLED(short-key): reason` on its own line next to the switch, or use `/* TEMP-DISABLED(short-key): reason */` in CSS. Use the same key in the title of an open case. Record the location, why the code is off, when to reconsider it and how to verify the change. Keep private case IDs out of source. Remove the marker and record the outcome when restoring or deleting the code. Keep experiments outside `main` on their cases with results and return conditions. Document ordinary opt-in settings without markers.
 

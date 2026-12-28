@@ -19,7 +19,6 @@ import {
   type Replacement,
   type ReportReplacement,
   restoredLoop,
-  reusableSessionFiles,
   SESSION_FILES_VERSION,
   sessionFiles,
   type ShiftStart,
@@ -146,14 +145,14 @@ export function sessionStore(
     const begun = await startSession(current)
     await syncCatalog(begun.tools, begun.enabled)
     const old = !!saved?.block && saved.version !== SESSION_FILES_VERSION
-    const block = old
-      ? {
-          doctrine: begun.doctrine,
-          files: reusableSessionFiles(saved.version)
-            ? saved.block!.files
-            : renderSessionFiles(await sessionFiles(current, { refresh: false }), await taskCounts(current)),
-        }
-      : saved?.block
+    const block = !begun.enabled
+      ? undefined
+      : old
+        ? {
+            doctrine: begun.doctrine,
+            files: renderSessionFiles(await sessionFiles(current, { refresh: false }), await taskCounts(current)),
+          }
+        : saved?.block
     const removed = pending && begun.enabled && (await discarded(current, pending))
     const restored = removed
       ? { ...FRESH_LOOP, received, note: note ?? { dir: pending.dir, files: [], context: '' } }

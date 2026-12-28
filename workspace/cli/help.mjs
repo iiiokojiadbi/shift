@@ -99,7 +99,7 @@ export const commands = {
     2,
     'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
   ],
-  records: ['[NAME | --knowledge]', 'List or read current Shift records', 0, 1, 'records board'],
+  records: ['[NAME]', 'List or read current Shift records', 0, 1, 'records board'],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
   'docs mentions': ['ID', 'Find a short address in visible private hints and locate its current target', 1, 1, 'docs mentions 125b'],
   'docs check': ['', 'Audit visible Shadow Docs, local links, heading paths and code fences', 0, 0, 'docs check'],
@@ -112,8 +112,15 @@ export const commands = {
     'docs confirm --from -',
   ],
   map: ['[--startup main|worker]', 'Read the documentation map', 0, 0, 'map'],
+  skill: [
+    'FILE',
+    'Read global additions to this exact installed skill. Use --from FILE to preview a note, then repeat with --revision. Only share content safe in every project.',
+    1,
+    1,
+    'skill /path/to/SKILL.md',
+  ],
   annotations: [
-    'PATH | --glossary | --review',
+    'PATH | --glossary | --review | --graph [PATH|#ID]',
     'List shared marks on a file or marks needing review. Use sft sources for source bindings.',
     0,
     1,
@@ -133,18 +140,9 @@ export const commands = {
     2,
     'source --from -',
   ],
-  links: ['[LINK-ID|NAME|PATH] [--review]', 'Inspect one link or list knowledge links', 0, 1, 'links k-12'],
-  link: [
-    'KNOWLEDGE TOPIC TARGET [SECTION]',
-    'Suggest a knowledge topic from a document or runbook',
-    3,
-    4,
-    'link experience:releases Releasing runbook:releases "Publish the npm release"',
-  ],
-  unlink: ['LINK-ID', 'Remove a connection without deleting either text', 1, 1, 'unlink k-1'],
   document: [
     'PATH_OR_NAME [HEADING]',
-    'Read a mapped document by path or knowledge by name',
+    'Read a mapped document by path or annotation by ID',
     1,
     2,
     'document docs/guide.md "Getting started"',
@@ -154,11 +152,10 @@ export const commands = {
 }
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
-  if (key === 'records') return ['knowledge']
   if (key === 'map') return ['startup']
   if (key === 'backup enable') return ['history', 'letters']
-  if (key === 'links') return ['review']
-  if (key === 'annotations') return ['glossary', 'review', 'after']
+  if (key === 'skill') return ['from', 'revision']
+  if (key === 'annotations') return ['glossary', 'review', 'after', 'graph']
   if (key === 'sources') return ['focus', 'review']
   if (key === 'source') return ['from', 'recheck', 'revision']
   if (key === 'docs review') return ['from', 'search']
@@ -202,10 +199,7 @@ const sections = [
     ],
   ],
   ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea item', 'idea delete', 'idea save']],
-  [
-    'PROJECT KNOWLEDGE',
-    ['records', 'glossary', 'decisions', 'map', 'document', 'annotations', 'sources', 'source', 'links', 'link', 'unlink'],
-  ],
+  ['PROJECT KNOWLEDGE', ['records', 'glossary', 'decisions', 'map', 'document', 'skill', 'annotations', 'sources', 'source']],
   ['SHADOW DOCS', ['docs check', 'docs mentions', 'docs review', 'docs confirm']],
   ['PRIVATE BACKUPS', Object.keys(commands).filter(key => key.startsWith('backup '))],
   ['SESSION RECORDS', ['contexts', 'history']],
@@ -213,7 +207,6 @@ const sections = [
 const hints = {
   focus: '       Show only selected Shadow Code starting points.',
   glossary: '   List marks on the active glossary, including individual terms.',
-  knowledge: '   List knowledge names only. Open one with sft document NAME [HEADING].',
   startup: 'main|worker   Preview the current startup map and its token cost for this role.',
   history: ' Include retained completed shifts. Letters require --letters.',
   letters: ' Include working letters and any letters in saved shifts.',
@@ -234,6 +227,7 @@ const hints = {
   summary: 'MD   Replace the final result.',
   kind: 'case|epic   Only cases accept comments and criteria.',
   parent: 'ID   Assign a case to an epic. Pass "" to detach it.',
+  graph: '   Show visible annotation nodes and connections.',
   link: 'ID[:REV]   Attach an unassigned case to this epic. Repeat for more cases.',
   unlink: 'ID[:REV]   Detach a case from this epic. Repeat for more cases.',
   archive: '      List archived cases instead of active ones.',
@@ -284,8 +278,6 @@ export function help(key = '') {
         : 'FILE   Read the description from Markdown. Use - for stdin.'
     if (name === 'revision' && key === 'case comment') return 'N   Only with --reply. Verify the comment number at this revision.'
     if (name === 'review' && key === 'sources') return '   List claims to review, then unverified claims. Use separately from --focus.'
-    if (name === 'review' && key === 'links')
-      return '   Group unresolved links by target. Supply a link ID, path or knowledge name for details. JSON keeps individual rows.'
     if (name === 'review') return '   List marks needing review instead of selecting a path.'
     if (name === 'after') return 'N   Continue after annotation number N in the current results.'
     if (name === 'status') return `STATUS   ${statuses.join(' | ')}`
@@ -309,7 +301,7 @@ export function help(key = '') {
 }
 const examples = {
   sources: [
-    'sft sources --review experience:build ./src/check.ts',
+    "sft sources --review '#42' ./src/check.ts",
     'A match only compares selected evidence. Verify the claim before relying on it.',
     'For shared annotations use sft annotations PATH.',
   ],
@@ -323,15 +315,15 @@ const examples = {
   source: [
     '{"path":"docs/setup.md","section":"Setup → Install","reason":"Checked the entry point.","sources":[{"path":"package.json","pointer":"/omp/extensions"}]}',
     'Select one of pointer, symbol, section or lines per source. Omit for the entire file. Use sources: [] to remove a binding.',
-    'Mark up to three precise selections with "focus":true for navigation from a mechanism or a knowledge or document section.',
+    'Mark up to three precise selections with "focus":true for navigation from an annotation or document section.',
     'Use note for a route description. Set routeOnly to true to track availability without checking content. A note or focus edit alone keeps prior evidence.',
-    'Use a knowledge name or path for the claim. Nested source paths always name files.',
+    'Use an annotation ID or path for the claim. Nested source paths always name files.',
     'For an existing binding use sft source --recheck docs/setup.md "Setup → Install". Use --from for changed selections or a new reason.',
     'Verify the whole claim and repeat with --revision REV. A match only compares evidence. Saving replaces the entire source list.',
   ],
   'docs mentions': [
     'Include the generation suffix. Candidates can be examples or quoted errors. Pending hints are unverified.',
-    'Check the reason against the source. Use sft links PATH and sft sources PATH for declared relations.',
+    'Check the reason against the source. Use sft annotations PATH and sft sources PATH for declared relations.',
   ],
   'docs review': [
     'sft docs review --search "retry delay"',
@@ -341,13 +333,6 @@ const examples = {
   'docs confirm': [
     'Read the current sources and sft docs review --json. Select pending entries only. Virtual sections require current lines.',
     '[{"path":"docs/a.md","revision":"a-...","description":"When to read this","sections":[{"title":"Recovery","lines":"7-9","summary":""}]}]',
-  ],
-  links: ['sft links --review k-12', 'sft links --review', 'sft links --review docs/guide.md', 'sft links --review --json'],
-  link: [
-    'Choose exact, unique ## headings. Use knowledge names and document paths from sft map. Omit SECTION for the entire target.',
-    'Connect experience to a runbook, or either kind to a mapped document.',
-    'sft link runbook:releases "Prepare the release" docs/development.md Release',
-    'Run sft links to check both directions. Adding the same link again returns its existing ID.',
   ],
   'case create': ['sft case create "Verify" --from description.md'],
   'case edit-comment': ['sft case edit-comment CASE-1 2 --revision 5 --from notes.md'],

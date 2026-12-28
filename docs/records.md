@@ -62,9 +62,9 @@ Use `shift_read` for current project memory. The startup context already include
 └── history.db        current record revisions and saved shifts
 ```
 
-Use `name` for `board`, `letter`, `decisions`, `glossary`, `map` and knowledge such as `experience:batch-network`. Use `path` for a project file such as `docs/service.md`. Use `ids` for [short map addresses](map.md#short-addresses). Access follows the current role for each selection. A rendered map is for navigation, not a revision of the stored rules.
+Use `name` for `board`, `letter`, `decisions`, `glossary`, `map` and annotation IDs such as `#42`. Use `path` for a project file such as `docs/service.md`. Use `ids` for [short map addresses](map.md#short-addresses). Access follows the current role for each selection. A rendered map is for navigation, not a revision of the stored rules.
 
-Shift stores working records and retained shifts in SQLite. Project documents, settings and optional extra files stay on disk. An external Markdown file with the same name cannot replace a missing record. Use the [offline transition](upgrade.md#update-the-installed-plugin) for older projects.
+Shift stores working records and retained shifts in SQLite. Project documents, settings and optional extra files stay on disk. An external Markdown file with the same name cannot replace a missing record. Read the [format requirements](upgrade.md#upgrade-the-archive) before updating an existing project.
 
 Use [record edits](record-edits.md) for numbered reads, partial batches, replacements, revision conflicts and draft recovery.
 
@@ -100,7 +100,7 @@ Folders alone do not start Shift. Check the [upgrade guide](upgrade.md#upgrading
 
 ### Update the installed plugin
 
-[Prepare the offline export and check the installed bytes](upgrade.md#update-the-installed-plugin).
+[Test the installation on an isolated copy](upgrade.md#update-the-installed-plugin).
 
 ### Verify and continue
 
@@ -116,7 +116,7 @@ Folders alone do not start Shift. Check the [upgrade guide](upgrade.md#upgrading
 
 ## Knowledge and where it goes
 
-[Choose a runbook, an experience or a mechanism](knowledge.md#knowledge-and-where-it-goes) and follow a worked example.
+[Choose a skill, project document or annotation](knowledge.md#knowledge-and-where-it-goes). A single annotation can start with one sentence and grow into a detailed explanation.
 
 ## Check knowledge against project sources
 
@@ -188,7 +188,7 @@ Folders alone do not start Shift. Check the [upgrade guide](upgrade.md#upgrading
 
 ### Move from Managed to Shadow Docs
 
-[Find the last importer and check a converted copy](upgrade.md#move-from-managed-to-shadow-docs).
+[Check the document selection and private hints](upgrade.md#move-from-managed-to-shadow-docs).
 
 ### Settings upgrades and defaults
 
@@ -218,6 +218,6 @@ Preparation takes only `action="prepare"`. Submitting an explicit shift requires
 
 A submission with `letter`, `about` or `action="execute"` is refused before acceptance. Use the opening paragraph of **Where I am** for the description (up to 400 characters).
 
-Before accepting an explicit wait, Shift checks its four sections, the board, user rules, glossary, knowledge files, settings and git exclusion. A refusal identifies the affected record. The archive compares the snapshot with the same chat's last completed explicit shift to detect unchanged work. A failed attempt can be retried. `shift_setup` checks the current project records on demand.
+Before accepting an explicit shift, Shift checks the working letter, board, user decisions and glossary. Annotations have no required headings or fields. Review warnings remain visible independently of the shift.
 
 Shift checks changed records individually during work. It uses database revisions or file modification stamps to identify candidates, then compares fingerprints to skip unchanged text. A validation warning names the record and the problem so the agent can finish an edit in several steps. Checks across records run before the shift. [Change notices](project-memory.md#decisions-glossary-and-map) separately tell each session which sources to reread, including when the author of an edit is unknown.

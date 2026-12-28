@@ -20,7 +20,7 @@ import type { Placement } from '../project/settings'
 import { readAbout } from '../shift/about'
 import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, Work } from '../types'
 import { CASE_READING, MAP_READING, MAPPED_READING, OPEN_RECORDS, SHADOW_READING } from './reading'
-import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MAIN_SHIFT, MECHANISM_FORMAT, shiftTerms } from './terms'
+import { ANNOTATION_GUIDANCE, BOARD_FORMAT, EVIDENCE_GUIDANCE, GLOSSARY_FORMAT, MAIN_SHIFT, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
 import { builtInRules } from './user'
 
@@ -89,7 +89,7 @@ export function renderWorkerContext(records: readonly SessionFile[], mappedDocs:
   const canEdit = tools && editShared
   const rules = builtInRules.worker[!tools ? 'context' : editShared ? 'edit' : 'read']
   const changes = canEdit
-    ? 'To correct shared knowledge or the glossary, get the current text and revision. Example: shift_read(name="experience:example", numbered=true). Use shift_record with action="replace", the real name and returned revision, the original lines and the replacement text.' +
+    ? 'To correct shared knowledge or the glossary, get the current text and revision. Example: shift_read(name="#42", numbered=true). Use shift_record with action="replace", the real name and returned revision, the original lines and the replacement text.' +
       (mappedDocs ? ' For editable mapped documents use path instead of name in both calls.' : '') +
       ` Check for a new revision. ${LINE_ADVICE} On conflict reread the whole item and preserve the other change. When a connection is easy to miss, report the reason and locations to the main agent.` +
       (mappedDocs
@@ -117,7 +117,7 @@ ${tools ? OPEN_RECORDS : 'Work from the supplied records. Tell the main agent if
 
 ${tools && mappedDocs ? MAPPED_READING + '\n\n' : ''}${tools && mappedDocs ? SHADOW_READING : ''}${docs}
 
-If a file or folder description is missing or outdated, report the path, what you verified and suggested wording to the main agent. Only main manages asset and manual path descriptions. Check advice behind an unresolved knowledge link before use. Report the link ID and evidence to main.
+If a file or folder description is missing or outdated, report the path, what you verified and suggested wording to the main agent. Only main manages asset and manual path descriptions. Report the annotation ID and evidence to main.
 
 ### Cases and epics
 
@@ -132,11 +132,11 @@ ${
   canEdit
     ? `${GLOSSARY_FORMAT}
 
-${KNOWLEDGE_FORMAT}
+${ANNOTATION_GUIDANCE}
 
-${MECHANISM_FORMAT}
+${EVIDENCE_GUIDANCE}
 
-Update an existing shared explanation when possible. Identify the scope and a repeatable check. Do not confirm mechanisms yourself. Tell the main agent what you changed and what remains unverified. If unsure whether you may edit, pass the finding to the main agent. `
+Update an existing shared explanation when possible. For a new text-only note, use shift_record(action="prepare", annotation="new", replacement="…"), then repeat with action="annotate" and the returned revision. Identify the scope and a repeatable check. Leave changes to places and evidence to main. Tell the main agent what you changed and what remains unverified. If unsure whether you may edit, pass the finding to the main agent. `
     : ''
 }If nothing reusable changed, no new note is needed.
 </${MOD}>`

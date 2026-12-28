@@ -1,40 +1,24 @@
-import { KNOWLEDGE } from '../layout'
-import { mappedSections } from '../markdown'
 import { basename } from '../paths'
-import type { KnowledgeFile } from '../types'
-import { type AddressSource, addressSource, type FileAddresses, knowledgePath } from './addresses'
+import { type AddressSource, type FileAddresses } from './addresses'
 import type { ShadowIndex } from './scan'
 import { sectionTrail, shadowSections } from './shadow'
 
 // Only the model-facing projection carries addresses. The web, link resolver
 // and change observers continue to consume the complete canonical paths.
-export function addressSources(paths: Iterable<string>, snapshot: ShadowIndex, knowledge: KnowledgeFile[]) {
+export function addressSources(paths: Iterable<string>, snapshot: ShadowIndex) {
   const sources = new Map<string, AddressSource>()
-  const texts = new Map(knowledge.map(row => [KNOWLEDGE + '/' + row.name, row.text]))
   for (const path of paths) {
     const row = snapshot[path]
     if (row?.shape) sources.set(path, { ...row, shape: row.shape })
-    else if (texts.has(path)) {
-      const text = texts.get(path)!
-      const source = addressSource(path, text)
-      const byLine = new Map(source.shape.boundaries.map(([name, line]) => [line, name]))
-      source.topics = mappedSections(text).map(({ line }) => byLine.get(line) ?? '')
-      sources.set(path, source)
-    }
   }
   return sources
 }
 
 export function addressedEntry(path: string, entry: string, source: AddressSource, file: FileAddresses | undefined) {
   const [header, ...lines] = entry.split('\n')
-  const knowledge = knowledgePath(path)
-  const first = !file
-    ? header!
-    : knowledge
-      ? '- ' + file.id + ' ' + header!.slice(2)
-      : header!.replace('- `' + path + '`', () => '- ' + file.id + ' `' + basename(path) + '`')
+  const first = !file ? header! : header!.replace('- `' + path + '`', () => '- ' + file.id + ' `' + basename(path) + '`')
   const pins = new Set(source.hints?.sections.filter(s => s.pin).map(s => s.title))
-  const topics = source.topics ?? [
+  const topics = [
     ...(source.shape.archived ? [] : shadowSections(source.shape, source.hints)).filter(row => !row.pin).map(row => row.title),
     ...(source.hints?.pins ?? []).map(row => row.section ?? ''),
   ]
@@ -54,9 +38,7 @@ export function addressedEntry(path: string, entry: string, source: AddressSourc
       result.push(line)
       continue
     }
-    // Knowledge is a flat list of original H2 titles. A literal arrow in an
-    // H1 must not turn the next H2 into a child or a summary of the previous one.
-    const { depth, label } = knowledge || pins.has(name) ? { depth: 0, label: title } : trail(name)
+    const { depth, label } = pins.has(name) ? { depth: 0, label: title } : trail(name)
     const local = depth ? label : title
     const code = file.code(name, false)
     result.push('  '.repeat(1 + depth) + '- ' + (code || '·') + ' ' + local + (summary ? '\\' : ''))

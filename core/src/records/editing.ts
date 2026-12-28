@@ -11,10 +11,8 @@ import { type Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { invalidRecordRevision, recordHelp } from '../texts/tools'
 import { field } from '../tools/input'
-import { checkNewKnowledge } from './authoring'
 import { inspectOptions, type PreparedRecord, recordBatch, RevisionError } from './batch'
 import { budgetNotice, decisionSnapshot } from './decision-budget'
-import { verifyMechanism } from './mechanisms'
 import { agentName, recordFile } from './names'
 import { parseReplacement, type Replacement } from './replacement'
 import { agentRevision, draftRevisions, storedRevision } from './revisions'
@@ -55,10 +53,7 @@ async function editDocument(p: Project, raw: Record<string, unknown>, replace: R
 }
 
 export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt, worker = false): Promise<string> {
-  if (
-    ['bind', 'label', 'extract'].includes(String(raw.action)) ||
-    [raw.source, raw.sources, raw.focus, raw.reason].some(item => item !== undefined)
-  ) {
+  if (['bind', 'label'].includes(String(raw.action)) || [raw.source, raw.sources, raw.focus, raw.reason].some(item => item !== undefined)) {
     if (worker || p.problem || !p.settings.enabled) throw Error('Only main can change source bindings in a configured project.')
     return editSources(p, raw)
   }
@@ -86,9 +81,7 @@ async function prepareRecord(
   if (raw.action === 'read' || raw.reads !== undefined)
     throw Error(`Read records and documents with ${READ_TOOL} using name, path, ids or reads.`)
   if (raw.path !== undefined && raw.action === 'confirm')
-    throw Error(
-      'confirm checks a named mechanism. For a document, prepare the description or passage, check the source, then annotate at that revision.',
-    )
+    throw Error('For a document, prepare the description or passage, check the source, then annotate at that revision.')
   if (raw.full !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
     throw Error('Use full=true only when preparing a mapped document.')
   if (raw.allowLarge !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
@@ -151,7 +144,7 @@ async function prepareRecord(
     if (!replace) throw Error('Use path with replace, revision and either lines with replacement or edits.')
     return editDocument(p, raw, replace, receipt)
   }
-  if (raw.action === 'inspect' || raw.action === 'confirm') return verifyMechanism(p, raw)
+  if (raw.action === 'inspect' || raw.action === 'confirm') throw Error('Use inspect with a document path.')
   const w = p.working
   if (!w) throw Error('Shift memory is unavailable.')
   const action = field(raw, 'action')
@@ -171,6 +164,7 @@ async function prepareRecord(
   const name = agentName(file)
   const r = all[name] ?? { revision: '', text: '' }
   const visible = agentRevision(r.revision) || 'new'
+  if (name.startsWith('#') && !r.revision) throw Error('Annotation unavailable.')
   if (action === 'list') return `${label} ${visible}`
   const session = w.session
   if (!session) throw new Error('A session identity is required to edit records.')
@@ -183,14 +177,7 @@ async function prepareRecord(
   }
   const revision = storedRevision(field(raw, 'revision'))
   if (revision === undefined) throw new RevisionError(invalidRecordRevision(action, name))
-  if (action === 'delete') {
-    if (!file.startsWith('knowledge/')) throw new Error('Only current knowledge records can be deleted.')
-    await w.remove(name, revision)
-    await receipt?.(p, w.path(name), r.text, null).catch(() => {})
-    const lines = [`Deleted ${label}.`]
-    await addAddresses(p, lines, [{ index: 0, path: w.path(name), source: null, before: {} }])
-    return lines[0]!
-  }
+  if (action === 'delete') throw Error('Delete an annotation by ID and revision.')
   if (action === 'discard') {
     const body = await draft<string>('read', revision)
     await draft('remove', revision, body)
@@ -208,7 +195,6 @@ async function prepareRecord(
   }
   const bad = recordProblem(file, next)
   if (bad) throw new Error(bad)
-  const advice = !r.revision && file.startsWith('knowledge/') ? checkNewKnowledge(name, next) : ''
   // A crash after committing an apply can leave its draft. Identical text is
   // already saved, so the same request can finish cleaning up without a write.
   const expected = action === 'apply' && r.text === next && r.revision ? r.revision : revision
@@ -220,7 +206,7 @@ async function prepareRecord(
     const warning =
       budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await decisionSnapshot(p, r.text), budget) : ''
     await receipt?.(p, w.path(name), r.revision ? r.text : null, saved.text, budget).catch(() => {})
-    const response = [`${label} ${agentRevision(saved.revision)}`, warning, advice].filter(Boolean)
+    const response = [`${label} ${agentRevision(saved.revision)}`, warning].filter(Boolean)
     const path = w.path(name)
     if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))
       await addAddresses(p, response, [

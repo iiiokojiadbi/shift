@@ -4,11 +4,11 @@ import type { SupportLevel } from '../types'
 import { knowledgePlacement } from './prompts'
 import { CASE_READING, MAP_READING, MAPPED_READING, OPEN_RECORDS, SHADOW_READING } from './reading'
 import {
+  ANNOTATION_GUIDANCE,
   BOARD_FORMAT,
+  EVIDENCE_GUIDANCE,
   GLOSSARY_FORMAT,
-  KNOWLEDGE_FORMAT,
   MAIN_SHIFT,
-  MECHANISM_FORMAT,
   MEMORY_ONLY,
   shiftChoice,
   shiftCycle,
@@ -31,7 +31,7 @@ Keep one private description per document. Say what the file covers and when to 
 
 const SHARED_MARKS = `### Shared marks
 
-Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{name:"runbook:example",section:"Checks"},{path:"src/retry.ts",symbol:"retry"}], replacement="Compare the retry policy with the fallback used when configuration is missing."). Check the preview. Repeat the exact fields, including text, with action="annotate" and its n- revision. After a lost creation reply retry that exact save. A fresh preparation creates a separate mark even for identical input. Omit places for text alone. Use annotation="#42" to edit. Give each place a knowledge name, name="glossary" or file path, optionally with lines, full section path, symbol or JSON pointer. Binary files take no selector.
+Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{path:"docs/checks.md",routeOnly:true},{path:"src/retry.ts",symbol:"retry"}], replacement="Compare the retry policy with the fallback used when configuration is missing."). Check the preview. Repeat the exact fields, including text, with action="annotate" and its n- revision. After a lost creation reply retry that exact save. A fresh preparation creates a separate mark even for identical input. Omit places for text alone. Use annotation="#42" to edit. Give each place name="glossary" or a file path, optionally with lines, full section path, symbol or JSON pointer. Binary files take no selector.
 
 Caption edits retain evidence. Recheck changed relationships. To replace a place, prepare with its one-based number in detach, new places and the revision from ${READ_TOOL}(annotation="#42"). Omit places for removal. Save with the same ID and preview revision. Delete a mark with action="delete", annotation and its read revision.`
 
@@ -81,41 +81,21 @@ Update shared documentation when you change behavior. Keep it useful in a fresh 
 
 const CHOOSE_KNOWLEDGE = `## When you learn something worth keeping
 
-Use a shared annotation when the file alone would leave out a reason to compare or check something. Skip obvious highlights. Connect a knowledge entry to the relevant document, project note or code under one #ID. Give the reader a question or explain the consequence they might miss. For example, connect a runbook check with the test fixture that can silently skip it. Keep different reasons separate even if they share a passage. Use one mark per question. Three to five places often suffice. When adding more, check what the next reader would lose without them. Keep independent checks together when they support one conclusion. Use ${GUIDE_TOOL}(section="docs") before editing marks.
+Imagine another agent reaching this place for the first time. What would help them? Look for an existing annotation on the map. Improve it when the question is the same. Keep independent questions separate, even on the same line. ${ANNOTATION_GUIDANCE}
 
-Ask yourself: “If I came back tomorrow without this conversation, what would I have to work out again?” Save that, not a transcript of what you tried. Keep a fact in one place. Follow project conventions. When documenting behavior, give the conditions, action and observable result. Put exceptions beside the rule. Correct the source if it is wrong; a hint pointing at a wrong answer is not a fix.
+Use a standard skill for a reusable procedure. Before applying a skill, check the map for related annotations. Keep local details in this project. Leave installed skills and shared files untouched when adding private advice. When a client confirms a visible skill, add a project-only place such as {skill:"example",section:"Checks"} or {skill:"example",path:"references/limits.md"}. Check a global addition with shift_read(annotation="G#1") using its actual ID. Never promote project data to a global skill. Avoid repeating documentation. Explain why to open the file and link it as a place.`
 
-**Example: investigating an unfamiliar error.** You found a cause that was not obvious from the symptom and verified a fix. Think about what took the effort. What would save you that work next time?
+const SAVE_KNOWLEDGE = `### Leave and check an annotation
 
-- **Experience — what could mislead me?** If finding the cause was the hard part, put the symptom in the topic title or summary so you can find it again. Record when it occurs, how you identified the cause and the remedy you verified. Say how to tell this case from similar failures. The next time you see the symptom, you can check whether the diagnosis fits instead of repeating the investigation.
-- **Runbook — how do I do this safely?** If the hard part was getting several steps right, give the starting conditions, the steps in order and what success looks like. Include any checks that determine whether to proceed, stop or undo a step.
-- **Mechanism — why does the system behave this way?** If tracing the behavior across files was the hard part, explain where to start reading, how the parts interact and what must hold for the explanation to apply. Give a check someone else can repeat and the result they should see.
+Example: ${RECORD_TOOL}(action="prepare", annotation="new", replacement="A passing suite may skip browser checks. Inspect the report.", places=[{path:"docs/tests.md",routeOnly:true},{path:"test/browser.ts",symbol:"shouldSkip"}]). Omit places for a standalone note, or omit text for a bookmark. After checking the preview, repeat the exact fields with action="annotate" and its revision. Retry a lost creation response with that same revision. To add or detach places, see ${GUIDE_TOOL}(section="docs").
 
-Choose the most useful form. Do not create three records for one finding. If the existing guide already explains the issue, you may only need to improve its wording or the route to it. Keep one-offs on the case, hypotheses in your letter’s Unverified section and private details local. Correct stale advice when you use it.`
+Read the Markdown with ${READ_TOOL}(name="#42", numbered=true). Example: ${RECORD_TOOL}(action="replace", name="#42", revision="r-a", lines="2", replacement="Check the report for skipped tests."). Use the actual ID, lines and revision. After a conflict reread the record and reconcile changes. Check the new revision. Read numbered text again after moving lines. For batches, drafts or deletion open ${GUIDE_TOOL}(section="editing").
 
-const SAVE_KNOWLEDGE = `### Read, change and check the result
+### Check evidence
 
-1. Read the current record. For example, ${READ_TOOL}(name="experience:example", numbered=true) gives you line numbers and the revision identifying the text you saw. Never infer a revision from the map.
-2. Change only the passage that needs it. Keep useful terms and exceptions. Recheck affected examples, headings and summaries if meaning changes. Example: ${RECORD_TOOL}(action="replace", name="experience:example", revision=…, lines="7", replacement="Check the conditions before applying the fix."). Substitute the real name, revision, line number and verified advice. Lines start at 1; a revision or result header is not part of the text.
-3. Look for the saved name and new revision. On conflict reread the whole item and reconcile the other change. After a save that moves lines, read the numbered text again. Do not reuse old line numbers with a newer revision.
+${EVIDENCE_GUIDANCE} Bind an independent claim by section when only that passage depends on the selection. Example: ${RECORD_TOOL}(action="bind",name="#42",section="Checks",reason="Verified the skip condition",sources=[{path:"test/browser.ts",symbol:"shouldSkip",focus:true,note:"Trace the skip condition"}]). This replaces the claim's entire list. Read all the evidence and verify behavior before repeating with revision. A note or focus edit using action="label" keeps the previous evidence. Use up to three precise starting points. When linking more than five places, ask which useful check or route would be lost without each additional place.
 
-For a genuinely missing record, use revision="new", lines="all" and the complete text. For multiple edits to one record, use disjoint line ranges from the same numbered read in edits. Before changing several records with targets, using drafts or deleting records, open ${GUIDE_TOOL}(section="editing").
-
-${KNOWLEDGE_FORMAT}
-
-### Check an explanation against the code
-
-With Shadow Code, saving a mechanism and verifying it are separate steps. ${MECHANISM_FORMAT}
-
-For one claim, preview with ${RECORD_TOOL}(action="bind", name="mechanism:example", reason="Each retry checks the saved state", sources=[{path:"src/session.ts",symbol:"resume",focus:true,note:"Retry after acceptance"}]). Repeat with the revision only after verifying the whole claim. This replaces the entire list. Check the registry too if the claim covers every implementation. Use routeOnly:true for a useful path whose contents do not support the claim. Routes alone cannot verify it.
-
-To edit one note, use action="label" with the claim, source ID in source and replacement. Preview and repeat with revision. This preserves outstanding checks. To move an existing inline list into the bindings, use action="extract" with the mechanism name, preview and repeat with revision.
-
-For an existing check, inspect the saved record. Example: ${RECORD_TOOL}(action="inspect", name="mechanism:example"). Compare the full explanation with the current sources and perform its check. Only if it holds, confirm with action="confirm", the same name and the exact revision from that inspection. Keep its prefix: the token differs for a mechanism with bound sources. If the evidence changed, inspect and verify again.
-
-Check unresolved knowledge links affected by your edits or advice you plan to use. Inspect with sft links --review, then sft links --review PATH, or shift_setup() without the CLI. Read the topic and check why each link belongs there. Correct stale advice separately. Repair the route or remove only an obsolete link by ID. A branch switch or lost access can hide a valid target. If blocked, record the reason and what would let you check again.
-
-With the optional CLI, use sft link --help for topic links. sft sources PATH shows claims tied to a changed source. Use sft source --help to bind an explanation to code. Preview saved selections with sft source --recheck PATH [SECTION]. Verify the claim before repeating with --revision REV. Reserve "focus":true for up to three precise starting points. Give each a short note explaining when to choose it. A changed binding asks for a review; it does not mean the explanation is false. An unchanged binding does not prove it is still true.`
+Use ${READ_TOOL}(sources="review") for pending checks. Review changed evidence before relying on it. Even an unchanged selection may miss another dependency. The optional CLI offers sft sources PATH and sft source --help.`
 
 const TRACK_WORK = `## Before you move on
 
@@ -205,9 +185,7 @@ ${LINE_ADVICE} If you insert two lines above line 12, the old line 12 is now 14.
 
 Batch replace with targets=[{name,revision,edits},{path,revision,lines,replacement}]. Group edits per target. Check each result.
 
-Copy the r- revision of a named record exactly as shown. For a draft use checkout, edit the returned file, then apply with its base revision. Recover that revision with drafts or use it to discard the draft. Delete current knowledge by name at its revision.
-
-Use about to distinguish nearby records. Put the task or symptom in the ## title or summary so readers can find it without seeing ### entries. In experience name the clue that distinguishes this cause. Put stop conditions before the relevant runbook step. For a mechanism, test a condition that changes the outcome.`
+Copy the r- revision of a named record exactly as shown. For a draft use checkout, edit the returned file, then apply with its base revision. Recover that revision with drafts or use it to discard the draft. Delete a mark using annotation and its read revision. The working copy stays unchanged until a draft is applied.`
 }
 export function preparedLetter(canContinue = true) {
   return `${LETTER_FORMAT}

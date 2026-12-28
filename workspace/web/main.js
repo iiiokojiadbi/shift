@@ -1,8 +1,7 @@
 import '@ui-sdk/core/web.css'
 import { createSignal } from 'solid-js'
-import { KNOWLEDGE_GROUPS, knowledgeGroup, NAMES } from '../../core/src/layout'
+import { NAMES } from '../../core/src/layout'
 import { agentName } from '../../core/src/records/names'
-import { isMechanism } from '../../core/src/records/validation'
 import { configure, t } from './i18n'
 import './tokens.css'
 import './layout.css'
@@ -18,7 +17,7 @@ import { startDraft } from './draft'
 import { mountEditor } from './editor'
 import { renderIdeas } from './ideas'
 import { projectSettings } from './project-settings'
-import { groupedLabels, recordLabel } from './record-labels'
+import { recordLabel } from './record-labels'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
 import { shiftCleanup } from './shift-cleanup'
 import { renderSizes, sizeReport } from './sizes'
@@ -255,7 +254,7 @@ nav.addEventListener('keydown', event => {
 })
 function group(key, caption, symbol, children) {
   const folder = typeof caption === 'string'
-  const category = KNOWLEDGE_GROUPS.includes(key)
+  const category = key === 'annotations'
   const box = el('div', '', 'nav-group')
   let expanded = expandedGroups.get(key) ?? !(folder || category)
   const head = button(caption, toggleGroup, symbol, folder ? 'folder' : 'tree-head')
@@ -348,12 +347,9 @@ function sidebar() {
       ),
     )
   if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
-  for (const kind of KNOWLEDGE_GROUPS) {
-    const files = knowledge.filter(({ path }) => knowledgeGroup(path.split('/').pop()) === kind)
-    if (!files.length) continue
-    const labels = groupedLabels(files.map(row => row.path))
-    const buttons = files.map(({ path }) => file(path, labels.get(path)))
-    groups.push(group(kind, () => `${t(kind)} (${files.length})`, kind, buttons))
+  if (knowledge.length) {
+    const buttons = knowledge.map(({ path }) => file(path, recordLabel(path)))
+    groups.push(group('annotations', () => `${t('annotations')} (${knowledge.length})`, 'folder', buttons))
   }
   topics.replaceChildren(
     ...groups,
@@ -550,12 +546,11 @@ async function activate(id) {
   } else render(key, section, view.data, view.etag)
 }
 function readIndex(data) {
-  // A server still running the previous package returns just the map.
-  const map = typeof data === 'string' ? data : data?.map
+  const map = data?.map
   records = data?.records?.filter(item => recordTabs.has(item.name)) ?? (map ? [{ name: NAMES.map }] : [])
   glossaryPath = data?.glossaryPath ?? records.find(item => item.name === NAMES.glossary)?.path
   const paths = new Set(records.map(item => item.path))
-  const files = mapLinks(map || '', data?.labels, data?.related).filter(item => item.path && !item.section && !paths.has(item.path))
+  const files = mapLinks(map || '', data?.labels).filter(item => item.path && !item.section && !paths.has(item.path))
   knowledge = files.filter(item => item.knowledge)
   always = files.filter(item => item.always)
   docs = files.filter(item => !item.knowledge && !item.always)
@@ -778,7 +773,6 @@ function workingCopy(data, path, key) {
       sourceFile: data.sourceFile,
       addressHeading: data.addressHeading,
       range: data.range,
-      topic: data.topic,
       hints: data.hints,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
       decisions: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',
@@ -805,24 +799,17 @@ function readDocument(data, path, section, anchor, bar) {
     anchor,
     follow: page === 'sizes' ? sizeReference : followReference,
     openDocument: (file, hash) => navigate(file, undefined, { anchor: hash }),
-    mechanism: data.mechanism,
     code: data.code,
     codeEndpoint: endpoint('code'),
-    related:
-      (page === 'sizes' && sizeRole === 'worker') || isMechanism(path) || always.some(row => row.path === path)
-        ? undefined
-        : { path, section, endpoint: endpoint('links'), open: navigate },
   })
 }
 const open = {
   reference: followReference,
-  document: (path, section, { anchor, address, topic, link, back = 'map' } = {}) => {
+  document: (path, section, { anchor, address, back = 'map' } = {}) => {
     const query = new URLSearchParams({ id: path })
     if (address) query.set('address', address)
-    if (link) query.set('link', link)
     if (back === 'sizes' && sizeRole === 'worker') query.set('view', 'worker')
-    if (topic) query.set('topic', topic)
-    else if (section && !address) query.set('heading', section)
+    if (section && !address) query.set('heading', section)
     return detail(back, `document?${query}`, (data, bar) => readDocument(data, path, section, anchor, bar), section || recordLabel(path))
   },
   shift: id => {

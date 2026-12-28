@@ -5,7 +5,7 @@ export { openStore }
 
 import { contentID } from './records.mjs'
 
-const bucketNames = ['shifts', 'contents', 'working', 'waiting']
+const bucketNames = ['shifts', 'contents', 'working', 'waiting', 'bindings']
 const formatKey = 'meta:format'
 
 export function readStore(db, callback) {
@@ -50,7 +50,7 @@ function table(db, name, transaction) {
 }
 
 export function archiveStore(db, transaction) {
-  if (db.get(formatKey, { transaction }) !== 'shift-sqlite-v2') throw new Error('unrecognized shift archive')
+  if (db.get(formatKey, { transaction }) !== 'shift-sqlite-v3') throw new Error('unrecognized shift archive')
   const buckets = Object.fromEntries(bucketNames.map(name => [name, table(db, name, transaction)]))
   return {
     ...buckets,
@@ -59,8 +59,6 @@ export function archiveStore(db, transaction) {
     dropAddress: number => db.removeSync('address-file:' + number),
     proof: key => db.get(key, { transaction }),
     setProof: (key, value) => db.putSync(key, value),
-    links: () => db.get('meta:knowledge-links', { transaction }) ?? [],
-    setLinks: rows => db.putSync('meta:knowledge-links', rows),
     initialized: db.get('meta:initialized', { transaction }) === true,
     initialize: () => db.putSync('meta:initialized', true),
     next(name) {
@@ -83,7 +81,7 @@ export async function publishArchive(path) {
     if (directory) mkdirSync(staged, { mode: 0o700 })
     const db = openStore(staged)
     try {
-      db.transactionSync(() => db.putSync(formatKey, 'shift-sqlite-v2'))
+      db.transactionSync(() => db.putSync(formatKey, 'shift-sqlite-v3'))
     } finally {
       db.close()
     }

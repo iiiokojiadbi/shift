@@ -1,4 +1,4 @@
-import { BOARD, DECISIONS, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, SETTINGS } from '../layout'
+import { BOARD, DECISIONS, DIR, EMPTY_BOARD, KNOWLEDGE, NAMES, SETTINGS } from '../layout'
 import { basename, isInside, normalize } from '../paths'
 import { WorkingRecords } from '../records/working'
 import { FIRST_DECISION, OFF_START } from '../texts/prompts'
@@ -10,6 +10,7 @@ import { type Store } from './store'
 // One project as an operation of the mod sees it: its files and its settings, read once when the operation starts.
 // A load error disables the project until a fresh load succeeds.
 export type Project = {
+  skills?: import('../records/skills').SkillView
   actor?: string | undefined
   // Some hosts scope delivery receipts to a branch or a particular accepted shift.
   deliveryKey?: string
@@ -33,7 +34,6 @@ export type Project = {
 const RECORD_FILES = [NAMES.board, NAMES.letter, NAMES.decisions, NAMES.glossary, NAMES.map, basename(ARCHIVE_DB)]
 // Loose Markdown is only a stop signal. Starting over it would conceal an existing project.
 const hasRecord = (name: string) => RECORD_FILES.includes(name) || name.toLowerCase().endsWith('.md')
-const KIND_FILES = Object.keys(KINDS).map(kind => `${kind}.md`)
 
 // Whether a path is a file that can be read: a folder of the same name is not one.
 async function readable(store: Store, path: string): Promise<boolean> {
@@ -56,9 +56,7 @@ async function hasRecords(store: Store, root: string, listed: Record<string, str
   // A knowledge folder that cannot be listed may hold knowledge: the project counts as started.
   if ((await store.listing?.(knowledge)) === 'denied') return true
 
-  return files.length === 0 && (await store.exists(knowledge).catch(() => false))
-    ? (await Promise.all(KIND_FILES.map(name => readable(store, `${knowledge}/${name}`)))).some(Boolean)
-    : false
+  return false
 }
 
 // `lifecycle` says what the caller may write: `'start'` is a session's start, which checks existing projects and

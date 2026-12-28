@@ -146,11 +146,6 @@ function editSections(text: string, edits: { section: string; append: boolean; b
         throw Error('Use lines for changes involving comments.')
       let start = first + 1
       while (start < after && !rows[start]?.trim()) start++
-      if (start < after && rows[start]?.trim().startsWith('<!-- shift:summary')) {
-        if (!rows[start]?.trim().endsWith('-->')) throw Error('Use lines to edit a multiline summary.')
-        start++
-        while (start < after && !rows[start]?.trim()) start++
-      }
       let end = after
       while (end > start && !rows[end - 1]?.trim()) end--
       if (rows.slice(start, end).some(row => /<!--|-->/.test(row))) throw Error('Use lines to preserve embedded comments.')

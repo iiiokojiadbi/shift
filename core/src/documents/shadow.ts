@@ -6,7 +6,6 @@ import {
   type HeadingMode,
   headings,
   lineCount,
-  mappedSections,
   pinned,
   reviewLabel,
   shadowBoundaries,
@@ -182,15 +181,12 @@ export function outlineRows(
   shape: ShadowShape,
   hints?: ShadowHints,
   range?: { first: number; after?: number },
-  { knowledge, filter }: { knowledge?: string; filter?: string } = {},
+  { filter }: { filter?: string } = {},
 ) {
-  // A knowledge summary belongs to one heading, even when titles repeat.
-  const summaries = knowledge ? new Map(mappedSections(knowledge).map(row => [row.line, row.summary])) : undefined
-  const description = knowledge ? frontmatter(knowledge).get('about') : hints?.description
+  const description = hints?.description
   const needle = filter?.toLowerCase()
   const rows = shadowSections(shape, hints)
     .filter(row => !range || (row.line > range.first && (range.after === undefined || row.line <= range.after)))
-    .map(row => (summaries ? { ...row, summary: summaries.get(row.line) ?? '' } : row))
     .filter(row => !needle || row.title.toLowerCase().includes(needle) || row.summary.toLowerCase().includes(needle))
   const titles = range ? new Set(rows.map(row => row.title)) : undefined
   // In search results keep a warning on the same page as its heading.

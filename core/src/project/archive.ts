@@ -39,6 +39,8 @@ export function archiveFailure(status: number | null, stdout: string, stderr: st
 
 export async function archiveCall<T>(p: Project, request: Record<string, unknown>): Promise<T> {
   if (!p.store.archive) throw new Error('This adapter has no bundled history runtime.')
+  if (p.skills && /^(?:annotation|source)-(?:preview|report|save)$/.test(String(request.action)))
+    request = { ...request, skills: p.skills.skills }
   return JSON.parse(await p.store.archive(p.root, JSON.stringify(request)))
 }
 export async function savedEntries(p: Project): Promise<SavedEntry[]> {
@@ -73,9 +75,17 @@ export function retention(project: Project) {
   return project.problem ? { deferRotation: true } : { limit: historyWindow(project.settings), expireWait: true }
 }
 
-export function readSaved(p: Project, id: string, file?: string, key?: 'delivery' | 'cleanup'): Promise<SavedEntry> {
+export async function readSaved(p: Project, id: string, file?: string, key?: 'delivery' | 'cleanup'): Promise<SavedEntry> {
   if (!isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
-  return archiveCall<SavedEntry>(p, { action: 'read', id, key, file })
+  const entry = await archiveCall<SavedEntry & { places?: Record<string, string[]> }>(p, { action: 'read', id, key, file })
+  if (p.store.nativeRecords) {
+    const visible = p.working?.placeReader()
+    for (const name of Object.keys(entry.files)) {
+      if (name.startsWith('#') && (!entry.places?.[name] || !(await visible?.(entry.places[name]!)))) delete entry.files[name]
+    }
+  }
+  delete entry.places
+  return entry
 }
 
 export function savedFiles(work: Work, letter: string, settings: string | null) {
@@ -98,7 +108,14 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
     if (!text) throw new Error('Pass nonempty search text.')
     const limit = raw.count ?? 10
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error('count must be between 1 and 50.')
-    const shifts = (await hasArchive(p)) ? await archiveCall<string[]>(p, { action: 'search', query: text, limit }) : []
+    const visible: string[] = []
+    if (!(await hasArchive(p))) return 'No matches.'
+    if (p.working) {
+      const allowed = p.working.placeReader()
+      const scopes = await archiveCall<{ id: string; name: string; paths: string[] }[]>(p, { action: 'history-places' })
+      for (const row of scopes) if (await allowed(row.paths)) visible.push(row.id + '/' + row.name)
+    }
+    const shifts = await archiveCall<string[]>(p, { action: 'search', query: text, limit, visible })
     return shifts.map(hit => `shift · ${hit.replace(/ · (.+)$/, (_, file) => ` · ${agentName(file)}`)}`).join('\n') || 'No matches.'
   }
   const id = raw.id

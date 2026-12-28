@@ -780,9 +780,9 @@ test('one MCP connection follows the hook project for edits and knowledge repair
   const { root, home, hook } = await fixture()
   await writeFixture(join(root, '.shift/decisions'), 'none')
   const other = await scratch('rebound-project')
-  const name = 'experience:invalid'
-  const loose = join(other, '.shift/knowledge/experience-invalid.md')
-  await mkdir(join(other, '.shift/knowledge'), { recursive: true })
+  const name = '#1'
+  const loose = join(other, '.shift/annotations/1.md')
+  await mkdir(join(other, '.shift/annotations'), { recursive: true })
   await writeFixture(join(other, '.shift/settings.toml'), 'schema_version = 4')
   await writeFixture(join(other, '.shift/board'), BOARD)
   await writeFixture(join(other, '.shift/decisions'), '- Existing owner rule.\n  Permanent')
@@ -815,10 +815,11 @@ test('one MCP connection follows the hook project for edits and knowledge repair
     const list = () => archive.query<Record<string, { revision: string; text: string }>>(other, { action: 'working-list' })
     const revision = list()[name]?.revision
     if (!revision) throw new Error('Missing imported revision')
-    expect(await call({ action: 'delete', name, revision: 'outdated' })).toContain('Invalid record revision')
-    expect(await call({ action: 'delete', name, revision: 'r-ffff' })).toContain('changed')
-    expect(await call({ action: 'delete', name: 'experience:invalid', revision })).toContain('Deleted')
-
+    expect(await call({ action: 'replace', name, revision: 'outdated', lines: 'all', replacement: 'other' })).toContain(
+      'Invalid record revision',
+    )
+    expect(await call({ action: 'delete', annotation: name, revision: 'r-ffff' })).toContain('changed')
+    expect(JSON.parse(await call({ action: 'delete', annotation: name, revision }))).toMatchObject({ removed: true })
     expect(list()[name]).toBeUndefined()
     const board = list()['board']
     if (!board) throw new Error('Missing imported board')

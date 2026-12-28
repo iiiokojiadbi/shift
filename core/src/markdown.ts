@@ -1,5 +1,5 @@
 // Every record and document is read by these: a heading is a `#` line outside code fences, so a `## ` inside a
-// fenced command or example — in the letter's Hold, a runbook entry, a document — never cuts what it is in.
+// fenced command or example — in the letter's Hold, an annotation, a document — never cuts what it is in.
 
 import { mdxCode } from './mdx'
 
@@ -139,22 +139,6 @@ export function reviewLabel(row: ShadowReview) {
       : `, candidate lines ${candidate.first + 1}-${candidate.after}`
     : ''
   return `${row.title || 'File description'} — needs review (${row.reason}${where})`
-}
-
-export function managedSections(text: string) {
-  const lines = text.split('\n')
-  return headings(text)
-    .filter(heading => heading.level === 2)
-    .map(heading => {
-      let at = heading.line
-      while (at < lines.length && !lines[at]?.trim()) at++
-      const comment = /^ {0,3}<!-- shift:summary[ \t]+((?:(?!-->).)*?)[ \t]*-->[ \t\r]*$/.exec(lines[at] ?? '')
-      return { title: heading.title, line: heading.line, summary: comment?.[1]?.trim() ?? '', commentLine: at + 1 }
-    })
-}
-
-export function mappedSections(text: string): (MappedSection & Pick<Heading, 'line'>)[] {
-  return managedSections(text).map(({ title, line, summary }) => ({ title, line, summary }))
 }
 
 export function mapSectionRows(sections: readonly MappedSection[]): string[] {

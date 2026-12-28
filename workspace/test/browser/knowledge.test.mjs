@@ -1,54 +1,33 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { readFixture, writeFixture } from '../../../core/test/project-fixture.ts'
+import { writeFixture } from '../../../core/test/project-fixture.ts'
 import { archiveCall } from '../../../storage/archive.mjs'
 import { test, workspace } from './fixture.mjs'
 
-test('web labels distinguish knowledge from files without changing saved targets or captured text', async () => {
-  const { cwd, page, url, run } = await workspace()
-  const entries = ['experience-checks', 'experience-testing', 'experience-tools', 'mechanism-adapter']
-  const path = name => `.shift/knowledge/${name}.md`
-  await mkdir(join(cwd, '.shift/knowledge'))
-  for (const name of entries) await writeFixture(join(cwd, path(name)), `# ${name}\n\n## Checks\n\nDetails for ${name}.`)
-  await writeFixture(join(cwd, 'guide.md'), '# Guide')
-  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["guide.md"]')
-  const task = run('case', 'create', 'Reference')
-  const read = { id: 'c-1', session: 'current', role: 'main', kind: 'read', path: path('experience-tools'), text: 'Saved guide.md' }
-  await page.route('**/contexts*', route => route.fulfill({ json: route.request().url().includes('?') ? read : [read] }))
+test('a free annotation opens from its one map entry and the sidebar, with no copy of its places', async () => {
+  const { page, url, cwd } = await workspace()
+  const path = '.shift/annotations/1.md'
+  const input = {
+    id: 'new',
+    places: [],
+    detach: [],
+    settings: 'schema_version = 4',
+    replacement: '# Retry\n\nCheck the receipt.\n\n## More\n\nPrivate details.',
+  }
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
+  const preview = await call({ ...input, action: 'annotation-preview' })
+  await call({ ...input, action: 'annotation-save', revision: preview.revision })
   await page.goto(url)
-  const view = page.locator('#content')
-  const button = name => view.getByRole('button', { name, exact: true })
-  const go = key => page.locator(`[data-page="${key}"]`).click()
-  await go('map')
-  for (const label of ['adapter', 'checks', 'testing', 'tools', 'guide.md']) await button(label).waitFor()
-  assert.doesNotMatch(await view.innerText(), /\.shift\/knowledge\//)
-  const nav = page.locator(`#nav [data-document="${path('mechanism-adapter')}"]`)
-  assert.equal(await nav.textContent(), 'adapter')
-  assert.equal(await nav.getAttribute('title'), 'mechanism:adapter')
-  await button('adapter').click()
-  await view.getByText('Details for mechanism-adapter.', { exact: true }).waitFor()
-  assert.equal(await view.locator('.detail-nav small').innerText(), 'mechanism:adapter')
-  await go('sizes')
-  for (const label of ['map', 'Карта документации и знаний', 'Механизмы']) await button(label).click()
-  await button('Открыть adapter').click()
-  await view.getByText('Details for mechanism-adapter.', { exact: true }).waitFor()
-  await go('journal')
-  await view.locator('.entry.context', { hasText: 'experience:tools' }).click()
-  await view.getByText('experience:tools', { exact: true }).waitFor()
-  assert.equal(await view.locator('article').innerText(), read.text)
-  await go('cases')
-  await page.locator('.card').click()
-  await page.locator('[contenteditable=true][name=description]').click()
-  await page.keyboard.type('/doc')
-  await page.keyboard.press('Enter')
-  await page.getByRole('button', { name: 'mechanism:adapter', exact: true }).click()
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await page.getByRole('dialog').waitFor({ state: 'hidden' })
-  const saved = run('case', 'show', task.id).description
-  assert.ok(saved.includes(`[mechanism:adapter](#doc/${encodeURIComponent(path('mechanism-adapter'))})`))
+  await page.locator('[data-page=map]').click()
+  const content = page.locator('#content')
+  const open = content.getByRole('button', { name: '#1', exact: true })
+  await open.waitFor()
+  assert.equal(await open.count(), 1)
+  assert.doesNotMatch(await content.innerText(), /Private details/)
+  await open.click()
+  await content.getByText('Private details.', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-document="' + path + '"]').count(), 1)
 })
 
 test('a section link can open a sibling heading in the full document', async () => {
@@ -72,272 +51,6 @@ test('a section link can open a sibling heading in the full document', async () 
   assert.equal(await page.locator('article [data-focus]').textContent(), 'Examples')
   await page.getByRole('link', { name: 'More' }).click()
   await page.locator('article h2[data-focus] + p').filter({ hasText: 'Details' }).waitFor()
-})
-
-test('runbooks, experience and mechanisms have independent sidebar icons and previews', async () => {
-  const { cwd, page, url } = await workspace()
-  const map = ['# Map', '<!-- shift:docs — generated -->', '## Knowledge']
-  await mkdir(join(cwd, '.shift/knowledge'))
-  for (const [kind, title] of [
-    ['runbook', 'Deploy'],
-    ['experience', 'Timeouts'],
-    ['mechanism', 'Queue'],
-  ]) {
-    const path = `.shift/knowledge/${kind}-${title.toLowerCase()}.md`
-    await writeFixture(join(cwd, path), '# ' + title)
-    map.push(`- \`${path}\` — ${title}`)
-  }
-  await writeFixture(join(cwd, '.shift/map'), [...map, '<!-- /shift:docs -->', ''].join('\n'))
-  await page.goto(url)
-  const groups = page.locator('#nav .tree-head.category')
-  const icons = async () => {
-    const paths = await groups.locator('svg:first-child:visible path').evaluateAll(nodes => nodes.map(node => node.getAttribute('d')))
-    assert.equal(new Set(paths).size, 3)
-    assert.ok(paths.every(Boolean))
-  }
-  await groups.last().waitFor()
-  assert.equal(
-    await page
-      .locator('#nav')
-      .getByText(/^Знания/)
-      .count(),
-    0,
-  )
-  assert.deepEqual(await groups.allTextContents(), ['Процедуры (1)', 'Опыт (1)', 'Механизмы (1)'])
-  await icons()
-  await groups.first().click()
-  await groups.last().click()
-  await page.locator('button[lang=en]').click()
-  assert.deepEqual(await groups.allTextContents(), ['Runbooks (1)', 'Experience (1)', 'Mechanisms (1)'])
-  const file = title => page.locator('#nav').getByRole('button', { name: title, exact: true })
-  assert.ok(await file('deploy').isVisible())
-  assert.ok(await file('queue').isVisible())
-  assert.ok(await file('timeouts').isHidden())
-  await page.locator('#theme button').last().click()
-  await page.locator('#collapse button').click()
-  await icons()
-  await file('deploy').focus()
-  await page.keyboard.press('Tab')
-  await file('timeouts').waitFor()
-  await page.keyboard.press('Tab')
-  assert.ok(await file('timeouts').evaluate(node => node === document.activeElement))
-  await page.keyboard.press('Escape')
-  assert.ok(await groups.nth(1).evaluate(node => node === document.activeElement))
-  await page.setViewportSize({ width: 320, height: 640 })
-  await page.locator('#collapse button').click()
-  await icons()
-  await groups.nth(1).click()
-  await file('timeouts').waitFor()
-})
-
-test('knowledge has its own navigation and links to a document section without editing Markdown', async () => {
-  const { cwd, page, run, url } = await workspace()
-  const file = '.shift/knowledge/experience-edits.md',
-    document = 'docs/release.md'
-  const map = [
-    '# Map',
-    '<!-- shift:docs — generated -->',
-    '## Documents',
-    '- `docs/release.md` — Release',
-    '',
-    '  - Publish\\',
-    '    Before publishing.',
-    '',
-    '## Knowledge',
-    '- `.shift/knowledge/experience-edits.md` — Traps',
-    '',
-    '  - Verify',
-    '<!-- /shift:docs -->',
-    '',
-  ].join('\n')
-  await mkdir(join(cwd, 'docs'))
-  await mkdir(join(cwd, '.shift/knowledge'))
-  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
-  await writeFixture(join(cwd, '.shift/map'), map)
-  await writeFixture(join(cwd, document), '## Publish\n\nProcedure')
-  await writeFixture(join(cwd, file), '# Traps\n\n## Verify\n\nLocal detail')
-  await page.goto(url)
-  const button = name => page.getByRole('button', { name, exact: true })
-  await page.locator('#nav .tree-head', { hasText: 'Опыт (1)' }).waitFor()
-  assert.equal(await page.locator('#nav .category').count(), 1)
-  await page.locator('#nav .tree-head', { hasText: 'Документация (1)' }).waitFor()
-  await button('Опыт (1)').click()
-  assert.equal((await button('edits').boundingBox()).x, (await button('docs').boundingBox()).x)
-  await button('edits').click()
-  await button('Добавить связь').click()
-  await page.locator('[aria-label="Секция"]').click()
-  await page.getByRole('option', { name: 'Publish' }).click()
-  await button('Связать').click()
-  await page.locator('section button', { hasText: 'docs/release.md → Publish' }).click()
-  await page.getByText('Procedure', { exact: true }).waitFor()
-  await page.locator('section button', { hasText: 'experience:edits → Verify' }).waitFor()
-  const link = run('link', 'experience:edits', 'Verify', document, 'Publish')
-  assert.deepEqual(run('links', document), [{ ...link, problem: '' }])
-  assert.equal(run('document', 'experience:edits'), '# Traps\n\n## Verify\n\nLocal detail')
-  assert.equal(await readFixture(join(cwd, '.shift/map')), map)
-  const projected = run('map')
-  assert.match(projected, /## Knowledge[\s\S]+experience:edits` — Traps[\s\S]+## Documents without descriptions/)
-  assert.match(projected, /Verify\n +← docs\/release.md → Publish · k-/)
-  await page.locator('[data-page=map]').click()
-  await page.locator('article button', { hasText: '← docs/release.md → Publish · ' + link.id }).click()
-  await page.getByText('Procedure', { exact: true }).waitFor()
-  await button('Убрать связь').click()
-  await button('Убрать связь').waitFor({ state: 'detached' })
-  assert.deepEqual(run('links'), [])
-  if (process.platform !== 'win32') {
-    const invalid = 'docs/Release: notes.md'
-    await writeFixture(join(cwd, invalid), '## Publish')
-    assert.throws(() => run('link', 'experience:edits', 'Verify', invalid), /Missing or inactive document/)
-  }
-  const next = run('link', 'experience:edits', 'Verify', document)
-  assert.notEqual(next.id, link.id)
-  assert.throws(() => run('unlink', link.id), /Revision conflict/)
-  assert.match(run('map'), /Verify\n {4}← docs\/release.md · k-/)
-  await writeFixture(join(cwd, file), '## Verify\n\n### Verify')
-  assert.match(run('links')[0].problem, /ambiguous/)
-  assert.throws(() => run('link', 'experience:edits', 'Verify', document), /ambiguous/)
-  run('unlink', next.id)
-})
-
-test('a runbook links to experience and to a mapped document from the same panel', async () => {
-  const { cwd, page, run, url } = await workspace()
-  const file = '.shift/knowledge/experience-build.md'
-  const book = '.shift/knowledge/runbook-build.md'
-  const doc = 'docs/build.md'
-  const map = [
-    '# Map',
-    '<!-- shift:docs — generated -->',
-    '## Documents',
-    '- `docs/build.md` — Build',
-    '  - Packaging',
-    '## Knowledge',
-    '### Runbooks',
-    '- `.shift/knowledge/runbook-build.md` — Build steps',
-    '  - Check',
-    '### Experience',
-    '- `.shift/knowledge/experience-build.md` — Checks',
-    '  - Cache',
-    '<!-- /shift:docs -->',
-    '',
-  ].join('\n')
-  await mkdir(join(cwd, '.shift/knowledge'))
-  await mkdir(join(cwd, 'docs'))
-  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
-  await writeFixture(join(cwd, '.shift/map'), map)
-  await writeFixture(join(cwd, file), '# Checks\n## Cache\nClear cache.\n## Pitfall\nCheck the path.')
-  await writeFixture(join(cwd, book), '# Build steps\n## Check\nRun tests.')
-  await writeFixture(join(cwd, doc), '## Packaging\nPackaging details.')
-  await page.goto(url)
-  const button = name => page.getByRole('button', { name, exact: true })
-  await button('Процедуры (1)').click()
-  await page.locator('[data-document="' + book + '"]').click()
-  const connect = async (target, heading) => {
-    await button('Добавить связь').click()
-    await page.locator('[aria-label="Файл"]').click()
-    await page.getByRole('option', { name: target }).click()
-    await page.locator('[aria-label="Секция"]').click()
-    await page.getByRole('option', { name: heading }).click()
-    await button('Связать').click()
-    await button('Добавить связь').waitFor()
-  }
-  await connect('experience:build', 'Check')
-  await connect('docs/build.md', 'Packaging')
-  const links = run('links', 'runbook:build')
-  assert.equal(links.length, 2)
-  assert.deepEqual(
-    links.map(r => [r.file, r.topic, r.document, r.section, r.problem]),
-    [
-      ['experience:build', 'Cache', 'runbook:build', 'Check', ''],
-      ['runbook:build', 'Check', doc, 'Packaging', ''],
-    ],
-  )
-  assert.equal(run('link', 'experience:build', 'Cache', 'runbook:build', 'Check').id, links[0].id)
-  assert.throws(() => run('link', 'runbook:build', 'Check', 'experience:build', 'Cache'), /Link experience/)
-  assert.throws(() => run('link', 'experience:build', 'Cache', 'experience:build', 'Cache'), /Link experience/)
-  assert.match(run('map'), /← docs\/build.md → Packaging · k-/)
-  assert.match(run('map'), /Check\n {4}↳ experience:build → Cache/)
-  await page.locator('section button', { hasText: 'experience:build → Cache' }).click()
-  await page.getByText('Clear cache.', { exact: true }).waitFor()
-  await page.locator('section button', { hasText: 'runbook:build → Check' }).click()
-  await page.getByText('Run tests.', { exact: true }).waitFor()
-  await page.locator('section button', { hasText: 'docs/build.md → Packaging' }).click()
-  await page.getByText('Packaging details.', { exact: true }).waitFor()
-  const pick = async (field, name) => {
-    await page.locator(`[aria-label="${field}"]`).click()
-    await page.getByRole('option', { name, exact: true }).click()
-  }
-  await button('Опыт (1)').click()
-  await page.locator('[data-document="' + file + '"]').click()
-  await page.getByText('Check the path.', { exact: true }).waitFor()
-  await button('Добавить связь').click()
-  await pick('Файл', 'runbook:build')
-  await pick('Тема знания', 'Pitfall')
-  await pick('Файл', doc)
-  await button('Связать').click()
-  await button('Добавить связь').waitFor()
-  assert.equal(run('links', 'experience:build').find(row => row.document === doc).topic, 'Pitfall')
-  await page.locator('section button', { hasText: doc }).click()
-  await page.getByText('Packaging details.', { exact: true }).waitFor()
-  await button('Добавить связь').click()
-  await pick('Знания', 'runbook:build')
-  await pick('Секция', 'Packaging')
-  await pick('Знания', 'experience:build')
-  await button('Связать').click()
-  await button('Добавить связь').waitFor()
-  assert.equal(run('links', 'experience:build').find(row => row.document === doc && row.topic === 'Cache').section, 'Packaging')
-})
-
-test('a standalone mechanism is visible without a links panel or document sources', async () => {
-  const { cwd, page, run, url } = await workspace()
-  const path = '.shift/knowledge/mechanism-queue.md'
-  const map = [
-    '# Map',
-    '<!-- shift:docs — generated -->',
-    '## Documents',
-    '- `docs/old.md` — Stale guide',
-    '## Knowledge',
-    '### Mechanisms',
-    '- `.shift/knowledge/mechanism-queue.md` — Retries — How the queue drains',
-    '<!-- /shift:docs -->',
-  ].join('\n')
-  await mkdir(join(cwd, '.shift/knowledge'))
-  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = []\n')
-  await writeFixture(join(cwd, '.shift/map'), map)
-  await writeFixture(join(cwd, 'queue.ts'), 'send()')
-  const text =
-    '---\nkind: mechanism\nabout: How the queue drains\n---\n# Retries\n## Entry points\n- `queue.ts` — delivery\n## Flow\nWait for confirmation.\n## Verification\nExpect one message.'
-  await writeFixture(join(cwd, path), text)
-  const revision = JSON.parse(
-    execFileSync(process.execPath, [fileURLToPath(new URL('../../../storage/cli.mjs', import.meta.url)), join(cwd, '.shift/history.db')], {
-      input: JSON.stringify({ action: 'working-list' }),
-    }),
-  )['mechanism:queue'].revision
-  const tool = (action, key) =>
-    JSON.parse(
-      execFileSync(
-        process.execPath,
-        [fileURLToPath(new URL('../../../storage/cli.mjs', import.meta.url)), join(cwd, '.shift/history.db')],
-        { input: JSON.stringify({ action, file: 'mechanism:queue', revision, text, sources: ['queue.ts'], key }) },
-      ),
-    )
-  const open = async () => {
-    await page.goto(url)
-    const button = name => page.getByRole('button', { name, exact: true })
-    if (!(await button('queue').isVisible())) await button('Механизмы (1)').click()
-    await button('queue').click()
-    await page.getByText('Wait for confirmation.').waitFor()
-    assert.equal(await button('Добавить связь').count(), 0)
-    assert.equal(await button('Stale guide').count(), 0)
-  }
-  await open()
-  await page.getByText('Описание не проверено').waitFor()
-  assert.throws(() => run('link', 'mechanism:queue', 'Flow', 'docs/old.md'), /standalone/)
-  tool('mechanism-confirm', tool('mechanism-inspect').token)
-  await open()
-  await page.getByText(/Выбранные файлы совпадают/).waitFor()
-  await writeFixture(join(cwd, 'queue.ts'), 'sendTwice()')
-  await open()
-  await page.getByText(/Изменились: queue.ts/).waitFor()
 })
 
 test('Shadow Docs opens a unique heading path and keeps private hints outside the document', async () => {
@@ -523,14 +236,10 @@ test('the section picker saves the full Shadow path even when a hint looks like 
   assert.ok(run('case', 'show', row.id).description.includes('#doc/guide.md/' + encodeURIComponent('Guide → Setup') + ')'))
 })
 
-test('the section picker keeps a literal trailing backslash before a related topic', async () => {
+test('the section picker keeps a literal trailing backslash in a document', async () => {
   const { page, run, url, cwd } = await workspace()
-  const record = '.shift/knowledge/experience-drive.md'
-  await mkdir(join(cwd, '.shift/knowledge'))
-  await writeFixture(join(cwd, record), '# Drives\n\n## Root\n\nCheck the drive.')
   await writeFixture(join(cwd, 'guide.md'), '## C:\n\nFirst.\n\n## C:\\\n\nSecond.')
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
-  run('link', 'experience:drive', 'Root', 'guide.md', 'C:\\')
   const row = run('case', 'create', 'Drive root')
   await page.goto(url)
   await page.locator('.card').click()

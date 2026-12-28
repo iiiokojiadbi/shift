@@ -12,20 +12,7 @@ import { memoryProject } from './memory'
 const AT = Date.UTC(2026, 0, 2, 3, 4, 5)
 const DIR = 's-0000000000000001'
 
-const EXPERIENCE_EDITS = [
-  '---',
-  'kind: experience',
-  'about: Editing mistakes',
-  '---',
-  '',
-  '## Edits',
-  '',
-  '### A pattern matched twice',
-  '',
-  '**Why.** c.',
-  '',
-  '**Do.** d.',
-].join('\n')
+const EDIT_NOTE = 'A script can stop after a partial edit. Inspect the changed files before retrying.'
 const INPUT: ShiftInput = { after: 'wait', review: 'updated' }
 
 function project(extra: Record<string, string> = {}, ignored = true) {
@@ -125,7 +112,7 @@ test('the history description comes from the opening paragraph while the letter 
 })
 
 test('an accepted shift snapshots the records and leaves a pending about.md', async () => {
-  const store = await project({ [`${R}/knowledge/experience-edits.md`]: EXPERIENCE_EDITS })
+  const store = await project({ [`${R}/annotations/1.md`]: EDIT_NOTE })
   const shift = await accepted(store)
 
   expect(shift.dir).toBe(DIR)
@@ -134,7 +121,7 @@ test('an accepted shift snapshots the records and leaves a pending about.md', as
   expect(saved.files['letter']).toBe(LETTER)
   expect(saved.files['board']).toBe(BOARD)
   expect(saved.files['decisions']).toBe(store.files.get(`${R}/decisions`))
-  expect(saved.files['experience:edits']).toBe(EXPERIENCE_EDITS)
+  expect(saved.files['#1']).toBe(EDIT_NOTE)
   const about = frontmatter(saved.about)
   expect(about.get('result')).toBe('pending')
   expect(about.get('description')).toBe('fixing tests')
@@ -324,17 +311,14 @@ test('a folder with a letter cannot restore or appear in history without a nativ
 })
 
 test('a retained record checkpoint reports only deleted files still watched by this version', async () => {
-  const knowledge = '.shift/knowledge/experience-edits.md'
-  const store = await project({ [`${ROOT}/${knowledge}`]: EXPERIENCE_EDITS })
+  const knowledge = '.shift/annotations/1.md'
+  const store = await project({ [`${ROOT}/${knowledge}`]: EDIT_NOTE })
   const first = await changedRecords(store, null, 'other')
   const seen = { ...first.seen, '.shift/TASKS.md': '1#1' }
   store.files.delete(`${ROOT}/${knowledge}`)
   store.files.delete(`${R}/letter`)
   const changed = await changedRecords(store, seen, 'other')
-  expect(changed.body?.split('\n').sort()).toEqual([
-    '`experience:edits` was removed outside your tools.',
-    '`letter` was removed outside your tools.',
-  ])
+  expect(changed.body?.split('\n').sort()).toEqual(['`#1` was removed outside your tools.', '`letter` was removed outside your tools.'])
   expect(changed.seen).not.toHaveProperty('.shift/TASKS.md')
   expect((await changedRecords(store, changed.seen, 'other')).body).toBeNull()
 })

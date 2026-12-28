@@ -3,7 +3,7 @@
 - Storage boundaries
   - Working keys and private letters
   - Record projection
-  - Archive conversion
+  - Archive format
   - Private backup
 - Session input and delivery
   - Prompt assembly and history replacement
@@ -15,7 +15,7 @@
   - Shift names and project paths
   - Edits and change notices
   - Shared marks
-  - Knowledge link review
+  - Connections and skills
   - Stored records and source checks
 - Document discovery and navigation
   - Heading identity and map labels
@@ -54,9 +54,9 @@ SQLite stores each working record under `record:<name>`. A letter also has a ses
 
 The [core](../core/src/records/working.ts) projects working records into the reserved namespace used by map addresses and evidence. There is no filesystem fallback for an absent internal record. See [record names](records.md#layout) and [name resolution](../core/src/records/names.ts).
 
-### Archive conversion
+### Archive format
 
-The [offline plan](../scripts/transition-knowledge.mjs) requires an explicit decision to leave any former shared letter in the original backup. Keep earlier physical keys confined to the [offline reader](../scripts/transition-records.mjs). See the [upgrade steps](upgrade.md#upgrading-an-existing-project) and the [transfer tests](../workspace/test/transition-knowledge.test.mjs).
+Change the [archive](../storage/store.mjs), [logical backup](../storage/backup/data.mjs) and [restore validation](../storage/backup/restore.mjs) together. Incompatible stores must remain untouched. Check the [upgrade guide](upgrade.md#upgrading-an-existing-project).
 
 ### Private backup
 
@@ -112,9 +112,9 @@ Each adapter captures its prepared block and the Shift continuation before mixin
 
 **Start with** [Record names](../core/src/records/names.ts), [read selectors](../core/src/tools/shift-read.ts), [mapped reads](../core/src/documents/read.ts) and [edits](../core/src/records/editing.ts).
 
-Resolve names before role and revision checks. The [CLI](../workspace/cli/commands.mjs) projects knowledge names in text and JSON.
+Resolve names before role and revision checks. The [CLI](../workspace/cli/commands.mjs) uses annotation IDs in text and JSON.
 
-The checkout-only [exporter](../scripts/transition-knowledge.mjs) uses the [previous record format](../scripts/transition-records.mjs) to build a separate archive. [Settings preview](../scripts/transition-settings.ts) checks the source, selected plan and closed file digest. Apply checks the installed bytes against that preview.
+Project settings, snapshots and the working view use the current format only. Check [archive tests](../storage/test/archive.test.mjs) and [backup round trips](../workspace/test/backup.test.mjs).
 
 Use [record labels](../workspace/web/record-labels.ts) for the sidebar, map, links, code search, size tree and activity log. Keep canonical keys for [working records](../core/src/records/working.ts), [history](../core/src/project/archive.ts), links and size targets. Check session tags, notices, batched reads, adapter schemas and [older context snapshots](../workspace/web/records.js). Check that copying numbered glossary reads and wrapped inline commands from the [reader](../workspace/web/components/reader.tsx) preserves their text.
 
@@ -138,13 +138,13 @@ A failed [archive process](../storage/cli.mjs) can report a structured pre-write
 
 **Tests** — [Shared marks](../adapters/npm/test/working-records.test.ts), [receipts and backup](../workspace/test/backup.test.mjs).
 
-### Knowledge link review
+### Connections and skills
 
-**Start with** [Resolution](../core/src/documents/link-review.ts), [notices](../core/src/context/link-notices.ts), [map observation](../core/src/context/map-observer.ts), [worker observation](../core/src/context/changes.ts).
+**Start with** [Annotation storage](../storage/annotations.mjs), [connections](../storage/sources.mjs), [graph projection](../core/src/records/graph.ts), [skill access](../core/src/records/skills.ts) and [skill files](../storage/skills.mjs).
 
-Put links to documents under the [knowledge topic](../core/src/documents/links.ts) and show relevant topics in an ordinary [document read](../core/src/records/mechanisms.ts). On a map click, check the saved ID and current path under the reader's role in the [server](../workspace/server/routes.mjs) and [reader](../workspace/record-edit.ts).
+Check both directions, including the one-way effect of losing access to a single place. Verify local and global annotations across two projects and a cold directory. Check the [assembled skill section](adapter-pi.md#context-and-tool-visibility), [branch receipts](adapter-omp.md#roles-and-tool-access) and skill activation hooks before giving the core a file.
 
-Compare role visibility, scoped knowledge reads, the initial unresolved IDs in the map cursor, preparation, [workspace links](../workspace/knowledge-links.ts), [CLI selectors](../workspace/cli/commands.mjs) and [single-link reads](../core/src/tools/shift-read.ts). Check both endpoints before showing a helper any link details. Preserve explicit removals without announcing a recovery.
+**Tests** — [Annotations and graph](../adapters/npm/test/unified-annotations.test.ts), [working records](../adapters/npm/test/working-records.test.ts), [browser navigation](../workspace/test/browser/knowledge.test.mjs) and [backup](../workspace/test/backup.test.mjs).
 
 **Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [role instructions](../core/test/tools.test.ts).
 
@@ -164,7 +164,7 @@ Explicit reads, source search and excerpts, preview and confirmation through `bi
 
 **Start with** [`core/src/markdown.ts`](../core/src/markdown.ts), [`documents/shadow.ts`](../core/src/documents/shadow.ts), [map format](../core/src/documents/map-format.ts), [projection](../core/src/documents/map-render.ts).
 
-Agent map in [`documents/address-map.ts`](../core/src/documents/address-map.ts), `doc_outline` and `shift_read`. The [web map](../workspace/web/records.js) and [plain `sft map`](../workspace/cli/commands.mjs) share [`workspace/navigation.ts`](../workspace/navigation.ts). In the size preview, [pair visible document rows](../workspace/project.ts) with the file numbers from the same projection. Resolve [document and knowledge addresses](../workspace/record-edit.ts) under the selected role. Give the [editor](../workspace/web/components/reader.tsx) the exact range and the worker only the requested text. Keep full paths for JSON, the [reference picker](../workspace/web/composer/references.ts) and saved links.
+Agent map in [`documents/address-map.ts`](../core/src/documents/address-map.ts), `doc_outline` and `shift_read`. The [web map](../workspace/web/records.js) and [plain `sft map`](../workspace/cli/commands.mjs) share [`workspace/navigation.ts`](../workspace/navigation.ts). In the size preview, [pair visible document rows](../workspace/project.ts) with the file numbers from the same projection. Resolve [document addresses](../workspace/record-edit.ts) under the selected role. Give the [editor](../workspace/web/components/reader.tsx) the exact range and the worker only the requested text. Keep full paths for JSON, the [reference picker](../workspace/web/composer/references.ts) and saved links.
 
 **Tests** — [`shadow.test.ts`](../core/test/shadow.test.ts), [`web.test.ts`](../workspace/test/web.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs), [`knowledge.test.mjs`](../workspace/test/browser/knowledge.test.mjs), [`sizes.test.mjs`](../workspace/test/browser/sizes.test.mjs).
 
@@ -172,7 +172,7 @@ Agent map in [`documents/address-map.ts`](../core/src/documents/address-map.ts),
 
 **Start with** [Visibility](../core/src/documents/access.ts), [index](../core/src/documents/scan.ts), [`documents/startup-map.ts`](../core/src/documents/startup-map.ts), [`context/session.ts`](../core/src/context/session.ts).
 
-The [CLI](../workspace/cli/commands.mjs) uses the role snapshot for `map --startup` and the working store for `records --knowledge`. Check main and worker context, direct reads, session previews and [`workspace/web/sizes.tsx`](../workspace/web/sizes.tsx). Compare the file rows and separate pinned passages at startup with the headings available on the full map. Count both document groups together.
+Compare `sft map --startup` with the [role snapshot](../core/src/context/session.ts). Cross-check the sidebar, size preview, `shift_read` and full map after folding or hiding a file.
 
 **Tests** — [`tools.test.ts`](../core/test/tools.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs).
 

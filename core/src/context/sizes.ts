@@ -6,11 +6,11 @@ import { readMapped } from '../documents/read'
 import { type ShadowIndex } from '../documents/scan'
 import { characterCount, type DocumentSizes, type TextSize } from '../documents/shadow'
 import { PATH_RESERVE } from '../documents/startup-map'
-import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, MAP, NAMES } from '../layout'
+import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, LETTER, MAP, NAMES } from '../layout'
 import { archiveCall, hasArchive, NEXT_SAVED, type SavedEntry } from '../project/archive'
 import type { Project } from '../project/load'
 import { decisionGroups, textCounts } from '../records/decision-budget'
-import { recordLabel } from '../records/names'
+import { recordLabel, recordPath } from '../records/names'
 import { handBack } from '../shift/flows'
 import { fileBlock, nativePrompt, renderHistoryEntry, renderRecent, renderSessionFiles, waitContext } from '../texts/prompts'
 import type { SupportLevel } from '../types'
@@ -33,9 +33,7 @@ const labels = {
   rules: 'Project rules and framing',
   decisionGroup: 'Ungrouped rules',
   documentation: 'Documentation',
-  runbook: 'Runbooks',
-  experience: 'Experience',
-  mechanism: 'Mechanisms',
+  annotations: 'Annotations',
   saved: 'Saved letters',
   available: 'On demand',
   file: 'File',
@@ -120,11 +118,9 @@ export type SizeTree = {
 }
 
 function grouped(rows: Source[]): Source[] {
-  const groups = ['documentation', ...KNOWLEDGE_GROUPS] as const
+  const groups = ['documentation', 'annotations'] as const
   return groups.flatMap(kind => {
-    const children = rows.filter(
-      ({ path = '' }) => (path.startsWith(`${KNOWLEDGE}/`) ? knowledgeGroup(path.slice(KNOWLEDGE.length + 1)) : 'documentation') === kind,
-    )
+    const children = rows.filter(({ path = '' }) => (path.startsWith(`${KNOWLEDGE}/`) ? 'annotations' : 'documentation') === kind)
     return children.length ? [{ kind, children }] : []
   })
 }
@@ -218,6 +214,10 @@ export async function contextSizes(
         else available.push({ kind: 'unavailable', path: name })
       }
     const { entries } = mapParts(text)
+    for (const line of lines.slice(start + 1, end)) {
+      const id = /^- (#[1-9]\d*) /.exec(line)?.[1]
+      if (id) entries.set(recordPath(id), line)
+    }
     for (const pin of startupPins(lines, start, end)) {
       const entry = entries.get(pin.path)
       entries.set(pin.path, entry ? entry + '\n' + pin.text : pin.text)

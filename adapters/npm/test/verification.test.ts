@@ -23,7 +23,6 @@ test('a literal change is local, but changing a recipient or inserting a value c
   expect(plan([{ path: 'docs/map.md' }, { path: 'workspace/web/ui.js' }]).jobs).toContain('test:links')
   for (const shared of [
     'docs/upgrade.md',
-    'docs/knowledge.md',
     'core/src/tools/registry.ts',
     'adapters/npm/store.ts',
     'adapters/npm/test/native-history.ts',
@@ -232,7 +231,6 @@ test('a test body invalidates its suite, focused checks and build checks while h
     'core/test/data.ts',
     'workspace/test/browser/fixture.mjs',
     'docs/upgrade.md',
-    'docs/knowledge.md',
     'other/test/new.test.ts',
   ])
     expect(inputGroup(path)).toBeUndefined()

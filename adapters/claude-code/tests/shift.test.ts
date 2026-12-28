@@ -2,7 +2,7 @@ import type { TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 import { growthOf, MOD_HOST, SHIFT_NOW, shiftFill } from '../../../core/src/index'
 import { archiveFixture, emptyArchive } from '../../../core/test/archive-fixture'
-import { BOARD, DECISIONS, EXPERIENCE_EDITS, LETTER } from '../../../core/test/data'
+import { BOARD, DECISIONS, EDIT_NOTE, LETTER } from '../../../core/test/data'
 import { claudeStore, projectOf } from '../hooks/disk'
 import { directRefusal } from '../hooks/handover'
 
@@ -61,7 +61,7 @@ function stubSession(
     },
   }))
   const seed = () =>
-    [...files].filter(([path]) => /^\/proj\/\.shift\/(board|letter|decisions|glossary|map|knowledge\/[^/]+\.md)$/.test(path))
+    [...files].filter(([path]) => /^\/proj\/\.shift\/(board|letter|decisions|glossary|map|annotations\/[^/]+\.md)$/.test(path))
 
   on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
     files.set(e.path, e.text)
@@ -126,14 +126,16 @@ function stubSession(
     if (input.action === 'working-list' && seed().length) {
       const fixture = Object.fromEntries(
         seed().map(([path, text]) => [
-          path.slice(13).replace(/^knowledge\/([a-z]+)-(.+)\.md$/, '$1:$2'),
+          path.slice(13).replace(/^annotations\/(\d+)\.md$/, '#$1'),
           { revision: 'r-' + text.length.toString(16).padStart(16, '0'), text },
         ]),
       )
       yield {
         stream: 'stdout',
         text: JSON.stringify(
-          input.key === 'with-links' ? { records: { ...fixture, ...archive.working }, links: [] } : { ...fixture, ...archive.working },
+          input.key === 'records'
+            ? { records: { ...fixture, ...archive.working }, annotations: [], sources: [] }
+            : { ...fixture, ...archive.working },
         ),
       }
       return { value: { code: 0, signal: null } }
@@ -184,7 +186,7 @@ function project(): Map<string, string> {
     ['/proj/.shift/letter', LETTER],
     ['/proj/.shift/board', BOARD],
     ['/proj/.shift/decisions', DECISIONS],
-    ['/proj/.shift/knowledge/experience-edits.md', EXPERIENCE_EDITS],
+    ['/proj/.shift/annotations/1.md', EDIT_NOTE],
   ])
 }
 
@@ -289,7 +291,7 @@ test('the shift tool snapshots the letter and the project records, and accepts o
   expect(archive.entries[0]?.files['board']).toBe(BOARD)
   expect(Object.keys(archive.entries[0]?.files ?? {})).not.toContain('tasks/tests/track.md')
   expect(archive.entries[0]?.files['decisions']).toBe(DECISIONS)
-  expect(archive.entries[0]?.files['experience:edits']).toBe(EXPERIENCE_EDITS)
+  expect(archive.entries[0]?.files['#1']).toBe(EDIT_NOTE)
   expect(archive.entries[0]?.about).toContain('result: pending')
   expect(archive.entries[0]?.about).toContain('review: no_changes_needed')
 
@@ -1172,11 +1174,11 @@ test('an empty project under an EACCES directory stays unstarted', async () => {
   expect(empty.problem).toBeNull()
 
   for (const code of ['EACCES', 'EPERM']) {
-    const denied = new Error(`shift: $.fs.list(${root}/ENOENT/.shift/knowledge) failed: ${code}`)
+    const denied = new Error(`shift: $.fs.list(${root}/ENOENT/.shift/annotations) failed: ${code}`)
     engine.fs.list = async () => {
       throw denied
     }
-    expect(await claudeStore(engine as never).listing?.(`${root}/ENOENT/.shift/knowledge`)).toBe('denied')
+    expect(await claudeStore(engine as never).listing?.(`${root}/ENOENT/.shift/annotations`)).toBe('denied')
     expect((await projectOf(engine as never, 'start')).started).toBe(true)
   }
 })
@@ -1677,7 +1679,7 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
   const cached = saved.get(key) as { version?: number; files: string; checkpoint: { mapNotes: string[] } }
   const oldFiles = '<shift-record name="decisions">\n## Working with Shift\nPrior rules\n</shift-record>'
   saved.set(key, {
-    version: 8,
+    version: 11,
     doctrine: 'At the final hint shift now. Use after="continue".',
     files: oldFiles,
     checkpoint: cached.checkpoint,

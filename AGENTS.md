@@ -37,7 +37,7 @@ With [Shadow Docs](docs/shadow-docs.md#settings), map only `docs/`. The host sup
 | Shared modules, interfaces and ownership | [Architecture](docs/architecture.md), [Core modules](docs/core-modules.md) |
 | Host-specific wiring, delivery and restart behavior | [Adapters](docs/adapters.md) |
 | Build, tests and development installs | [Development](docs/development.md) |
-| Release preparation, changelog, publishing and catalogs | The **Releases** runbook in Shift and [Marketplace catalogs](docs/architecture.md#marketplace-catalogs) |
+| Release preparation, changelog, publishing and catalogs | The private **Releases** skill and [Marketplace catalogs](docs/architecture.md#marketplace-catalogs) |
 | Design evidence and superseded proposals | [Research](docs/research.md) and [archive](docs/archive/) |
 
 This project keeps internal Markdown and saved shifts in `.shift/history.db` and reusable agent lessons in local knowledge. The user decisions in `decisions` identify the project's task tracker. Keep `.shift/` out of Git.
@@ -67,4 +67,4 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 - Stage the intended files and use [the verification plan](docs/development.md#commands) with `bun run verify --staged`. The commit hook and release reuse completed checks. For wording alone check the rendered rules and role access. For shared or uncertain changes use `bun run verify --full`. Fix lint findings at their source.
 - Put temporary files and reviewer probes under `/tmp/shift/`. Tests clean up their own files.
 - Include the `Co-authored-by: Codex <noreply@openai.com>` trailer in commits.
-- Before every release, find the **Releases** runbook in the Shift map, read it with `shift_read` and open its linked experience. If the private record is missing, obtain the procedure from the owner before publishing.
+- Before every release, open the private **Releases** skill and check the related project annotations. If the procedure is missing, obtain it from the owner before publishing.

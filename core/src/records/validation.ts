@@ -1,38 +1,8 @@
-import {
-  BOARD,
-  BOARD_MAX_LINES,
-  BOARD_SECTIONS,
-  DECISIONS,
-  DECISIONS_SECTION,
-  DIR,
-  GLOSSARY,
-  KINDS,
-  KNOWLEDGE,
-  KNOWLEDGE_GROUPS,
-  KNOWLEDGE_MAX_LINES,
-  knowledgeGroup,
-  LETTER_SECTIONS,
-  NAMES,
-  SETTINGS,
-} from '../layout'
-import {
-  blocks,
-  dated,
-  frontmatter,
-  mappedSections,
-  mapSectionRows,
-  missingSections,
-  overLimit,
-  quote,
-  sections,
-  title,
-  unfenced,
-} from '../markdown'
-import { isInside, normalize } from '../paths'
+import { BOARD, BOARD_MAX_LINES, BOARD_SECTIONS, DECISIONS, DECISIONS_SECTION, GLOSSARY, LETTER_SECTIONS, NAMES, SETTINGS } from '../layout'
+import { dated, missingSections, overLimit, quote, sections } from '../markdown'
 import type { Project } from '../project/load'
-import type { Kind, KnowledgeFile, Work } from '../types'
+import type { Work } from '../types'
 import { checkGlossary } from './glossary'
-import { agentName } from './names'
 
 export function checkLetter(text: string): string | null {
   const missing = missingSections(text, LETTER_SECTIONS, 'The letter')
@@ -54,11 +24,6 @@ export function checkWork(work: Work, project: Pick<Project, 'settings' | 'probl
   const decisionsProblem = checkDecisions(work.decisions)
   if (decisionsProblem !== null) return decisionsProblem
 
-  for (const file of work.knowledge) {
-    const problem = checkKnowledge(file)
-    if (problem !== null) return problem
-  }
-
   const glossaryProblem = checkGlossary(work.glossary, 'glossary')
   if (glossaryProblem !== null) return glossaryProblem
 
@@ -68,18 +33,11 @@ export function checkWork(work: Work, project: Pick<Project, 'settings' | 'probl
 // After the agent wrote one record: only the checks of that file, so a broken record is seen as it is written, not
 // hundreds of K later at the shift. `path` is from the project's root; null for a file that is not a record.
 export function checkWritten(path: string, work: Work, project: Pick<Project, 'settings' | 'problem'>): string | null {
-  const [dir, name = '', rest] = path.split('/').slice(1)
-  const inShift = path.startsWith(`${DIR}/`)
   let problem: string | null = null
   if (path === SETTINGS) problem = checkSettings(project)
   else if (path === BOARD) problem = checkBoard(work.board)
   else if (path === DECISIONS) problem = checkDecisions(work.decisions)
   else if (path === GLOSSARY) problem = checkGlossary(work.glossary, 'glossary')
-  else if (inShift && dir === NAMES.knowledge && rest === undefined && name.endsWith('.md')) {
-    const file = work.knowledge.find(each => each.name === name)
-    problem = file === undefined ? null : checkKnowledge(file)
-  }
-
   return problem
 }
 
@@ -165,103 +123,6 @@ export function checkDecisions(decisions: string | null): string | null {
   return rules ? null : `decisions: write a decision or "none".`
 }
 
-export const isKind = (kind: string): kind is Kind => Object.hasOwn(KINDS, kind)
-
-export function isMechanism(path: string) {
-  return path.startsWith(`${KNOWLEDGE}/`) && /^mechanism-[^/\\:`\p{Cc}]+\.md$/u.test(path.slice(KNOWLEDGE.length + 1))
-}
-
-// Entry points are part of the explanation. Never infer dependencies from
-// examples, arbitrary inline code, links or filenames mentioned in prose.
-export function mechanismSources(text: string): string[] {
-  if (frontmatter(text).get('kind') !== 'mechanism' || !title(text)) throw Error('Expected kind: mechanism and a # title.')
-  const topics = blocks(text, 2)
-  function body(name: string) {
-    const hits = topics.filter(row => row.title === name)
-    const value = hits[0]?.body.replace(/<!--[\s\S]*?-->/g, '').trim()
-    if (hits.length !== 1 || !value) throw Error(`Provide one nonempty ## ${name} section.`)
-    return value
-  }
-  body('Verification')
-  if (!topics.some(row => row.title === 'Entry points')) {
-    body('Flow')
-    return []
-  }
-  const paths = new Set<string>()
-  for (const line of unfenced(body('Entry points')).split('\n')) {
-    if (!line.trim()) continue
-    const path = /^\s*[-*+]\s+`([^`]+)`(?:\s|$)/.exec(line)?.[1]
-    if (
-      !path ||
-      !isInside(path) ||
-      normalize(path) !== path ||
-      /[\\:\p{Cc}]/u.test(path) ||
-      path.split('/').some(p => /^\.(git|shift)$/i.test(p))
-    )
-      throw Error('List each entry point as - `src/file.ts` followed by its role. Use project paths outside .git and .shift.')
-    paths.add(path)
-  }
-  if (!paths.size) throw Error('List the source files under ## Entry points.')
-  return [...paths]
-}
-
-// A runbook entry can describe manual steps or include a command.
-const hasCommand = (body: string) => /^ {0,3}(```|~~~)/m.test(body) || /^ {4}\S/m.test(body)
-
-export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
-  const where = agentName(`knowledge/${name}`)
-  const meta = frontmatter(text)
-  const kind = meta.get('kind') ?? ''
-  if (!isKind(kind)) return `${where} needs a frontmatter "kind": one of ${Object.keys(KINDS).join(', ')}.`
-  if (knowledgeGroup(name) !== kind) {
-    return `${where} is of kind "${kind}": use ${kind}:<topic>.`
-  }
-  if ((meta.get('about') ?? '') === '') return `${where} needs a frontmatter "about": what is in it and where the neighbouring files are.`
-  const size =
-    overLimit(where, text, KNOWLEDGE_MAX_LINES, `drop what is dead, then split the rest by topic into ${kind}:<topic> records.`) ??
-    dated(where, text, 'Knowledge has no dates: an entry that lied is fixed or removed when it is used.')
-  if (size !== null) return size
-
-  if (kind === 'mechanism') {
-    if (!isMechanism(`${KNOWLEDGE}/${name}`)) return `${where} needs a valid mechanism:<subject> name.`
-    try {
-      mechanismSources(text)
-      return null
-    } catch (error) {
-      return `${where} ${String(error)}`
-    }
-  }
-  const fields: readonly string[] = KINDS[kind]
-  const lacking = blocks(text, 3).filter(
-    e => fields.some(f => !e.body.includes(f)) || (kind === 'runbook' && !hasCommand(e.body) && !e.body.includes('**Steps.**')),
-  )
-  if (lacking.length > 0) {
-    const need = kind === 'runbook' ? `a command block or **Steps.**, followed by ${quote(fields)}` : quote(fields)
-    return `Entries in ${where} lack ${need}: ${lacking.map(e => `"### ${e.title}"`).join(', ')}.`
-  }
-
-  return null
-}
-
-// The session map names topics; individual entries are read on demand.
-export function knowledgeMap(files: readonly KnowledgeFile[]): string {
-  return KNOWLEDGE_GROUPS.flatMap(group => {
-    const entries = files
-      .filter(file => knowledgeGroup(file.name) === group)
-      .map(({ name, text }) => {
-        const about = frontmatter(text).get('about')
-        // Escape delimiters before a Markdown delimiter can split the filename.
-        const label = /[`\p{Cc}]/u.test(name) ? agentName(`knowledge/${name}`) : `${KNOWLEDGE}/${name}`
-        return [
-          `- \`${label}\` — ${[title(text), about].filter(Boolean).join(' — ')}`,
-          ...(group === 'mechanism' ? [] : mapSectionRows(mappedSections(text))),
-        ].join('\n')
-      })
-    if (!entries.length) return []
-    return [{ runbook: '### Runbooks', experience: '### Experience', mechanism: '### Mechanisms' }[group], ...entries]
-  }).join('\n\n')
-}
-
 export function recordProblem(name: string, text: string) {
   switch (name) {
     case NAMES.board:
@@ -275,6 +136,6 @@ export function recordProblem(name: string, text: string) {
     case NAMES.map:
       return null
     default:
-      return checkKnowledge({ name: name.slice('knowledge/'.length), text })
+      return /^annotations\/[1-9]\d*\.md$/.test(name) && text.trim() ? null : 'Supply a nonempty annotation.'
   }
 }

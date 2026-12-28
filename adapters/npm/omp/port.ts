@@ -21,6 +21,7 @@ export type CompactOptions = {
 }
 
 export type Context = {
+  skills?: readonly { name: string; description: string; filePath: string; hide?: boolean; _source?: { level: string } }[]
   toolContext?: { toolCall?: { toolCalls: readonly { name: string }[] } }
   compact?(options: CompactOptions): Promise<void>
   isIdle(): boolean

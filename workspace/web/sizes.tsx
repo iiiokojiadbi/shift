@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import type { SizeRow, SizeTree } from '../../core/src/context/sizes'
 import { Action, Segments } from './components/controls'
 import { locale, t } from './i18n'
-import { groupedLabels, recordLabel } from './record-labels'
+import { recordLabel } from './record-labels'
 import { icon, run } from './ui'
 import styles from './sizes.module.css'
 
@@ -61,9 +61,7 @@ const labels = {
   saved: 'sizeSaved',
   available: 'sizeAvailable',
   documentation: 'documentation',
-  runbook: 'runbook',
-  experience: 'experience',
-  mechanism: 'mechanism',
+  annotations: 'annotations',
   unavailable: 'sizeUnavailable',
   file: 'files',
 } as const
@@ -187,7 +185,7 @@ export function renderSizes(root: HTMLElement, view: ReturnType<typeof sizeRepor
     if (status() === 'loading') return t('sizeUpdating')
     return t('sizeMethod', { method: report.method === 'estimate' ? t('sizeFallback') : report.method })
   }
-  function branch(row: SizeRow, parent: string, total: number, depth = 0, short?: string) {
+  function branch(row: SizeRow, parent: string, total: number, depth = 0) {
     const key = `${parent}/${row.path ?? row.kind}`
     const [expanded, setExpanded] = createSignal(branches.get(key) ?? (row.kind === 'session' || row.kind === 'continuation'))
     function toggle() {
@@ -196,12 +194,11 @@ export function renderSizes(root: HTMLElement, view: ReturnType<typeof sizeRepor
       setExpanded(value)
     }
     const group = !!row.children?.length
-    const names = row.children && groupedLabels(row.children.flatMap(child => (child.path ? [child.path] : [])))
     const label = () => {
       if (row.kind === 'estimate') return t('sizeEstimate')
       if (!row.path) return t(labels[row.kind])
       if (row.target === 'decisions') return 'decisions'
-      return row.kind === 'decisionGroup' ? row.path : (short ?? recordLabel(row.path, navigation.glossaryPath))
+      return row.kind === 'decisionGroup' ? row.path : recordLabel(row.path, navigation.glossaryPath)
     }
     const share = total ? Math.min(100, (row.tokens * 100) / total) : 0
     return (
@@ -235,7 +232,7 @@ export function renderSizes(root: HTMLElement, view: ReturnType<typeof sizeRepor
         </div>
         <Show when={group && expanded()}>
           <ul>
-            <For each={row.children}>{child => branch(child, key, total, depth + 1, child.path ? names?.get(child.path) : undefined)}</For>
+            <For each={row.children}>{child => branch(child, key, total, depth + 1)}</For>
           </ul>
         </Show>
       </li>

@@ -37,15 +37,18 @@ export function status(dir) {
 
 export function recordPath(name) {
   if (['board', 'decisions', 'glossary', 'map'].includes(name)) return `records/${name}.md`
-  if (!/^(?:experience|runbook|mechanism):[^/\\:`\p{Cc}]+$/u.test(name)) throw Error('Invalid record name')
-  return 'records/knowledge/' + name.replace(':', '-') + '.md'
+  if (/^#[1-9]\d*$/.test(name)) return `annotations/${name.slice(1)}.md`
+  throw Error('Invalid record name')
 }
 export function recordFiles(name, value, config) {
   if (/^letter(?::[0-9a-f]{64})?$/.test(name)) {
     if (!config.letters) return {}
     return { [`letters/${digest(name)}.json`]: json({ name, ...value }) }
   }
-  return { [recordPath(name)]: value.text, [`revisions/${digest(name)}.json`]: json({ name, revision: value.revision }) }
+  return {
+    [recordPath(name)]: value.text,
+    [`revisions/${digest(name)}.json`]: json({ name, revision: value.revision, origin: value.origin, previous: value.previous }),
+  }
 }
 function taskFile(name, key, value) {
   const prefix = name === 'cases' ? 'case/' : 'idea/'
@@ -69,10 +72,10 @@ export function view(db, name, config, transaction) {
   for (const [key, item] of store.working.entries()) Object.assign(files, recordFiles(key, item, config))
   files['working-sequence.json'] = json(get('sequence:working') ?? 0n)
   if (get('meta:map-entries')?.length) files['map-entries.json'] = json(get('meta:map-entries'))
-  if (get('meta:annotations')) files['annotations.json'] = json(get('meta:annotations'))
-  if (get('meta:annotation-creations')) files['annotation-creations.json'] = json(get('meta:annotation-creations'))
-  files['links.json'] = json(store.links())
-  if (get('meta:sources')?.length) files['sources.json'] = json(get('meta:sources'))
+  files['annotation-sequence.json'] = json(get('sequence:annotation') ?? 0n)
+  for (const [id, row] of store.bindings.entries()) files[`bindings/${id}.json`] = json(row)
+  for (const { key, value } of db.getRange({ start: 'creation:', end: 'creation;', transaction }))
+    files[`receipts/${key.slice(9)}.json`] = json(value)
   for (const { key, value } of db.getRange({ start: 'shadow:', end: 'shadow;', transaction }))
     files[`shadow/${key.slice(7)}.json`] = json(value)
   if (get('meta:addresses')) {
@@ -80,7 +83,6 @@ export function view(db, name, config, transaction) {
     for (const { key, value } of db.getRange({ start: 'address:', end: 'address;', transaction }))
       files[`addresses/${key.slice(8)}.json`] = json(value)
   }
-  files['links-sequence.json'] = json(get('sequence:knowledge-links') ?? 0n)
   if (config.history) files['shifts/sequence.json'] = json(get('sequence:shifts') ?? 0n)
   if (config.history)
     for (const [id, entry] of store.shifts.entries()) {
@@ -98,6 +100,7 @@ export function view(db, name, config, transaction) {
           ? entry.about
           : entry.about.replace(/^description: .*$/m, 'description: Letter omitted').replace(/^session: .*$/m, 'session: restored'),
         completion: entry.completion,
+        places: entry.places,
         files: records,
       })
     }

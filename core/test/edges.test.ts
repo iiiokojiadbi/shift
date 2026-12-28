@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 import { findDate, frontmatter } from '../src/markdown'
 import { parseSettings } from '../src/project/settings'
 import { checkGlossary } from '../src/records/glossary'
-import { checkKnowledge } from '../src/records/validation'
 import { readAbout, renderAbout } from '../src/shift/about'
 
 // Cases the review of the records' checks found: each was a false refusal or a check that let a broken record pass.
@@ -17,26 +16,6 @@ test('a date is a real day of a real month, never part of a version', () => {
 
 test('a frontmatter with CRLF line ends is read', () => {
   expect(frontmatter('---\r\nkind: experience\r\nabout: x\r\n---\r\n').get('kind')).toBe('experience')
-})
-
-test('a tilde-fenced runbook command', () => {
-  const runbook = [
-    '---',
-    'kind: runbook',
-    'about: commands',
-    '---',
-    '',
-    '## Build',
-    '',
-    '### Build it',
-    '',
-    '~~~sh',
-    'bun run build',
-    '~~~',
-    '',
-    '**Shows.** green',
-  ].join('\n')
-  expect(checkKnowledge({ name: 'runbook-tools.md', text: runbook })).toBeNull()
 })
 
 test('a glossary article may spell its own term in another case', () => {

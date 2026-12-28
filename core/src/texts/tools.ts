@@ -21,7 +21,7 @@ export function resultHeader(label: string, index: number, count: number) {
 }
 
 export const REVIEW_SCOPE = 'affected documentation, file descriptions and marked passages, user decisions and knowledge'
-export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including procedures and pitfalls or mechanisms verified this stretch. Use updated for changes this stretch, otherwise no_changes_needed. The letter alone does not count.`
+export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including skills and annotations checked this stretch. Use updated for changes this stretch, otherwise no_changes_needed. The letter alone does not count.`
 
 const WAIT_INSTRUCTIONS = `Only when the user explicitly asks for a fresh history, call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift with your working letter, omit action and pass after and review.`
 export const SHIFT_INSTRUCTIONS =
@@ -61,7 +61,7 @@ export const GUIDE_DESCRIPTION =
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
 export const SETUP_DESCRIPTION =
-  "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in local knowledge."
+  "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Inspect the current record settings and outstanding checks."
 
 export const TASKS_DESCRIPTION = 'Show how to list cases and open the Shift board with sft'
 
@@ -79,7 +79,7 @@ export const STATUS_DESCRIPTION =
 export const STATUS_SCHEMA = { type: 'object', properties: {} }
 
 export const OUTLINE_DESCRIPTION =
-  'Find a section in a document or knowledge record. Use filter for heading paths and knowledge summaries, then read a result by ID or heading path. A folder or ./ shows document and asset counts, descriptions and asset formats. Page numbers start at 1.'
+  'Find a section in a document or knowledge record. Use filter for heading paths, then read a result by ID or heading path. A folder or ./ shows document and asset counts, descriptions and asset formats. Page numbers start at 1.'
 
 const positiveInteger = { type: 'integer', minimum: 1 }
 export const OUTLINE_SCHEMA = {
@@ -183,8 +183,7 @@ function entries(properties: Record<string, unknown>, required?: string[]) {
 
 const recordName = {
   type: 'string',
-  description:
-    'map, board, letter, decisions, glossary, runbook:subject, experience:subject or mechanism:subject. Copy older names from the map.',
+  description: 'map, board, letter, decisions, glossary or a visible annotation ID such as #42.',
 }
 const readFields = { section: textField, numbered: flag }
 const hintFields = { section: textField, lines: textField, replacement: textField }
@@ -233,7 +232,6 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
     schema: {
       type: 'object',
       properties: {
-        link: { ...textField, description: 'Use alone to inspect a knowledge link by ID, e.g. "k-12".' },
         case: {
           ...textField,
           description:
@@ -242,7 +240,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         annotation: {
           ...textField,
           description:
-            'Use "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with a project path or the name of a knowledge record or glossary.',
+            'Use "graph" for visible connections (filter by path, name="#42" or source), "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with a project path or the name of a knowledge record or glossary.',
         },
         sources: {
           ...textField,
@@ -250,6 +248,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'Use "review" for pending bindings, optionally filtered by source path. With a claim name or path and optional exact section, use "map" for places. Copy a returned ID or continuation into sources.',
         },
         query: { ...textField, description: 'Search saved paths, selectors and notes with sources="map". Exact names come first.' },
+        source: { ...textField, description: 'For graph, a place ID.' },
         after: { ...textField, description: 'Only for annotation="at" or "review". Continue after the last ID shown, e.g. "#19".' },
         missing: {
           ...textField,
@@ -293,12 +292,10 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'delete',
             'inspect',
             'prepare',
-            'confirm',
             'annotate',
             'pin',
             'bind',
             'label',
-            'extract',
           ],
         },
         sources: {
@@ -333,9 +330,21 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'Shared mark ID (#42 or new). Prepare with final text and places. Annotate with identical edits and the preview revision. Retry a lost creation with that same revision. Delete by current revision.',
         },
         places: {
-          ...entries({ path: textField, name: textField, section: textField, lines: textField, symbol: textField, pointer: textField }),
+          ...entries({
+            skill: textField,
+            path: textField,
+            name: textField,
+            section: textField,
+            lines: textField,
+            symbol: textField,
+            pointer: textField,
+            claim: textField,
+            note: textField,
+            routeOnly: flag,
+            focus: flag,
+          }),
           description:
-            'Add places. To replace or recheck, also detach their prior numbers. Give a project path, knowledge name or name="glossary" with at most one selector.',
+            'For a skill confirmed by the host, use skill and an optional path inside it. To replace or recheck, also detach their prior numbers. Give a project path or name="glossary" and at most one selector. Use claim for an annotation heading, note for why to open it, routeOnly for navigation alone.',
         },
         detach: {
           ...sectionList,
@@ -350,7 +359,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         name: recordName,
         revision: {
           type: 'string',
-          description: 'Include the prefix. Use prepare for hints, inspect for confirm, "new" only for missing records.',
+          description: 'Include the prefix. Use prepare for hints, "new" only for missing records.',
         },
         lines: {
           type: 'string',

@@ -16,12 +16,12 @@ test('a mismatched archive runtime cannot silently drop link and source metadata
   store.nativeRecords = true
   const record = { text: BOARD, revision: 'r-0000000000000001' }
   store.archive = async (_root, input) => {
-    expect(JSON.parse(input)).toMatchObject({ action: 'working-list', key: 'with-links' })
+    expect(JSON.parse(input)).toMatchObject({ action: 'working-list', key: 'records' })
     return JSON.stringify({ board: record })
   }
   const project = await loadProject(store, ROOT, 'reader')
   await expect(project.working!.all()).rejects.toThrow('matching archive runtime')
-  expect(project.working?.links).toEqual([])
+  expect(project.working?.annotations).toEqual([])
   expect(project.working?.sources).toEqual([])
 })
 
@@ -55,7 +55,7 @@ test('a session includes shared records and configured files', async () => {
   expect(parseSettings('schema_version = 4\n[docs]\nsources = ["../out"]')).toContain('folders or documents inside the project')
 })
 
-test('older boards and invalid knowledge block shifts', async () => {
+test('older boards block shifts', async () => {
   const call = {
     input: { after: 'wait' as const, review: 'no_changes_needed' as const },
     at: 0,
@@ -73,7 +73,6 @@ test('older boards and invalid knowledge block shifts', async () => {
   }
   expect(await deny({})).toBeNull()
   expect(await deny({ [`${R}/board`]: '## Goal\nold goal\n## Decisions\nold choice\n## Dead ends\nnone' })).toContain('Current focus')
-  expect(await deny({ [`${R}/knowledge/glossary.md`]: '---\nkind: glossary\nabout: a\n---' })).toContain('one of runbook')
 })
 test('saving a native shift uses only its own board and the configured owner file', async () => {
   const current = '# Owner decisions\n\n- Ship when tested.\n  Permanent'

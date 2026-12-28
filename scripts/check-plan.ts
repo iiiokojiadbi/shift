@@ -24,7 +24,7 @@ export type Job = (typeof full)[number] | keyof typeof focused
 type Change = { path: string; removed?: boolean; before?: string; after?: string }
 
 function manual(path: string) {
-  return path.startsWith('docs/') && path.endsWith('.md') && path !== 'docs/upgrade.md' && path !== 'docs/knowledge.md'
+  return path.startsWith('docs/') && path.endsWith('.md') && path !== 'docs/upgrade.md'
 }
 
 // Only the contents of standalone tests and ordinary manuals have a single

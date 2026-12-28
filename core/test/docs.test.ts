@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { sessionDoctrine } from '../src/context/instructions'
-import { readWorkerContext, sessionFiles } from '../src/context/session'
+import { sessionFiles } from '../src/context/session'
 import { docOutline, docsMentioning, readMapped } from '../src/documents/read'
 import { docStamps } from '../src/documents/scan'
 import { docsReport, followWrite, settleDocs } from '../src/documents/upkeep'
@@ -11,7 +11,7 @@ import type { Store } from '../src/project/store'
 import { renderSessionFiles } from '../src/texts/prompts'
 import { setupReport } from '../src/tools/setup'
 import { R, ROOT } from './fixtures'
-import { memoryStore, started } from './memory'
+import { memoryStore } from './memory'
 
 const at = (store: Store) => loadProject(store, ROOT)
 // A written file followed, then settled as the next prompt settles it: the remarks as one text, null when there are none.
@@ -91,29 +91,6 @@ test('the setup report: every key with its value here and its version, and which
   expect(await setupReport(await at(store), null)).toContain('got "enabled = maybe"')
 })
 
-test('setup lists every missing section summary and still checks knowledge with document mapping off', async () => {
-  const seed: Record<string, string> = {
-    [SETTINGS]: 'schema_version = 4\n[docs]\nexclude = ["docs/skip.md"]',
-    [`${ROOT}/docs/skip.md`]: '# Skip\n## Excluded',
-    [`${ROOT}/docs/archive.md`]: '---\narchived: true\n---\n# Past\n## Archived',
-    [`${R}/knowledge/experience-edits.md`]:
-      '# Traps\n## Recovery\n### Details\n## Builds\n<!-- shift:summary Rebuild the native package. -->',
-  }
-  for (let i = 0; i < 12; i++) seed[`${ROOT}/docs/file${i}.md`] = '# Guide\n## Legacy\n## Current\n<!-- shift:summary Run the check. -->'
-  const store = memoryStore(started(seed))
-  const project = await at(store)
-  const report = await setupReport(project, null)
-  const gaps = report.split('Sections missing a map summary:')[1]?.split('## Files')[0] ?? ''
-  expect(gaps).toContain('`experience:edits` — Recovery')
-  expect(gaps).not.toMatch(/Excluded|Archived|Current|Details|Builds/)
-  expect(gaps).not.toContain('docs/file')
-  store.files.set(SETTINGS, 'schema_version = 4\n[docs]\nsources = []')
-  const off = await setupReport(await at(store), null)
-  expect(off).toContain('[docs] sources = []')
-  expect(off).toContain('`experience:edits` — Recovery')
-  expect(off).not.toContain('docs/file11.md')
-})
-
 test('documentation depth applies to walks, edits and mapped reads, including explicitly listed deep files', async () => {
   const top = 'docs/top.md'
   const deep = 'docs/a/b/deep.md'
@@ -134,88 +111,4 @@ test('documentation depth applies to walks, edits and mapped reads, including ex
   expect(await store.read(`${ROOT}/${deep}`)).toBe(DOC)
   await expect(readMapped(project, deep)).rejects.toThrow('visible Shadow Docs path')
   expect(await readMapped(project, explicit)).toBe(DOC)
-})
-
-test('private knowledge hints are projected only after both map entries pass the worker filter', async () => {
-  const file = '.shift/knowledge/experience-edits.md'
-  const document = 'docs/guide.md'
-  const hint = '← docs/guide.md → A → One · k-1'
-  const store = memoryStore(
-    started({
-      [SETTINGS]: 'schema_version = 4\n[docs]\nsources = ["docs"]',
-      [`${ROOT}/${document}`]: DOC,
-      [`${ROOT}/${file}`]: '# Traps\n## Verify\n\nRead locally.',
-      [`${R}/history.db`]: '{}',
-    }),
-  )
-  const archive = store.archive
-  store.archive = async (root, stdin) =>
-    JSON.parse(stdin).action === 'links-list'
-      ? JSON.stringify([{ id: 'k-1', file, topic: 'Verify', document, section: 'One' }])
-      : (archive?.(root, stdin) ?? '')
-  const p = await at(store)
-  const main = await sessionFiles(p)
-  expect(main.find(item => item.path === '.shift/map')?.text).toContain(`Verify\n    ${hint}`)
-  const raw = store.files.get(`${R}/map`) ?? ''
-  expect(raw).not.toContain(hint)
-  expect(await readMapped(p, document)).toBe(DOC)
-  store.files.set(`${R}/map`, raw.replaceAll('\n', '\r\n'))
-  expect((await readWorkerContext(p))?.text).toContain(hint)
-  for (const hidden of [file, document]) {
-    p.settings.files.always = [hidden]
-    expect((await readWorkerContext(p))?.text).not.toContain(hint)
-    expect(await readMapped(p, '.shift/map', undefined, 'worker')).not.toContain(hint)
-    const mainMap = await readMapped(p, '.shift/map')
-    if (hidden === file) expect(mainMap).toContain(hint)
-    else {
-      expect(mainMap).toContain('## Always')
-      expect(mainMap).not.toContain(hint)
-    }
-  }
-  p.settings.files.always = []
-  store.files.set(`${ROOT}/${file}`, '# Traps\n## Verify\n### Verify')
-  expect((await readWorkerContext(p))?.text).not.toContain(hint)
-  store.files.set(`${ROOT}/${file}`, '# Traps\n## Verify')
-  store.files.set(`${ROOT}/${document}`, `${DOC}\n### One`)
-  expect((await readWorkerContext(p))?.text).not.toContain(hint)
-  store.files.set(`${ROOT}/${document}`, DOC.replace('## One', '## Renamed'))
-  expect(await setupReport(p, null)).toContain('k-1: Missing or ambiguous document section')
-  expect(JSON.stringify(await sessionFiles(p))).not.toContain(hint)
-})
-
-test('experience can guide a runbook without mapped docs and both endpoints respect visibility', async () => {
-  const file = '.shift/knowledge/experience-build.md'
-  const document = '.shift/knowledge/runbook-build.md'
-  const store = memoryStore(
-    started({
-      [SETTINGS]: 'schema_version = 4\n[docs]\nsources = []',
-      [`${ROOT}/${document}`]: '# Build\n## Testing\nRun tests.',
-      [`${ROOT}/${file}`]: '# Experience\n## Verify\nCheck the cache.',
-      [`${R}/history.db`]: '{}',
-    }),
-  )
-  const archive = store.archive
-  store.archive = async (root, stdin) =>
-    JSON.parse(stdin).action === 'links-list'
-      ? JSON.stringify([{ id: 'k-1', file, topic: 'Verify', document, section: 'Testing' }])
-      : (archive?.(root, stdin) ?? '')
-  const project = await at(store)
-  await sessionFiles(project)
-  const map = () => readMapped(project, '.shift/map', undefined, 'worker')
-  const hint = '↳ experience:build → Verify'
-  expect(await map()).toContain(`Testing\n    ${hint}`)
-  expect(await readMapped(project, document)).not.toContain(hint)
-  for (const hidden of [file, document]) {
-    project.settings.files.always = [hidden]
-    const visible = await map()
-    expect(visible).not.toContain(hint)
-    expect(visible).not.toContain(hidden === file ? '### Experience' : '### Runbooks')
-    expect(visible).toContain(hidden === file ? '### Runbooks' : '### Experience')
-  }
-  project.settings.files.always = [file, document]
-  expect(await map()).not.toContain('## Knowledge')
-  project.settings.files.always = []
-  store.files.set(`${ROOT}/${document}`, '# Build\n## Testing\n### Testing')
-  expect(await map()).not.toContain(hint)
-  expect(await setupReport(project, null)).toContain('k-1: Missing or ambiguous document section')
 })

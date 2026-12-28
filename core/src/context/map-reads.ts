@@ -7,7 +7,6 @@ import { agentName } from '../records/names'
 // The observer tracks file changes. This cursor tracks only map entries returned
 // to one history. No source text or former hint bodies go into the checkpoint.
 export type MapCursor = {
-  initialLinkIssues?: string[]
   hashes: Record<string, number>
   missing: string[]
   compact?: string[]
@@ -41,7 +40,7 @@ function addSupplement(entries: Map<string, string>, lines: string[]) {
     }
     const match = /^- (File|Folder|Path) `([^`]+)`/.exec(line)
     folder = match?.[1] === 'Folder' ? match[2] : undefined
-    const id = match ? pathKey(match[2]!) : /^- (#\d+)\b/.exec(line)?.[1]
+    const id = match ? pathKey(match[2]!) : /^- (G?#\d+)\b/.exec(line)?.[1]
     if (id) entries.set(id, line)
   }
 }
@@ -88,7 +87,7 @@ export function deliveredMap(
   if (fullDocs) {
     // Folded groups can use different folder labels. Only the full projection
     // determines the keys used for comparing later reads.
-    for (const key of all.keys()) if (!key.startsWith('.shift/knowledge/') && !key.startsWith('#') && key !== '@rules') all.delete(key)
+    for (const key of all.keys()) if (!key.startsWith('.shift/annotations/') && !/^G?#/.test(key) && key !== '@rules') all.delete(key)
     const full = mapParts('<!-- shift:docs — Shadow Docs -->\n' + fullDocs + '\n<!-- /shift:docs -->')
     for (const [key, row] of full.entries) {
       all.set(key, row)
@@ -118,10 +117,10 @@ export function deliveredMap(
   }
 }
 
-const display = (key: string) => (key.startsWith('.shift/knowledge/') ? agentName(key.slice(7)) : key.replace(/^path:/, ''))
+const display = (key: string) => (key.startsWith('.shift/annotations/') ? agentName(key.slice(7)) : key.replace(/^path:/, ''))
 function describe(key: string, entry: string) {
   if (key === '@rules') return entry || 'Map rules cleared.'
-  if (key.startsWith('#')) return entry
+  if (/^G?#/.test(key)) return entry
   const name = display(key)
   return entry.replace(/^(- (?:\d+ )?)`[^`]+`/, (_, prefix) => prefix + '`' + name + '`')
 }
@@ -242,13 +241,12 @@ export async function readMap(
   const requested = (key: string) =>
     !missing ||
     missing === '*' ||
-    (key !== '@rules' && !/^#\d+$/.test(key) && matches(key, missing)) ||
+    (key !== '@rules' && !/^G?#\d+$/.test(key) && matches(key, missing)) ||
     !!locations?.get(key)?.some(path => matches(path, missing))
   let result = missing ? select(entries, requested) : text || 'No map entries.'
   if (!update) return result
   await update(previous => {
-    const start = previous?.initialLinkIssues ? { initialLinkIssues: previous.initialLinkIssues } : {}
-    if (full || (!previous && !missing)) return { ...start, hashes: current, missing: [] }
+    if (full || (!previous && !missing)) return { hashes: current, missing: [] }
     const before = previous?.hashes ?? {}
     const gaps = new Set(previous?.missing ?? [])
     const compact = new Set(previous?.compact)
@@ -295,7 +293,6 @@ export async function readMap(
     if (gaps.size) result += '\n' + gaps.size + ' folded entries. Use missing with a path, folder/ or "*".'
     if (!lines.length && previous && gaps.size === previous.missing.length) return previous
     return {
-      ...start,
       ...(compact.size ? { compact: [...compact] } : {}),
       hashes: current,
       missing: [...gaps],

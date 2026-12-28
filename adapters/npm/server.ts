@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+import { join, sep } from 'node:path'
 import { type Plugin } from '@opencode/plugin'
 import {
   acknowledgeWorkerWrite,
@@ -35,6 +37,7 @@ import {
   type Note,
   observeContext,
   observeStart,
+  openedSkill,
   OWNER_NOT_STARTED,
   ownerStarted,
   pendingNative,
@@ -562,7 +565,7 @@ const plugin: Definition = {
             // A later edit may take over the file observation without
             // delivering this reminder. Keep its retry independent of the file.
             const proposal: WorkerOffer = { messageID: event.messageID, notice: block.notice, patch }
-            if (editor || patch.linkIssues) proposal.reservedUntil = Date.now() + ADMISSION_WAIT
+            if (editor || patch.sources) proposal.reservedUntil = Date.now() + ADMISSION_WAIT
             for (const [path, titles] of Object.entries(patch.suggested)) {
               const old = watch.files[path]
               const file = patch.files[path]
@@ -760,7 +763,8 @@ const plugin: Definition = {
       const { sessionID } = event
       const done = event.status === 'completed' ? event.result : null
       function appendNotes(added: string[], shiftNotice?: string) {
-        if (done === null || added.length === 0) return
+        if (event.status !== 'completed' || !added.length) return
+        const done = event.result
         const blocks = added.map(text => ({ type: 'text' as const, text }))
         const content = typeof done.content === 'string' ? [{ type: 'text' as const, text: done.content }] : (done.content ?? [])
         if (event.status === 'completed') {
@@ -795,6 +799,18 @@ const plugin: Definition = {
           if (owner && !(await apart(owner))) await afterWrite(courierOf(owner), written)
         }
         return
+      }
+      if (event.tool === 'skill' && done && role === 'main' && ctx.skill) {
+        const id = (event.input as { id?: string })?.id
+        const candidates = (await ctx.skill.list().catch(() => undefined))?.data.filter(item => item.id === id) ?? []
+        const item = candidates.length === 1 ? candidates[0] : undefined
+        if (item?.description && item.autoinvoke !== false) {
+          const home = homedir()
+          const roots = [join(home, '.agents', 'skills'), join(home, '.config', 'opencode', 'skills')]
+          const scope = roots.some(dir => item.path.startsWith(dir + sep)) ? 'global' : 'project'
+          const extra = await openedSkill(await projectAt(root, sessionID), { name: item.name, file: item.path, scope }).catch(() => '')
+          if (extra && (await sessionRole(sessionID)) === 'main') appendNotes([extra])
+        }
       }
       const session = await state(sessionID)
       if (!session.enabled) return

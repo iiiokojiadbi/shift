@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, onTestFinished, setSystemTime, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { SESSION_FILES_VERSION } from '../../../core/src/context/session'
 import { observeSources, saveSources } from '../../../core/src/records/sources'
-import { BOARD, DECISIONS, EXPERIENCE_EDITS, LETTER } from '../../../core/test/data'
+import { BOARD, DECISIONS, EDIT_NOTE, LETTER } from '../../../core/test/data'
 import { writeFixture } from '../../../core/test/project-fixture'
 import { sessionLimits } from '../opencode/limits'
 import { commitWorkerPatch, workerPatch, type WorkerState, workerUpdate, workerView } from '../opencode/workers'
@@ -16,7 +17,12 @@ beforeAll(isolateClients)
 
 test.each(['cancel', 'admit'])('worker source receipts stay independent when a reserved prompt ends with %s', outcome => {
   const watch = { root: 'project', files: {}, sources: { A: 'match', B: 'review', '#1': 'mark', 'route:B': true } }
-  const state = { root: watch.root, watch, observation: { role: 'worker', doctrine: '', files: '' } } as WorkerState
+  const state = {
+    version: SESSION_FILES_VERSION,
+    root: watch.root,
+    watch,
+    observation: { role: 'worker', doctrine: '', files: '' },
+  } as WorkerState
   const offered = { ...watch, sources: { ...watch.sources, A: 'review' } }
   const offer = {
     messageID: 'first',
@@ -851,10 +857,22 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await restarted.close()
 
   const cache = storage.get('context:reader') as { version?: number; block: { files: string }; checkpoint: { mapNotes: string[] } }
-  cache.version = 8
+  cache.version = 11
   Object.assign(cache.block, { doctrine: 'At the final hint shift now. Use after="continue".' })
   cache.block.files += '\n<file path="beads:claimed">stale task card</file>'
   cache.checkpoint.mapNotes = ['Queued before the interrupted upgrade.']
+  const offStorage = structuredClone(storage)
+  const settings = join(root, '.shift/settings.toml')
+  const initial = await readFile(settings, 'utf8')
+  await writeFile(settings, 'schema_version = 4\nenabled = false\n')
+  const off = await setup(root, offStorage)
+  expect(await off.context('reader')).toBe('')
+  await off.close()
+  await writeFile(settings, initial)
+  const enabled = await setup(root, offStorage)
+  expect(await enabled.context('reader')).toContain('guide.md')
+  expect(await enabled.prompt('reader')).toContain('Queued before the interrupted upgrade.')
+  await enabled.close()
   const upgraded = await setup(root, storage)
   const current = await upgraded.context('reader')
   expect(current).not.toMatch(/stale task card|At the final hint shift now/)
@@ -2032,19 +2050,24 @@ test('a main reminder can enter history without its neighboring record notice', 
   expect(result).toContain('`decisions` changed')
   expect(await h.tool()).not.toContain('`decisions` changed')
 })
-test('a worker retries cancelled link notices and remembers accepted losses and returns', async () => {
+test('a worker retries cancelled annotation notices and remembers accepted losses and returns', async () => {
   const root = await scratch('worker-link')
   const history = new Map<string, OwnerMessage[]>()
   const host = await setup(root, new Map(), 0, { parentOf: id => (id === 'child' ? 'main' : null), history })
   try {
     await host.tools.get('shift_start')!.execute({}, { sessionID: 'main' })
-    const file = '.shift/knowledge/experience-demo.md'
     const document = 'docs/guide.md'
-    await mkdir(join(root, '.shift/knowledge'), { recursive: true })
     await mkdir(join(root, 'docs'), { recursive: true })
-    await writeFixture(join(root, file), EXPERIENCE_EDITS)
     await writeFixture(join(root, document), '# Guide')
-    const { id } = native.query<{ id: string }>(root, { action: 'link-add', file, document, topic: 'Edits', section: '' })
+    const fields = {
+      id: 'new',
+      places: [{ path: document }],
+      detach: [],
+      replacement: EDIT_NOTE,
+      settings: await readFile(join(root, '.shift/settings.toml'), 'utf8'),
+    }
+    const { revision } = native.query<{ revision: string }>(root, { ...fields, action: 'annotation-preview' })
+    const { id } = native.query<{ id: string }>(root, { ...fields, action: 'annotation-save', revision })
     await host.context('child')
     const run = async (messageID: string) => {
       const prompt = { text: 'go' }
@@ -2055,22 +2078,22 @@ test('a worker retries cancelled link notices and remembers accepted losses and 
     const duringAdmission = async () => {
       const call = { sessionID: 'child', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
       await host.send('execute.after', call)
-      expect(JSON.stringify(call.result)).not.toContain('Knowledge links')
+      expect(JSON.stringify(call.result)).not.toContain('sources need review')
     }
     const first = await run('one')
-    expect(first).toContain('Knowledge links unresolved: ' + id)
+    expect(first).toContain(id + ' — sources need review')
     await host.enqueue('child', 'one', first)
     await duringAdmission()
     await host.notify('session.inbox.cancelled', 'child', { inboxID: 'one' })
     const retry = await run('two')
-    expect(retry).toContain('Knowledge links unresolved: ' + id)
+    expect(retry).toContain(id + ' — sources need review')
     await host.enqueue('child', 'two', retry)
     await duringAdmission()
     history.set('child', [ownerMessage('two', retry)])
     expect(await run('three')).toBe('go')
     await writeFixture(join(root, document), '# Guide')
     const restored = await run('four')
-    expect(restored).toContain('Knowledge links resolve again: ' + id)
+    expect(restored).toContain('sources match again')
     history.set('child', [ownerMessage('four', restored)])
     expect(await run('five')).toBe('go')
   } finally {

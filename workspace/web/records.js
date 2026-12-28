@@ -1,68 +1,25 @@
 import { DECISIONS, GLOSSARY, NAMES } from '../../core/src/layout'
 import { fenced, frontmatter } from '../../core/src/markdown'
-import { basename } from '../../core/src/paths'
 import { GLOSSARY_LABELS } from '../../core/src/records/glossary'
 import { mapLinks } from '../navigation'
 import { t } from './i18n'
-import { groupedLabels, recordLabel } from './record-labels'
+import { recordLabel } from './record-labels'
 import { button, date, el } from './ui.js'
 
 export { mapLinks }
 
-export function renderMap(content, text, open, reader, labels, related, targets) {
+export function renderMap(content, text, open, reader, labels, targets) {
   const mapTargets = []
-  const rows = mapLinks(text, labels, related, targets)
-  // Either half of a related topic can contain an arrow. Match the complete
-  // label to a unique visible destination, including its short address.
-  const topics = new Map()
-  const ambiguous = new Set()
-  const titles = new Map()
-  let name
-  for (const row of rows) {
-    if (!row.knowledge || !row.path) continue
-    if (!row.section) {
-      name = row.label || basename(row.path)
-      titles.clear()
-      continue
-    }
-    // A title ambiguous in this snapshot cannot become a safe selector
-    // merely because one of the topics disappeared before the click.
-    const previous = titles.get(row.section)
-    if (previous) {
-      ambiguous.add(previous)
-      ambiguous.add(row)
-    } else titles.set(row.section, row)
-    const key = `↳ ${name} → ${row.section}`
-    topics.set(key, topics.has(key) ? null : row)
-  }
-  const labelsByPath = groupedLabels(rows.flatMap(row => (row.knowledge && row.path && !row.section ? [row.path] : [])))
-  let grouped = false
+  const rows = mapLinks(text, labels, targets)
   const presentation = rows
-    .map((row, i) => {
-      const { line } = row
-      if (line.startsWith('## ')) grouped = false
-      if (/^### (Runbooks|Experience|Mechanisms)\s*$/.test(line)) grouped = true
-      const edge = related?.[i]
-      if (edge?.link) {
-        const { path, section } = edge
-        const label = line.trim()
-        const expected = '← ' + path + (section ? ' → ' + section : '') + ' · ' + edge.link
-        if (label !== expected) return line
-        const target = mapTargets.push({ label, open: () => open.document(path, section || undefined, { link: edge.link }) }) - 1
-        return line.replace(label, '[' + target + '](#mapped-' + target + ')')
-      }
-      const hint = edge && line.trim()
-      const destination = hint ? topics.get(hint) : row
-      if (!destination?.path || (edge && (edge.path !== destination.path || edge.section !== destination.section))) return line
-      if (ambiguous.has(destination) && !/[a-z]/.test(destination.address ?? '')) return line
-      const { path, section } = destination
-      const label = hint || row.label || path
-      let display = label
-      if (hint) display = `↳ ${recordLabel(path)} → ${section}`
-      else if (!section && !row.label) display = (grouped && labelsByPath.get(path)) || recordLabel(path)
-      const target = mapTargets.push({ label: display, open: () => open.document(path, section, destination) }) - 1
+    .map(row => {
+      const { line, path, section } = row
+      if (!path) return line
+      const label = row.label || path
+      const display = row.label || recordLabel(path)
+      const target = mapTargets.push({ label: display, open: () => open.document(path, section, row) }) - 1
       const link = `[${target}](#mapped-${target})`
-      return line.replace(section && !line.startsWith('- From ') ? label : `\`${label}\``, () => link)
+      return line.replace(row.knowledge || (section && !line.startsWith('- From ')) ? label : '`' + label + '`', () => link)
     })
     .join('\n')
   return reader(content, { text, presentation, mapTargets, follow: open.reference })
@@ -146,7 +103,7 @@ function shiftSummary(row, detail = false) {
 export function renderRecords(content, key, data, open, reader) {
   if (key === 'map') {
     const text = data.map ?? data
-    if (text) return renderMap(content, text, open, reader, data.labels, data.related, data.targets)
+    if (text) return renderMap(content, text, open, reader, data.labels, data.targets)
     content.append(el('pre', () => t('noMap')))
   } else if ([NAMES.board, NAMES.glossary].includes(key)) {
     if (data == null) content.append(el('p', () => t('recordUnavailable'), 'empty'))

@@ -1,11 +1,10 @@
 import { sourceAccess } from '../documents/access'
 import { DIR, GLOSSARY, KNOWLEDGE } from '../layout'
-import { sectionRange, textFingerprint } from '../markdown'
+import { textFingerprint } from '../markdown'
 import { stripDotPrefix } from '../paths'
 import type { Project } from '../project/load'
 import { field, fields } from '../tools/input'
 import { knowledgeFile, recordLabel, recordPath } from './names'
-import { agentRevision } from './revisions'
 import {
   claimAccess,
   lostRoutes,
@@ -18,7 +17,6 @@ import {
   STARTING_POINTS,
   type Target,
 } from './sources'
-import { checkKnowledge, isMechanism, mechanismSources } from './validation'
 
 function claim(raw: Record<string, unknown>) {
   if ((raw.path === undefined) === (raw.name === undefined)) throw Error('Choose one knowledge name, glossary or document path.')
@@ -228,49 +226,10 @@ export async function readSourceMap(p: Project, raw: Record<string, unknown>, ch
   return lines.join('\n')
 }
 
-async function extract(p: Project, path: string, revision?: string) {
-  if (!isMechanism(path) || !(await claimAccess(p)(path))) throw Error('Choose a shared mechanism.')
-  const current = (await p.working?.all())?.[recordLabel(path)]
-  if (!current) throw Error('Read the mechanism before extracting its list.')
-  const files = mechanismSources(current.text)
-  if (!files.length) throw Error('No inline entry points.')
-  const { first, after } = sectionRange(current.text, 'Entry points')
-  const lines = current.text.split('\n')
-  const notes = new Map<string, string>()
-  for (const line of lines.slice(first + 1, after)) {
-    if (!line.trim()) continue
-    const parts = /^\s*[-+*]\s+`([^`]+)`(?:\s+[-–—:]?\s*(.*))?$/.exec(line.trimEnd())
-    if (!parts || notes.has(parts[1]!)) throw Error('Review the inline list before extraction. Use one bullet per file.')
-    notes.set(parts[1]!, parts[2] ?? '')
-  }
-  lines.splice(first, (after ?? lines.length) - first)
-  const text = lines.join('\n')
-  const problem = checkKnowledge({ name: path.slice(KNOWLEDGE.length + 1), text })
-  if (problem) throw Error(problem)
-  const old = await visible(p, path, '')
-  const sources: Target[] = (old?.sources ?? files.map(path => ({ path }))).map(s => ({ ...s }))
-  for (const [file, note] of notes) {
-    const matches = sources.filter(s => s.path === file)
-    const target = matches.find(s => !(s.lines || s.symbol || s.pointer || s.section)) ?? matches.find(s => s.focus) ?? matches[0]
-    if (!target || (note && target.note && target.note !== note))
-      throw Error('Review missing or conflicting source notes before extraction.')
-    if (note) target.note = note
-  }
-  return saveSources(p, { path, reason: old?.reason ?? 'Whole-file entry points from the mechanism verification.', sources }, revision, {
-    extract: { revision: current.revision, text, count: files.length },
-  })
-}
-
 export async function editSources(p: Project, raw: Record<string, unknown>) {
   const { path, section } = claim(raw)
   const revision = raw.revision === undefined ? undefined : field(raw, 'revision')
   const base = ['action', 'name', 'path', 'revision']
-  if (raw.action === 'extract') {
-    fields(raw, base)
-    const result = await extract(p, path, revision)
-    if (result.revision) result.revision = agentRevision(result.revision)
-    return JSON.stringify({ ...result, path: recordLabel(path) })
-  }
   let result
   if (raw.action === 'label') {
     fields(raw, [...base, 'section', 'source', 'replacement', 'focus'])

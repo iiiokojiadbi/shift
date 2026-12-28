@@ -7,7 +7,6 @@ import {
   contentChars,
   FRESH_GAUGE,
   frontmatter,
-  knowledgeMap,
   LETTER_SECTIONS,
   OUTCOME,
   parseHistoryCount,
@@ -26,7 +25,7 @@ import {
 import { editBatch, replaceLines, replacePassage } from '../src/records/replacement'
 import { agentRevision, draftRevisions, storedRevision } from '../src/records/revisions'
 import { checkDecisions } from '../src/records/validation'
-import { BOARD, boardWith, check, DECISIONS, EXPERIENCE_EDITS, LETTER, WORK } from './fixtures'
+import { BOARD, boardWith, check, DECISIONS, EDIT_NOTE, LETTER, WORK } from './fixtures'
 
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.
 
@@ -83,47 +82,17 @@ test("the user's decisions are a code of rules beside the board", () => {
   expect(check({ ...WORK, decisions: 'none' })).toBeNull()
 })
 
-test('knowledge files have a kind, an about, their entry fields and room', () => {
-  const file = (name: string, text: string) => check({ ...WORK, knowledge: [{ name, text }] })
-  expect(file('experience-edits.md', EXPERIENCE_EDITS)).toBeNull()
-  expect(file('experience-tooling.md', EXPERIENCE_EDITS)).toBeNull()
-  expect(file('notes.md', EXPERIENCE_EDITS.replace('kind: experience', 'kind: notes'))).toContain('one of runbook, experience, mechanism')
-  expect(file('lessons.md', EXPERIENCE_EDITS)).toContain('use experience:<topic>')
-  expect(file('experience-edits.md', EXPERIENCE_EDITS.replace(/about: .*/, 'about:'))).toContain('"about"')
-  expect(file('experience-edits.md', EXPERIENCE_EDITS.replace('**Do.**', 'Do:'))).toContain(
-    '"### The script stopped on the third replacement"',
-  )
-  expect(file('experience-edits.md', `${EXPERIENCE_EDITS}\n\nConfirmed 2026-10-19.`)).toContain('date')
-  expect(file('experience-edits.md', `${EXPERIENCE_EDITS}\n${'x\n'.repeat(400)}`)).toContain('split the rest by topic')
-  const runbook = '---\nkind: runbook\nabout: commands\n---\n\n### Check\n\n**Shows.** green.'
-  expect(file('runbook-tools.md', runbook)).toContain('a command block')
-  expect(file('runbook-tools.md', runbook.replace('**Shows.**', '    bun run check\n\n**Shows.**'))).toBeNull()
-  for (const kind of ['facts', 'lessons', 'traps', 'glossary']) {
-    expect(file(kind + '-test.md', EXPERIENCE_EDITS.replace('kind: experience', 'kind: ' + kind))).toContain(
-      'one of runbook, experience, mechanism',
-    )
-  }
-  expect(file('experience.md', EXPERIENCE_EDITS)).toContain('use experience:<topic>')
-  expect(knowledgeMap(WORK.knowledge)).toBe(
-    '### Experience\n\n- `.shift/knowledge/experience-edits.md` — Edits and test failures\n\n  - Edits',
-  )
-})
-
-test('the knowledge map shows topic summaries and separates sibling files', () => {
-  const annotated = EXPERIENCE_EDITS.replace('## Edits', '## Edits\n<!-- shift:summary Read before retrying a replacement. -->')
-  expect(
-    knowledgeMap([
-      { name: 'experience-edits.md', text: annotated },
-      { name: 'experience-other.md', text: EXPERIENCE_EDITS },
-    ]),
-  ).toContain('\n\n  - Edits\\\n    Read before retrying a replacement.\n\n- `.shift/knowledge/experience-other.md`')
-})
-
 test('the summarizer gets the hold and is told not to plan', () => {
   const text = compactInstructions({ hold: 'goal: ship the mod', dir: '/d' })
   expect(text).toContain('goal: ship the mod')
   expect(text).toContain('Do not write next steps')
   expect(text).not.toContain('working on now')
+})
+
+test('an annotation has no required fields, topic signatures, dates or size template', () => {
+  for (const text of ['TODO: inspect the next retry.', '2026-01-01', EDIT_NOTE, 'a\n'.repeat(700)]) {
+    expect(check({ ...WORK, knowledge: [{ name: '1.md', text }] })).toBeNull()
+  }
 })
 
 test('the effective limit triggers one save reminder per stretch', () => {
@@ -292,25 +261,6 @@ test('user decisions carry an explicit duration and optional task references', (
   }
 })
 
-test('procedure and experience groups support manual steps', () => {
-  const runbook = {
-    name: 'runbook-build.md',
-    text: '---\nkind: runbook\nabout: builds\n---\n# Builds\n## Check\n### Inspect\n**Steps.** Open the report.\n**Shows.** All tests passed.',
-  }
-  const experience = {
-    name: 'experience-build.md',
-    text: '---\nkind: experience\nabout: test cache\n---\n# Cache\n## Retry\n### Stale\n**Why.** Old cache.\n**Do.** Clear it.',
-  }
-  const knowledge = [...WORK.knowledge, experience, runbook]
-  expect(check({ ...WORK, knowledge })).toBeNull()
-  expect(check({ ...WORK, knowledge: [{ ...experience, text: experience.text.replace('**Why.**', '') }] })).toContain('**Why.**')
-  const map = knowledgeMap(knowledge)
-  expect(map).toStartWith('### Runbooks\n\n- `.shift/knowledge/runbook-build.md`')
-  expect(map.split('### Experience')[1]).toContain('knowledge/experience-edits.md')
-  expect(map.split('### Experience')[1]).toContain('knowledge/experience-build.md')
-  expect(knowledgeMap([])).toBe('')
-})
-
 test('line batches use the original positions and reject conflicting or mixed edits', () => {
   const text = 'a\r\nb\r\nc\r\nd'
   const first = { lines: '1-2', replacement: 'one\ntwo\nthree' }
@@ -332,8 +282,8 @@ test('line batches use the original positions and reject conflicting or mixed ed
   expect(() => editBatch(text, [first, { lines: '5', replacement: 'no' }])).toThrow('Invalid lines')
 })
 
-test('section batches retain summaries and line endings and refuse comment boundaries', () => {
-  const text = '## First\r\n<!-- shift:summary Keep this. -->\r\n\r\ntext\r\n\r\n## Last'
+test('section batches retain line endings and refuse comment boundaries', () => {
+  const text = '## First\r\n\r\ntext\r\n\r\n## Last'
   expect(
     editBatch(text, [
       { section: 'First', replacement: 'edited' },

@@ -10,9 +10,9 @@ import { checkoutGuard } from './documents/checkout.mjs'
 import { glossaryText, physical } from './documents/files.mjs'
 import { documentCall, shadowOperation } from './documents/operations.mjs'
 import { mapEntries } from './map-entries.mjs'
-import { prepareMechanism } from './mechanisms.mjs'
 import { historyAccess, missingArchive, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
+import { globalNote, skillView } from './skills.mjs'
 import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
@@ -230,6 +230,8 @@ function boardCases(dir, references) {
 }
 
 export async function archiveCall(path, raw) {
+  if (raw?.action === 'skill-view') return skillView(raw.skills, archiveCall)
+  if (raw?.action === 'global-note') return globalNote(raw.file, raw.input, raw.revision, archiveCall)
   if (raw?.action === 'usage-count') {
     const { countUsage } = await import('./usage.mjs')
     countUsage(dirname(dirname(path)), raw.label, raw.items)
@@ -284,7 +286,7 @@ export async function archiveCall(path, raw) {
     return onArchive(path, raw, store => addressOperation(path, store, raw))
   if (['map-entries', 'map-entry-prepare', 'map-entry-save'].includes(raw?.action))
     return onArchive(path, raw, store => mapEntries(path, store, raw))
-  if (raw?.action === 'annotation-index') return onArchive(path, raw, annotationIndex)
+  if (raw?.action === 'annotation-index') return onArchive(path, raw, store => annotationIndex(store, raw.graph))
   if (raw?.action === 'annotation-report') return onArchive(path, raw, store => annotationReport(path, store, raw))
   if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save') {
     return withAnnotations(path, [], async (_, sameDirectory) => {
@@ -318,6 +320,7 @@ export async function archiveCall(path, raw) {
     })
   }
   const r = request(raw)
+  if (r.action === 'search' && Array.isArray(raw.visible)) r.visible = raw.visible
   if (r.action === 'shadow-retire') {
     if (
       !Array.isArray(raw.missing) ||
@@ -343,11 +346,6 @@ export async function archiveCall(path, raw) {
   if (r.action.startsWith('draft-')) {
     privateDirectory(dirname(path), r.action === 'draft-open')
     return draftOperation(path, r)
-  }
-  if (['mechanism-confirm', 'mechanism-inspect', 'mechanism-status'].includes(r.action)) {
-    privateDirectory(dirname(path), false)
-    const inspected = prepareMechanism(path, r, raw.sources)
-    if (inspected) return inspected
   }
   // Amortize the runtime launch. Reads share one snapshot, while each
   // annotation still checks its revision inside its own writer transaction.

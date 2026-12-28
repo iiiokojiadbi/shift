@@ -81,12 +81,13 @@ export async function changedRecords(
     now[path] = entry
     const hash = entry.slice(entry.lastIndexOf('#') + 1)
     const generated = !was && path === MAP && withMap(text, '').trim() === withMap(null, '').trim()
-    if (seen !== null && was.slice(at + 1) !== hash && !generated) {
+    const advanced = knowledgePath(path) && !!was && was.split('#')[0] !== stamp && !!project.working
+    if (seen !== null && (was.slice(at + 1) !== hash || advanced) && !generated) {
       changed.push(path)
       if (by !== 'agent' && !confirmed?.(path, text, was ? was.slice(at + 1) : undefined)) {
         const old = priorOutline(was)
         const current = priorOutline(entry)
-        if (!old || !current || old.hash !== current.hash) {
+        if (advanced || !old || !current || old.hash !== current.hash) {
           const detail = old && current ? describeChange(old, current) : ''
           const status = was ? 'changed' : 'created'
           const source = await sourceOf(project, path, was.split('#')[0] ?? '', stamp)
@@ -160,7 +161,9 @@ async function recordStamps(project: Project, own: Set<string>): Promise<Seen> {
     stamped(KNOWLEDGE),
   ])
 
-  return Object.assign({}, ...parts)
+  const result: Seen = Object.assign({}, ...parts)
+  for (const path of project.working?.skillRecords() ?? []) delete result[path]
+  return result
 }
 
 async function letterProblem({ store, root }: Project): Promise<string | null> {

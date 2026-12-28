@@ -1,6 +1,6 @@
 import { GLOSSARY } from '../layout'
 import { checkGlossary } from '../records/glossary'
-import { checkBoard, checkDecisions, checkKnowledge } from '../records/validation'
+import { checkBoard, checkDecisions } from '../records/validation'
 import { workingCall } from '../records/working'
 import { hasArchive } from './archive'
 import type { Project } from './load'
@@ -13,7 +13,7 @@ export async function migrationInventory(project: Project) {
   if (view && !view.format) throw Error('Reload the matching archive runtime before migration.')
   const rows = [
     view
-      ? `Archive: ${view.format}${view.converted ? ' (converted from a legacy archive)' : ''}. Waiting letters: ${view.waiting}. Pending or unsettled shifts: ${view.pending}.`
+      ? `Archive: ${view.format}. Waiting letters: ${view.waiting}. Pending or unsettled shifts: ${view.pending}.`
       : 'No history archive yet.',
     `Records: SQLite. Documentation: ${settings.docs.sources.length ? 'Shadow Docs' : 'No sources'}.`,
   ]
@@ -27,8 +27,6 @@ export async function migrationChecks(project: Project, rows: string[]) {
 
   if (checkBoard(work.board)) return 'Review the board format in the shift_guide() introduction.'
   if (checkGlossary(work.glossary, GLOSSARY)) return `Review glossary format in glossary with shift_guide().`
-  const invalid = work.knowledge.filter(file => checkKnowledge(file)).map(file => file.name)
-  if (invalid.length) return `Review knowledge format before shifting: ${invalid.join(', ')}.`
   if (checkDecisions(work.decisions)) return `Review decisions against shift_guide().`
   if (rows.some(row => /incomplete|unreadable/i.test(row))) return 'Resolve inaccessible sources before shifting.'
   return 'Active record formats pass. Verify the letter and compare sources before shifting.'

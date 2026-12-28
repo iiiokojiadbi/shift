@@ -18,6 +18,8 @@ OMP can start a background summary well before installing it. If the active sess
 
 ## Roles and tool access
 
+The main session can see [skill annotations](knowledge.md#supplement-an-installed-skill) for an unambiguous file in both the client catalog and the active skill section. An entry in `ctx.skills` alone does not prove visibility. Shift appends new or changed rows to the input and saves the observation on that branch only when the context retains the message. Resume uses the last observation after the latest compaction or reset.
+
 At startup `ompAccess` reads the host profile and [named worker mapping](workflow.md#named-omp-workers) together. It matches `ctx.agent.name` for a standalone terminal. A mapped name selects worker context before the main loop opens. Only `worker` in `auto` enables shared edits. A native task identified by `ctx.agent.kind` stays read-only regardless of its name. The session marker preserves the restriction across branches. Each launch resolves edit permission anew.
 
 The extension keeps unrelated tools active. A fresh project offers only `shift_start` from Shift. A started one adds the applicable memory tools and `/shift-tasks`. Main sessions run in TUI mode. The host initializes native tasks as subagents even in print mode, with their own extension instance and worker permissions. The worker marker applies across the session tree. A fork inherits the restriction even when its selected path ends before the marker. Both terminal extensions preserve this marker on forks while the profile is off. Reviving a parked task discards the prompt hook result, so the filtered block travels in the request's context transform. A project move resets the observation baseline even if the session ID stays the same.

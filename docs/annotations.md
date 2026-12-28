@@ -1,53 +1,51 @@
-# Connecting places with one note
+# Annotations and their connections
 
 - Shared annotations
 - Edit a mark
 - Visibility and missing places
 - Find and review marks
-
-A [file description](document-hints.md) helps a reader choose a document. A shared mark can connect that passage with another file, a knowledge record or a glossary term.
+- Read the graph
 
 ## Shared annotations
 
-Use a mark for a connection the next reader could miss. Give the reader a question or consequence that the file alone leaves out. If reading the file already explains the point, skip the mark. Use one ID per question. Three to five places often suffice. During preparation Shift can suggest one visible mark that shares a place or caption. Keep separate questions even on the same line. A missing file keeps its place and ID. A restricted place hides its entire mark and leaves independent marks visible. Extend the existing mark when that reason stays the same. A caption can say what to notice or compare from any of its places. Omit paths already visible on the map. Give a note without places enough context to stand alone. Two marks can overlap without merging. Keep separate IDs when the reasons to open a passage differ. File descriptions, pins, knowledge links and source bindings continue to work independently.
+An annotation has one ID, one Markdown body and one main row in the [map](map.md). Use it for an observation, a private TODO, a bookmark or a long explanation. Supply text, at least one place, or both. Keep independent thoughts separate even if they concern the same line. Combine places when they help answer one question. A procedure belongs in a [skill](knowledge.md#supplement-an-installed-skill).
 
-For example, a check can be skipped when a setting is absent. The manual, the release procedure and the code each explain part of the decision. Connect them under the same question. The following names are illustrative. Read each place first.
+Shadow Docs supplies navigation. Shadow Code checks selected evidence. Both use the same connections. The map shows a short lead and a review marker when needed. Open the ID for details. A referenced document keeps its own description and outline.
+
+For example, preview this annotation.
 
 ```text
-shift_record(action="prepare", annotation="new", places=[{name:"runbook:release",section:"Release → Checks"},{path:"docs/setup.md",lines:"8-9"},{path:"src/check.ts",symbol:"shouldSkip"}], replacement="Did the suite run? Check the setting and the test report before publishing.")
+shift_record(action="prepare", annotation="new",
+  replacement="A passing suite may skip the browser tests. Check the report.",
+  places=[
+    {path:"docs/development.md",routeOnly:true,note:"How to enable browser checks"},
+    {path:"tests/browser.ts",symbol:"shouldSkip",focus:true,note:"When the suite is skipped"}
+  ])
 ```
 
-Repeat the same fields with `action="annotate"` and the returned `revision`. Use `shift_read(annotation="#42")` with the ID from the save receipt.
+Read the preview. After checking the sources, repeat the same fields with `action="annotate"` and the returned `n-` revision. If the reply was lost, retry that exact save. A new preview authorizes an independent annotation even when its text matches. A retry after an intervening change or deletion reports a conflict.
 
 ## Edit a mark
 
-Use the returned ID in place of `#42`. Only main edits shared marks. Include the final caption in `replacement` at preparation and repeat the exact edits with the returned revision. A caption change keeps the previous evidence for retained places. Independent preparations can be saved in any order. Each has a unique revision and receives its ID at the first successful save. Two preparations with identical text and places still create two marks. A preview can abbreviate a selected passage. Check the full source for context. A stale edit requires another preview.
+- Read `shift_read(annotation="#42")` for the full text, numbered places and current revision. Use `shift_read(name="#42", numbered=true)` for [line edits and draft recovery](record-edits.md). Use `section` to read a heading and its children.
+- To add places use `annotation="#42"` and `places`. To detach, include the current `r-` revision and `detach:[2]` at preparation. To replace a place, detach and add in the same preparation. Repeat with the preview revision to save. Omitted text and retained places stay in place.
+- To remove a note use `shift_record(action="delete",annotation="#42",revision="r-a")` with the actual revision. Deleting one annotation leaves other notes at the same place intact. IDs are never reused.
+- Main manages places and [evidence](source-checks.md). Verified editors can create a text-only annotation and improve existing shared text. Other helpers report findings to main. A change notice attributes an edit only when Shift can verify the observed transition.
 
-- To make a standalone note, supply a short `replacement` with no places. A connection between places can stand alone when the reason is clear from their titles. Each mark has one common line of up to 1,000 characters.
-- To extend a mark, prepare with its ID and just the additional places. Use a project-relative `path`, a knowledge `name` such as `runbook:release`, or `name:"glossary"`. Choose the entire file or one [source selection](source-checks.md#check-knowledge-against-project-sources). Example additions are `{path:"src/check.ts",symbol:"shouldSkip"}` and `{name:"runbook:release",section:"Release → Checks"}`. A section is a full heading path. Use lines for a passage without a real heading. A whole binary file can be marked by its bytes without interpreting its contents.
-- To change the question, supply `replacement`. Omitting it keeps the text. An empty string clears the text when at least one place remains.
-- To remove the second place, prepare with `detach=[2]` and the current revision from reading the mark. To replace or recheck it, include its new selection in `places` in the same call. Check the detached and added places. Save using the preview revision. Numbers refer to the order in the current mark, even when lines moved. Changing the text or adding a place leaves the other baselines alone.
-- To remove a whole mark, use `shift_record(action="delete", annotation="#42", revision="n-…")` with its current read revision. Removed IDs stay retired.
-
-To connect a document and a term, use `places=[{path:"docs/setup.md",section:"Setup → Retry"},{name:"glossary",section:"Glossary → Retry"}]`. Use the actual full heading path, or omit the top heading if the glossary has none. Give just `{name:"glossary"}` for the whole glossary. A change to the term can put the mark under review. A restricted place hides the entire mark.
+A place can refer to a whole file or use `lines`, `section`, `symbol` or a JSON `pointer`. Use `name:"glossary"` for the glossary. Give an exact heading path in `claim` to scope the evidence to one part of the annotation. Without it the whole note is the claim. Use `routeOnly:true` for a reading suggestion. Changing a label or navigating to a file never verifies a claim. Choose up to three precise starting points per claim with `focus:true`. Keep a sixth place when omitting it could hide an important change.
 
 ## Visibility and missing places
 
-The map lists a common ID with its places. Use `shift_read(annotation="annotations")` for the visible list and `shift_read(annotation="#42")` to see individual states. Reading the whole file shows all its visible IDs. Reading a section shows marks on the whole file and marks whose current ranges overlap that section. If Shift loses a range, the mark stays available for review on the file and the map. When another place on the same mark changes, matching sections still show the ID with `review`. Numbered reads keep the original lines.
-
-A missing place remains attached even if it was the last one. Readable, unchanged evidence can match again when it returns. After restore to a different working tree, verify each place again. A change calls for checking the relationship. Other matching places can still contain outdated advice. If any place is outside the shared access rules, Shift withholds the common note as well.
+A reader must have access to every place. One restricted place hides the entire note, including its title, counts and reverse links. A missing file keeps its connection. Check the branch and restore the source or choose the intended replacement. A unique move can retain identity. Ambiguous matches require inspection. A source match only reports the saved evidence. It cannot establish that the conclusion is true.
 
 ## Find and review marks
 
-Each reader gets a notice when a mark is added, edited or becomes unavailable. Moving an unchanged passage is silent, even if another place still needs review. Editing the mark while a place is broken keeps the warning and its location. When the last problem clears without editing the mark, Shift reports the recovery separately. A mark with a restricted place stays hidden.
+Use `shift_read(annotation="annotations")` for the index or `shift_read(annotation="at",path="src/check.ts")` for one file. Use `name="glossary"` instead of a path for terms. Ordinary reads can point to nearby notes. Numbered reads leave the text ready for editing.
 
-To **find a mark again**, choose by place or by state. These queries leave the map history alone, even when the map was already read in full.
+For pending notes, call `shift_read(annotation="review")`. Follow the supplied `after` cursor. The CLI equivalents are `sft annotations PATH`, `sft annotations --glossary` and `sft annotations --review`. Check the reason for each warning. Recheck evidence by [binding the claim](source-checks.md#bind-and-recheck-a-claim) after inspecting it. Repair a broken route independently.
 
-- `shift_read(annotation="at", path="src/check.ts")` finds marks attached to that exact file, including lost selections. This query and `sft annotations` also accept a leading `./`. A mention in the caption does not count. A matching line here can still have a problem at another place.
-- `shift_read(annotation="at", name="experience:build")` or `sft annotations experience:build` lists marks on a knowledge record.
-- `shift_read(annotation="at", name="glossary")` or `sft annotations --glossary` lists marks for the active glossary, including individual terms.
-- `shift_read(annotation="review")` selects marks with any place outside `match` or `moved`. Shift preparation lists pending IDs when they fit. Go straight to a known ID for the revision and numbered places. Neither query confirms a claim.
-- These lists show up to ten rows in numeric ID order within a text budget. An oversized row points to the full mark. Follow the returned call, for example `shift_read(annotation="at", path="src/check.ts", after="#19")` or `shift_read(annotation="review", after="#19")`. Results start strictly after that number, even if the mark was deleted. This is a live list. Start again to catch earlier IDs that entered review while you were working.
-- In the CLI use `sft annotations src/check.ts` or `sft annotations --review --after 19`. JSON includes the visible total, review count, items and the last displayed ID as `next` when more remain. Use `sft sources` separately for claims with explicit source bindings.
+## Read the graph
 
-After a rejected edit, reread the mark and locate the intended place by its path and selector before preparing another detach. Place numbers can change. If the storage process never started, check the runtime. If a creation reply is lost, repeat the same `annotate` call with the same revision. A completed creation returns its original receipt without refreshing evidence or creating another mark. This works while the mark is unchanged in the same working tree and access and settings still match. A later edit or deletion invalidates the retry. Shift retains an operation fingerprint, ID and initial revision even after deletion to prevent an old save from recreating the mark. The receipt contains no caption or source text. If the revision is lost or a retry fails, check by ID or place before preparing another creation. List all marks for a text-only note. For an uncertain edit or deletion, check the mark by ID first.
+Use `shift_read(annotation="graph",name="#42")` for outgoing connections. Supply `path` or a returned place ID in `source` for reverse lookup. Omit filters for the visible graph. In the CLI use `sft annotations --graph '#42'` or `sft annotations --graph src/check.ts`. Quote IDs in a shell.
+
+The result contains nodes and edges without article bodies. Node IDs identify annotations and selected places within their scope. Each edge has its own ID, a source, a target and a role in verification. Several claims can share one target and keep separate evidence. Map order, display labels and short heading addresses play no part in identity.

@@ -152,7 +152,7 @@ test('session targets follow visible file numbers without publishing hidden head
     'folded.md': { stamp: '1', addressVersion: [7, 1] },
   })
   expect(Object.values(targets)).toEqual([{ path: 'docs/run.md', label: 'run.md', address: '8' }])
-  expect(mapLinks(text, {}, {}, targets).filter(row => row.path)).toHaveLength(1)
+  expect(mapLinks(text, {}, targets).filter(row => row.path)).toHaveLength(1)
 })
 
 test('session pins link to the source passage without issuing a heading address', () => {
@@ -172,7 +172,7 @@ test('session pins link to the source passage without issuing a heading address'
       hints: { description: '', sections: [], pins: [{ section: 'Essential', text: 'Quote', virtual: true }] },
     },
   })
-  expect(mapLinks(text, {}, {}, targets)[2]).toMatchObject({ section: 'Essential', path: 'docs/rules.md' })
+  expect(mapLinks(text, {}, targets)[2]).toMatchObject({ section: 'Essential', path: 'docs/rules.md' })
   expect(targets[2]?.address).toBeUndefined()
 })
 
@@ -190,7 +190,7 @@ test('a public quote opens only a unique section that actually contains it', () 
     const plan = fitDocuments({ full: '', items: [item], limit: 1024 }, text => text.length)
     const text = ['<!-- shift:docs — Shadow Docs -->', plan.text, '<!-- /shift:docs -->'].join('\n')
     const targets = sessionTargets(text, { [path]: { stamp: '1', shape } })
-    const quote = mapLinks(text, {}, {}, targets).find(row => row.line.startsWith('- From '))
+    const quote = mapLinks(text, {}, targets).find(row => row.line.startsWith('- From '))
     expect(quote?.path).toBe(path)
     expect(quote?.section).toBe(expected)
     if (quote?.section) {
@@ -518,9 +518,8 @@ test('verified ranges keep a visible target when the last line is trimmed from a
 test('knowledge first leaves later document addresses clickable and manual paths as plain labels', async () => {
   const text = [
     '<!-- shift:docs — Shadow Docs -->',
-    '## Knowledge',
-    '- 2 `runbook:example`',
-    '  - a Topic',
+    '## Annotations',
+    '- #2 Example',
     '## Documents with descriptions',
     '- 1 `first.md` — Guide',
     '### Manual entries',
@@ -535,10 +534,9 @@ test('knowledge first leaves later document addresses clickable and manual paths
     'docs/first.md': { stamp: '1', addressVersion: [1, 1] },
     'docs/last.txt': { stamp: '2', addressVersion: [3, 1] },
   })
-  const links = mapLinks(text, {}, {}, targets).filter(row => row.path)
+  const links = mapLinks(text, {}, targets).filter(row => row.path)
   expect(links.map(row => [row.address, row.path])).toEqual([
-    ['2', '.shift/knowledge/runbook-example.md'],
-    ['2a', '.shift/knowledge/runbook-example.md'],
+    [undefined, '.shift/annotations/2.md'],
     ['1', 'docs/first.md'],
     ['3', 'docs/last.txt'],
   ])

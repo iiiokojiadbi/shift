@@ -1,94 +1,104 @@
-// A mark has an identity independent of every place it refers to. Reads
-// locate places against their own baselines, never against another mark.
+// One Markdown record owns its connections. The index, reverse lookup and
+// notices read the very same bindings used for evidence checks.
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { agentName, GLOSSARY } from './documents/anchors.mjs'
-import { checkSettings, contents, glossaryText, physical } from './documents/files.mjs'
-import { contentID } from './records.mjs'
-import { compare, measurements, selector } from './sources.mjs'
-
-const key = 'meta:annotations'
-const creations = 'meta:annotation-creations'
+import { GLOSSARY } from './documents/anchors.mjs'
+import { checkSettings } from './documents/files.mjs'
+import { contentID, writeMarkdown } from './records.mjs'
+import { bindingKey, bindings, identify, measurements, noteFile, noteId, selectedBytes, selector, sourceReport } from './sources.mjs'
 
 const conflict = 'Annotation or evidence changed.'
 const rejected = () => Object.assign(Error(conflict), { code: 'ANNOTATION_CONFLICT' })
-const records = store => store?.proof(key) ?? { sequence: 0, rows: [] }
 const digest = value => contentID(JSON.stringify(value))
 const tree = db => realpathSync(dirname(dirname(db)))
+const isNote = id => /^#[1-9]\d*$/.test(id)
+const ownerRows = (store, id) => bindings(store).filter(row => row.path === noteFile(id))
 
-export function annotationIndex(store) {
-  return records(store).rows.map(({ id, revision, places }) => ({ id, revision, paths: places.map(item => item.target.path) }))
-}
-
-function snapshot(db, store) {
-  const files = new Map()
-  return (path, whole = false) => {
-    const cacheKey = JSON.stringify([path, whole])
-    if (!files.has(cacheKey)) {
-      let text = null
-      try {
-        if (path === GLOSSARY || path.startsWith('.shift/knowledge/')) {
-          const internal = store?.working.get(agentName(path.slice(7)))
-          if (internal) text = whole ? contentID(internal.text) : internal.text
-        } else if (whole) {
-          const file = physical(tree(db), path, false)
-          if (file) text = contents(file, undefined, true)
-        } else text = glossaryText(db, path)
-      } catch {
-        // Preserve unresolved selectors even when a file becomes unreadable.
-      }
-      files.set(cacheKey, text)
-    }
-    return files.get(cacheKey)
+export function annotationIndex(store, query) {
+  if (!store) return []
+  const groups = new Map()
+  for (const row of bindings(store)) {
+    const id = noteId(row.path)
+    if (!id) continue
+    if (!groups.has(id)) groups.set(id, [])
+    groups.get(id).push(row)
   }
+  const entries = []
+  for (const id of store.working.keys()) {
+    if (!isNote(id) || (query?.annotation && query.annotation !== id)) continue
+    const rows = groups.get(id) ?? []
+    if (query?.place && !rows.some(row => row.keys.some(key => key.placeId === query.place))) continue
+    const paths = [...new Set(rows.flatMap(row => row.sources.map(s => s.path)))]
+    if (query?.path && !paths.includes(query.path)) continue
+    // A graph read fences the complete set of places without opening the article.
+    const revision = query
+      ? digest([String(store.proof('sequence:working')), rows.map(row => [row.id, row.revision])])
+      : store.working.get(id).revision
+    entries.push({ id, revision, paths })
+  }
+  return entries
 }
-
-const wholeFile = target => Object.keys(target).length === 1
 
 export function annotationReport(db, store, request) {
-  checkSettings(tree(db), request.settings, conflict)
-  const read = snapshot(db, store, request)
-  const measure = measurements()
-  const root = contentID(tree(db))
-  const selected = new Map(request.selected.map(item => [item.id, item.revision]))
-  const result = []
-  for (const { id, revision, text, places } of records(store).rows) {
-    if (!selected.has(id)) continue
-    if (selected.get(id) !== revision) throw Error(conflict)
-    result.push({
-      id,
-      revision,
-      text,
-      places: places.map(({ target, proof, origin }) => ({
-        ...target,
-        ...(root === origin ? compare(measure, read(target.path, wholeFile(target)), target, proof) : { state: 'unverified' }),
-      })),
-    })
+  const chosen = new Map(request.selected.map(item => [item.id, item.revision]))
+  if (request.graph) {
+    const revisions = new Map(annotationIndex(store, request.graph).map(row => [row.id, row.revision]))
+    for (const [id, revision] of chosen) if (!revisions.has(id) || revisions.get(id) !== revision) throw Error(conflict)
   }
-  if (result.length !== selected.size) throw Error(conflict)
+  const rows = bindings(store).filter(row => chosen.has(noteId(row.path)))
+  const reports = sourceReport(db, store, {
+    settings: request.settings,
+    skills: request.skills,
+    selected: rows.map(row => ({ id: row.id, revision: row.revision, internal: noteId(row.path) })),
+  })
+  const places = new Map()
+  for (const row of reports) {
+    const id = noteId(row.path)
+    if (!places.has(id)) places.set(id, [])
+    for (const source of row.sources) {
+      places.get(id).push({ ...source, claim: row.section, check: row.state, ownerState: row.owner.state, reason: row.reason })
+    }
+  }
+  const result = []
+  for (const [id, revision] of chosen) {
+    if (!isNote(id)) throw Error(conflict)
+    if (request.graph) {
+      result.push({ id, places: places.get(id) ?? [] })
+      continue
+    }
+    const record = store?.working.get(id)
+    if (!record || record.revision !== revision) throw Error(conflict)
+    result.push({ id, ...record, places: places.get(id) ?? [] })
+  }
   return result
 }
 
-// A retry identifies one prepared creation, even if the evidence later
-// changed. An edit or deletion retires the receipt without reusing its ID.
 function creationReceipt(store, operation) {
-  const receipt = store?.proof(creations)?.[operation]
+  const receipt = store?.proof('creation:' + operation)
   if (!receipt) return
-  const row = records(store).rows.find(item => item.id === receipt.id)
-  if (!row || row.revision !== receipt.revision)
+  if (store.working.get(receipt.id)?.revision !== receipt.revision)
     throw Object.assign(Error('This creation already succeeded. The mark was edited or removed.'), { code: 'ANNOTATION_REJECTED' })
-  return { id: row.id, revision: row.revision, places: row.places.length }
+  return receipt
 }
 
-// Only additions or explicitly reselected places receive a fresh proof.
-// A change to the common text must never certify other, possibly lost places.
+function selection(input) {
+  const { claim = '', note, routeOnly, focus, ...where } = input
+  if (typeof claim !== 'string' || (claim && (!claim.trim() || /\p{Cc}/u.test(claim)))) throw Error('Choose an exact annotation heading.')
+  if (note !== undefined && (typeof note !== 'string' || !note.trim() || note.length > 500 || /\p{Cc}/u.test(note)))
+    throw Error('Choose a short one-line note.')
+  if (routeOnly !== undefined && typeof routeOnly !== 'boolean') throw Error('Expected a boolean for routeOnly.')
+  selector({ ...where, path: where.path === GLOSSARY ? 'glossary.md' : where.path, ...(focus !== undefined && { focus }) })
+  return { claim, target: { ...where, note, routeOnly, focus } }
+}
+
+const at = ({ path, lines, section, symbol, pointer }) => [path, lines, section, symbol, pointer]
 export function prepareAnnotation(db, store, request) {
   const root = tree(db)
   checkSettings(root, request.settings, rejected())
-  const { rows } = records(store)
   const { id, previous, places, detach, replacement, remove } = request
   const create = id === 'new'
+  if (!Array.isArray(places) || !Array.isArray(detach) || (!create && !isNote(id))) throw rejected()
   const origin = contentID(root)
   let nonce, operation
   if (create) {
@@ -97,73 +107,110 @@ export function prepareAnnotation(db, store, request) {
     else {
       nonce = /^n-([0-9a-f-]{36}):[0-9a-f]{64}$/.exec(request.revision)?.[1]
       if (!nonce) throw rejected()
-      operation = digest([origin, request.settings, request.revision, replacement ?? '', places, detach])
+      operation = digest([request.settings, request.revision, replacement ?? '', places, detach, request.origin])
       const receipt = creationReceipt(store, operation)
       if (receipt) return { receipt }
     }
   }
-  const old = rows.find(row => row.id === id)
+  const old = create ? undefined : store?.working.get(id)
   if (!create && (!old || old.revision !== previous)) throw rejected()
   const text = replacement ?? old?.text ?? ''
-  if (typeof text !== 'string' || /[\p{Cc}]/u.test(text) || text.length > 1000) throw Error('Write one line of at most 1000 characters.')
-  const before = old?.places ?? []
-  if (!Array.isArray(places) || !Array.isArray(detach) || detach.some(n => !Number.isSafeInteger(n) || n < 1 || n > before.length))
+  if (typeof text !== 'string' || text.includes('\0') || !text.isWellFormed()) throw Error('Expected Markdown text.')
+  const prior = create ? [] : ownerRows(store, id)
+  const count = prior.reduce((n, row) => n + row.sources.length, 0)
+  if (new Set(detach).size !== detach.length || detach.some(n => !Number.isSafeInteger(n) || n < 1 || n > count))
     throw Error('Use the one-based place numbers from this annotation.')
-  const next = before.filter((_, i) => !detach.includes(i + 1))
-  const read = snapshot(db, store, request)
+  const groups = new Map()
+  const detached = []
+  let index = 0
+  for (const row of prior) {
+    const kept = []
+    for (const [i, target] of row.sources.entries()) {
+      const item = { target, key: row.keys[i], proof: row.proof.targets[i] }
+      if (detach.includes(++index)) detached.push({ ...item, claim: row.section })
+      else kept.push(item)
+    }
+    if (kept.length) groups.set(row.section, { kept, prior: row })
+  }
+  const added = [],
+    evidence = []
   const measure = measurements()
-  const evidence = []
-  const added = []
-  for (const target of places) {
-    const { path } = target
-    const knowledge = /^\.shift\/knowledge\/[^/\\]+\.md$/.test(path)
-    selector(knowledge || path === GLOSSARY ? { ...target, path: path === GLOSSARY ? 'glossary.md' : path.slice(7) } : target)
-    const whole = wholeFile(target)
-    const source = read(path, whole)
+  for (const input of places) {
+    const { claim, target } = selection(input)
+    if (!groups.has(claim)) groups.set(claim, { kept: [] })
+    const group = groups.get(claim)
+    if (group.kept.some(item => digest(at(item.target)) === digest(at(target))))
+      throw Error('Place already selected. To recheck or replace it, detach its number in the same edit.')
+    const source = selectedBytes(db, store, target, request.skills)
     if (source == null) throw Error('Missing, linked or unreadable place.')
     let excerpt
     const proof = measure(source, target, undefined, value => {
       excerpt = value
     })
-    // A former line number may now identify another place. Never use it
-    // as identity. Only an explicit, previewed detach can replace a place.
-    if (next.some(item => digest(item.target) === digest(target)))
-      throw Error('Place already selected. To recheck or replace it, detach its number in the same edit.')
-    next.push({ target, origin, proof })
-    evidence.push([path, contentID(source), whole])
-    added.push({ ...target, currentLines: proof.lines, excerpt: excerpt?.slice(0, 2000), truncated: excerpt?.length > 2000 || undefined })
+    if (!group.prior) group.owner = measure(text, claim ? { path: 'annotation.md', section: claim } : { path: 'annotation.md' })
+    const matched = detached.filter(
+      old =>
+        old.claim === claim &&
+        old.target.path === target.path &&
+        (target.lines
+          ? old.target.lines && measure(source, old.target, old.proof).lines === proof.lines
+          : digest(at(old.target)) === digest(at(target))),
+    )
+    const same = matched.length === 1 ? matched[0] : undefined
+    if (same) detached.splice(detached.indexOf(same), 1)
+    group.kept.push({ target, proof, key: same?.key, added: true })
+    if (group.kept.filter(p => p.target.focus).length > 3) throw Error('Choose at most three starting points per claim.')
+    evidence.push([target, contentID(source)])
+    added.push({ ...input, currentLines: proof.lines, excerpt: excerpt?.slice(0, 2000), truncated: excerpt?.length > 2000 || undefined })
   }
+  const next = [...groups].flatMap(([claim, g]) => g.kept.map(p => ({ ...p.target, ...(claim && { claim }) })))
   if (!remove && !text.trim() && !next.length) throw Error('Supply text or at least one place. Use delete to remove a mark.')
-  const proof = digest([origin, request.settings, nonce ?? id, previous, text, next, detach, evidence])
+  const proof = digest([origin, request.settings, nonce ?? id, previous, text, next, detach, evidence, request.origin, request.skill])
   const revision = create ? 'n-' + nonce + ':' + proof : 'n-' + proof
-  const preview = { id, text, detached: detach.map(n => before[n - 1].target), places: next.map(item => item.target), added, revision }
+  const preview = { id, text, detached: detach, places: next, added, revision }
   function publish(writer) {
-    const latest = records(writer)
-    const current = latest.rows.find(row => row.id === id)
+    if (create) {
+      const saved = creationReceipt(writer, operation)
+      if (saved) return saved
+    }
     checkSettings(root, request.settings, rejected())
-    if (!create && (!current || current.revision !== previous)) throw rejected()
-    if (create) {
-      // Another writer may have committed this same request since the read.
-      const receipt = creationReceipt(writer, operation)
-      if (receipt) return receipt
+    if (!create && writer.working.get(id)?.revision !== previous) throw rejected()
+    if (request.revision !== (remove ? previous : revision)) throw rejected()
+    for (const [target, signature] of evidence) {
+      const value = selectedBytes(db, writer, target, request.skills)
+      if (value == null || contentID(value) !== signature) throw rejected()
     }
-    if (remove ? create || request.revision !== previous : request.revision !== revision) throw rejected()
-    const reread = snapshot(db, writer, request)
-    for (const [path, signature, whole] of evidence) {
-      const source = reread(path, whole)
-      if (source == null || contentID(source) !== signature) throw rejected()
+    const number = create ? '#' + writer.next('annotation') : id
+    for (const row of prior) writer.bindings.delete(row.id)
+    if (remove) {
+      writer.next('working')
+      writer.working.delete(number)
+      return { id: number, removed: true }
     }
-    const number = create ? '#' + (latest.sequence + 1) : id
-    const updated = { id: number, text: text.trim(), places: next, revision: 'n-' + randomUUID() }
-    const remaining = latest.rows.filter(row => row.id !== id)
-    if (!remove) remaining.push(updated)
-    writer.setProof(key, { sequence: latest.sequence + Number(create), rows: remaining })
-    if (create) {
-      const saved = writer.proof(creations) ?? {}
-      saved[operation] = { id: number, revision: updated.revision }
-      writer.setProof(creations, saved)
+    const path = noteFile(number)
+    for (const [section, group] of groups) {
+      const before = group.prior
+      const rowId = bindingKey(path, section)
+      const sources = group.kept.map(item => item.target)
+      const keys = group.kept.map(item => identify(item.target, item.proof, item.key))
+      const targets = group.kept.map(item => item.proof)
+      writer.bindings.set(rowId, {
+        id: rowId,
+        path,
+        section,
+        sources,
+        keys,
+        revision: before && before.keys.length === keys.length && group.kept.every(x => !x.added) ? before.revision : randomUUID(),
+        reason: before?.reason ?? '',
+        tree: before?.tree ?? origin,
+        at: before?.at ?? new Date().toISOString(),
+        proof: { owner: before?.proof.owner ?? group.owner, targets },
+      })
     }
-    return remove ? { id, removed: true } : { id: number, revision: updated.revision, places: next.length }
+    const current = writeMarkdown(writer, number, text, request.origin, old)
+    const receipt = { id: number, revision: current.revision, places: next.length }
+    if (create) writer.setProof('creation:' + operation, receipt)
+    return receipt
   }
   return { preview, publish }
 }

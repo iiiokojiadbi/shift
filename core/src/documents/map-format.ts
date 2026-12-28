@@ -1,15 +1,8 @@
-import { DIR, MOD } from '../layout'
+import { MOD } from '../layout'
 import { lineOutside, type MappedSection, mapSectionRows, type Pin } from '../markdown'
 import { dirname } from '../paths'
 import { type DocsSettings } from '../project/settings'
-import { knowledgeFile } from '../records/names'
 import { workerAccess } from './access'
-
-export function mapEntryPath(label: string | undefined, knowledge: boolean) {
-  if (!knowledge || !label || label.includes('/')) return label
-  const file = knowledgeFile(label)
-  return file ? `${DIR}/${file}` : label
-}
 
 // Filter an existing map too: it can predate a change of settings or an
 // upgrade. Keep the owner's introduction intact, drop the entire private
@@ -21,26 +14,23 @@ export async function workerMap(text: string, allowed: ReturnType<typeof workerA
   let hidden = false,
     always = false
   const kept = lines.slice(0, start + 1)
-  // Drop empty folder headings and knowledge groups left by hidden records.
-  let knowledgeStart = -1
+  // Drop empty folder headings left by hidden records.
   let groupStart = -1
   for (const line of lines.slice(start + 1, end)) {
     if (line.startsWith('## ')) always = line.trimEnd() === '## Always'
     if (always) continue
     if (line.trim() && !line.startsWith(' ')) {
-      const key = mapEntryPath(/^- `([^`]+)`/.exec(line)?.[1], knowledgeStart >= 0)
+      const key = /^- `([^`]+)`/.exec(line)?.[1]
       hidden = !!key && !(await allowed(key))
-      if (line.startsWith('### ') || line.trimEnd() === '## Knowledge' || line === 'Nothing to list:') {
+      if (line.startsWith('### ') || line === 'Nothing to list:') {
         if (groupStart >= 0) kept.length = groupStart
         groupStart = line.startsWith('### ') ? kept.length : -1
-        if (line.trimEnd() === '## Knowledge') knowledgeStart = kept.length
       }
       if (key && !hidden) groupStart = -1
     }
     if (!hidden) kept.push(line)
   }
   if (groupStart >= 0) kept.length = groupStart
-  if (knowledgeStart >= 0 && !kept.slice(knowledgeStart).some(line => line.startsWith('- `'))) kept.length = knowledgeStart
   return [...kept, ...lines.slice(end)].join('\n')
 }
 
@@ -57,15 +47,9 @@ function documentHeader(doc: Doc) {
 }
 
 // Each active entry keeps its sections regardless of the size of its siblings.
-export function renderMap(
-  docs: readonly Doc[],
-  settings: DocsSettings,
-  _missing: readonly string[],
-  knowledge = '',
-  scope?: string,
-): string {
+export function renderMap(docs: readonly Doc[], settings: DocsSettings, _missing: readonly string[], scope?: string): string {
   const start = MAP_START
-  const end = [...(knowledge ? ['', '## Knowledge', '', knowledge] : []), '', MAP_END]
+  const end = ['', MAP_END]
   if (!settings.sources.length) return [start, ...end].join('\n')
   if (docs.length === 0) return [start, '', '## Documents', '', scope ?? 'none:', ...end].join('\n')
   const folders = new Map<string, Doc[]>()
@@ -146,7 +130,6 @@ export function mapParts(text: string) {
   const other: string[] = []
   let key: string | undefined
   let folder = ''
-  let knowledge = false
   for (const line of lines.slice(start + 1, end)) {
     if (!line.trim()) {
       if (key) entries.set(key, `${entries.get(key)}\n`)
@@ -156,10 +139,9 @@ export function mapParts(text: string) {
       if (line.startsWith('### ')) folder = line.endsWith('/') && line !== '### ./' ? line.slice(4) : ''
       const match = /^- (?:([0-9]+) )?`([^`]+)`/.exec(line)
       if (line.startsWith('## ')) {
-        knowledge = line.trimEnd() === '## Knowledge'
         folder = ''
       }
-      key = mapEntryPath(match?.[2], knowledge)
+      key = match?.[2]
       if (key && match?.[1] && !key.includes('/')) key = folder + key
     }
     if (!key) {

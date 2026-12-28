@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, rename, rm, utimes } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { formatSkillsForPrompt } from '@earendil-works/pi-coding-agent'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { writeFixture } from '../../../core/test/project-fixture'
 import shift from '../index'
@@ -272,7 +273,7 @@ test('pi saves its prepared sections when the user registers the project', async
   const root = await project({
     '.shift/board': '## Goal\n\nFixture goal\n\n## Current focus\n\nnone\n',
     '.shift/decisions': '# Pi owner fixture',
-    '.shift/knowledge/experience-fixture.md': '# File\n\n## Wanted\nExact response.  \n\n## Omitted\nDo not include.\n',
+    '.shift/annotations/1.md': '# File\n\n## Wanted\nExact response.  \n\n## Omitted\nDo not include.\n',
   })
   const pi = load(root)
   await pi.on('session_start')
@@ -282,7 +283,7 @@ test('pi saves its prepared sections when the user registers the project', async
     text: 'Owner input',
   })
   await pi.on('before_agent_start', event())
-  const args = { name: 'experience:fixture', section: 'Wanted' }
+  const args = { name: '#1', section: 'Wanted' }
   expect(await pi.call('shift_read', args)).toContain('## Wanted\nExact response.')
   const batch = { ...args, numbered: false, reads: [args, { ...args, section: 'Omitted' }], i: 'read fixture' }
   const selections = await pi.call('shift_read', batch)
@@ -314,7 +315,7 @@ test('pi saves its prepared sections when the user registers the project', async
       role: 'main',
       session: 's1',
       source: 'shift-read',
-      path: '.shift/knowledge/experience-fixture.md',
+      path: '.shift/annotations/1.md',
       heading: 'Wanted',
     },
   ])
@@ -664,7 +665,7 @@ test('a queued shift command keeps its waiting letter until pi records the match
   expect(snapshot()?.continuation).not.toContain('Owner words after the letter.')
 })
 
-test.each(['current', 'upgrade'])('branch checkpoints preserve the map and changes across resume (%s)', async scenario => {
+test('branch checkpoints preserve the map and changes across resume', async () => {
   const path = 'docs/api.md'
   const body = '---\ndescription: API guide\n---\n# API\n## Slots\none\n## Stable\ntwo\n'
   const root = await project({ [path]: body, '.shift/settings.toml': 'schema_version = 4\n[docs]\nsources = ["docs"]\n' })
@@ -694,13 +695,6 @@ test.each(['current', 'upgrade'])('branch checkpoints preserve the map and chang
   await writeFixture(join(root, path), content)
   expect(JSON.stringify((await writer.on('tool_result', { ...call, content: [] })) ?? '')).not.toContain('(changed)')
   expect((await run(writer)).message).not.toContain('Slots (changed)')
-  if (scenario === 'upgrade') {
-    const entry = reader.saved.find(row => (row as { customType: string }).customType === 'shift:map-file') as {
-      data: { version: number; doctrine: string }
-    }
-    entry.data.version = 9
-    entry.data.doctrine = 'Old reminder instructions'
-  }
   const resumed = load(root, 200_000, () => [...reader.saved, ...resumed.saved])
   await resumed.on('session_start')
   const after = await run(resumed)
@@ -1334,25 +1328,22 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
   const entry = previous.find(row => (row as { customType: string }).customType === 'shift:map-file') as {
     data: { version?: number; doctrine: string }
   }
-  delete entry.data.version
+  entry.data.version = 11
+  const checkpoint = previous.findLast(row => (row as { customType: string }).customType === 'shift:map') as {
+    data: { mapNotes: string[] }
+  }
+  checkpoint.data.mapNotes = ['Queued document change.']
   entry.data.doctrine = 'At the final hint shift now. Use after="continue".'
   const upgrade = load(root, 0, () => previous)
   await upgrade.on('session_start')
-  const nextBlock = (await prepare(upgrade)).systemPromptOptions.sections
+  const upgraded = await prepare(upgrade)
+  const nextBlock = upgraded.systemPromptOptions.sections
+  expect(upgraded.note).toContain('Queued document change.')
+  await upgrade.on('context_with_system', { messages: [] })
+  expect((await prepare(upgrade)).note).not.toContain('Queued document change.')
   expect(nextBlock).toMatchObject({ shift: expect.stringContaining('Shift Full + Exp.') })
   expect(JSON.stringify(nextBlock)).not.toContain('At the final hint shift now')
   expect(nextBlock).toMatchObject({ shift: expect.stringContaining('after="continue"') })
-  const legacy = structuredClone(pi.saved)
-  const snapshot = legacy.find(row => (row as { customType: string }).customType === 'shift:map-file') as {
-    data: { map?: { name?: string }; others: { name?: string }[] }
-  }
-  for (const file of snapshot.data.others) delete file.name
-  if (snapshot.data.map) delete snapshot.data.map.name
-  const old = load(root, 0, () => legacy)
-  await old.on('session_start')
-  const restored = await prepare(old)
-  expect(restored.systemPromptOptions.contextFiles).toContainEqual({ path: '.shift/glossary', content: 'First term' })
-  expect(JSON.stringify(restored.systemPromptOptions.sections)).not.toContain('First term')
   for (const path of ['.shift/decisions', '.shift/glossary', 'details.md']) await writeFixture(join(root, path), 'Updated text')
   const resumed = load(root, 0, () => pi.saved)
   await resumed.on('session_start')
@@ -1425,4 +1416,120 @@ test('pi uses the active session settings for model overrides, disabling and the
   await expect(pi.call('shift', { review: 'no_changes_needed', after: 'wait' })).rejects.toThrow('keeps its last 30K')
   pi.api.getSettings = () => ({ compaction: { enabled: false } })
   expect(await pi.call('shift_status')).toContain('replacement is off')
+})
+
+test.each([false, true])('pi checks the final skill list and restores only branch-local notices, project=%s', async started => {
+  const root = await project(started ? { '.shift/board': BOARD } : {})
+  const file = join(root, 'skills/demo/SKILL.md')
+  await mkdir(join(dirname(file), 'references'), { recursive: true })
+  await writeFile(file, '# A procedure')
+  await writeFile(join(dirname(file), 'references/private.md'), 'Changing details')
+  const skill = { name: 'demo', filePath: file, description: 'Demo skill', sourceInfo: { scope: 'user' } }
+  const fields = { action: 'global-note', file, input: { text: 'First skill hint.', places: [{ file: 'references/private.md' }] } }
+  const preview = native.query<{ revision: string }>(root, fields)
+  const note = native.query<{ id: string; revision: string }>(root, { ...fields, revision: preview.revision })
+  const h = load(root)
+  await h.on('session_start')
+  const before = (host: ReturnType<typeof load>) =>
+    host.on('before_agent_start', {
+      messageType: 'user',
+      systemPromptOptions: { sections: {}, contextFiles: [], skills: [skill], selectedTools: ['read'] },
+    })
+  const system = { role: 'system', sections: { skills: formatSkillsForPrompt([skill as never]) } }
+  const user = { role: 'user', content: 'Check', timestamp: 1 }
+  const request = async (host: ReturnType<typeof load>, messages: unknown[]) =>
+    JSON.stringify((await host.on('context_with_system', { messages })) ?? '')
+  expect(JSON.stringify((await before(h)) ?? '')).not.toContain('First skill hint.')
+  expect(await request(h, [{ role: 'system', sections: {} }, user])).not.toContain('First skill hint.')
+  expect(await request(h, [system, { role: 'system', sections: { skills: null } }, user])).not.toContain('First skill hint.')
+  if (started) await expect(h.call('shift_read', { annotation: note.id })).rejects.toThrow('unavailable')
+  const force = {
+    sections: {},
+    contextFiles: [],
+    skills: [skill],
+    selectedTools: ['read'],
+    forceSystemPrompt: undefined as string | undefined,
+  }
+  await h.on('before_agent_start', { systemPromptOptions: force, messageType: 'user' })
+  force.forceSystemPrompt = 'Replacement'
+  expect(await request(h, [system, user])).not.toContain('First skill hint.')
+  await before(h)
+  const first = await request(h, [system, user])
+  expect(first).toContain('First skill hint.')
+  expect(await request(h, [system, user])).toBe(first)
+  const other = { ...skill, filePath: join(dirname(file), 'references/private.md'), name: 'different' }
+  const both = { sections: {}, contextFiles: [], skills: [skill, other], selectedTools: ['read'] }
+  await h.on('before_agent_start', { systemPromptOptions: both, messageType: 'user' })
+  const hidden = { role: 'system', sections: { skills: formatSkillsForPrompt([other as never]) } }
+  const restored = { role: 'system', sections: { skills: formatSkillsForPrompt([skill, other] as never[]) } }
+  expect(await request(h, [system, user, hidden, { ...user, timestamp: 11 }])).not.toContain('First skill hint.')
+  await h.on('before_agent_start', { systemPromptOptions: both, messageType: 'user' })
+  expect(
+    (await request(h, [system, user, hidden, { ...user, timestamp: 11 }, restored, { ...user, timestamp: 12 }])).match(/First skill hint/g),
+  ).toHaveLength(1)
+  if (started) {
+    expect(await h.call('shift_read', { annotation: note.id })).toContain('First skill hint.')
+    const settings = join(root, '.shift/settings.toml')
+    await writeFile(settings, 'schema_version = 4\n[docs]\nexclude=["skills/demo/references/private.md"]')
+    await expect(h.call('shift_read', { annotation: note.id })).rejects.toThrow('unavailable')
+    expect(await h.call('shift_read', { annotation: 'graph' })).not.toContain(note.id)
+    await writeFile(settings, 'schema_version = 4')
+  } else {
+    expect(existsSync(join(root, '.shift'))).toBe(false)
+    const old = h.saved.splice(0)
+    await h.on('session_tree')
+    await before(h)
+    expect(await request(h, [system, { ...user, timestamp: 2 }])).toContain('First skill hint.')
+    h.saved.splice(0, h.saved.length, ...old)
+  }
+  const update = { action: 'global-note', file, input: { id: note.id, previous: note.revision, text: 'Updated skill hint.' } }
+  const draft = native.query<{ revision: string }>(root, update)
+  native.query(root, { ...update, revision: draft.revision })
+  const resumed = load(root)
+  resumed.saved.push(...h.saved)
+  await resumed.on('session_start')
+  await before(resumed)
+  const turns = [system, user, { ...user, timestamp: 3 }]
+  const accepted = await request(resumed, turns)
+  expect(accepted).toContain('First skill hint.')
+  expect(accepted.match(/Updated skill hint/g)).toHaveLength(1)
+  await before(resumed)
+  const next = await request(resumed, [...turns, { ...user, timestamp: 4 }])
+  expect(JSON.parse(next).messages.slice(0, -1)).toEqual(JSON.parse(accepted).messages)
+})
+
+test('pi keeps a sent prefix intact and checks the original places of an older caption after detachment', async () => {
+  const root = await project({ '.shift/board': BOARD, 'docs/private.md': 'Private details', 'skills/demo/SKILL.md': '# Demo' })
+  const h = load(root)
+  await h.on('session_start')
+  const skill = { name: 'demo', filePath: join(root, 'skills/demo/SKILL.md'), description: 'Demo skill', sourceInfo: { scope: 'project' } }
+  const options = { sections: {}, contextFiles: [], skills: [skill], selectedTools: ['read'] }
+  const before = () => h.on('before_agent_start', { systemPromptOptions: options, messageType: 'user' })
+  const system = { role: 'system', sections: { skills: formatSkillsForPrompt([skill as never]) } }
+  const user = { role: 'user', content: 'Example', timestamp: 1 }
+  const request = async (...rest: unknown[]) =>
+    JSON.stringify((await h.on('context_with_system', { messages: [system, user, ...rest] })) ?? '')
+  await before()
+  expect(await request()).not.toContain('Only inside this project.')
+  const save = async (args: object) => {
+    const preview = JSON.parse((await h.call('shift_record', { action: 'prepare', ...args }))!)
+    return JSON.parse((await h.call('shift_record', { action: 'annotate', ...args, revision: preview.revision }))!)
+  }
+  const note = await save({
+    annotation: 'new',
+    replacement: 'Only inside this project.',
+    places: [{ skill: 'demo' }, { path: 'docs/private.md' }],
+  })
+  const prior = [
+    { role: 'assistant', timestamp: 2 },
+    { role: 'toolResult', timestamp: 3 },
+  ]
+  expect(await request(...prior)).not.toContain('Only inside this project.')
+  await before()
+  const next = { ...user, timestamp: 4 }
+  expect(await request(...prior, next)).toContain('Only inside this project.')
+  await save({ annotation: note.id, revision: note.revision, detach: [1] })
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nexclude=["docs/private.md"]')
+  await before()
+  expect(await request(...prior, next, { ...user, timestamp: 5 })).not.toMatch(/Only inside this project|no longer available/)
 })

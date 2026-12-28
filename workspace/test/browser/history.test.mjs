@@ -46,7 +46,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves DECISION
   )
   const root = new URL(url)
   const api = `${root.origin}/api/project/${root.searchParams.get('project')}/records`
-  for (const name of ['USER.md', 'letter', '../terms.md', 'knowledge/experience-edits.md', 'settings.toml']) {
+  for (const name of ['USER.md', 'letter', '../terms.md', 'annotations/1.md', 'settings.toml']) {
     assert.equal((await fetch(`${api}?id=${encodeURIComponent(name)}`)).status, 400)
   }
   assert.equal((await fetch(`${api}?id=BOARD.md`, { method: 'POST' })).status, 405)
@@ -103,7 +103,7 @@ test('built-in instructions separate startup profiles from the main guide withou
     preview.guides.map(row => row.section),
     ['docs', 'editing', 'flow', 'migration'],
   )
-  for (const format of ['Until <observable outcome>', 'Means:', '**Shows.**', 'Keep code locations in the source map'])
+  for (const format of ['Until <observable outcome>', 'Means:', 'Free Markdown', 'A working route alone'])
     assert.ok((await source.textContent()).includes(format))
   await choices.last().click()
   assert.deepEqual(await page.getByRole('option').allInnerTexts(), [
@@ -252,7 +252,7 @@ test('shift details expose the observed start only and keep references in the de
   const files = {
     letter: 'Old letter',
     board: 'Old board',
-    'experience:tools': 'Only in archive',
+    '#1': 'Only in archive',
     settings: 'private settings',
   }
   const id = await call({ action: 'begin', key: 'one', about: 'Before', files })
@@ -286,7 +286,7 @@ test('shift details expose the observed start only and keep references in the de
     role: 'main',
     source: 'shift-start',
     doctrine: 'Prepared instructions',
-    files: '<file path=".shift/map">\n- knowledge/experience-tools.md\n</file>',
+    files: '<file path=".shift/map">\n- #1 An archived note\n</file>',
     continuation,
   })
   await page.goto(url)
@@ -298,7 +298,7 @@ test('shift details expose the observed start only and keep references in the de
   assert.doesNotMatch(JSON.stringify(data), /Only in archive|Old board|Old letter|private settings/)
   const content = page.locator('#content')
   await content.getByText('Fresh board', { exact: true }).waitFor()
-  assert.match(await content.innerText(), /Prepared instructions[\s\S]*knowledge\/experience-tools.md[\s\S]*Earlier description/)
+  assert.match(await content.innerText(), /Prepared instructions[\s\S]*#1 An archived note[\s\S]*Earlier description/)
   await content.getByText('Что подготовил Shift').waitFor()
   await content.getByText('Нет подтверждения доставки письма.').waitFor()
   await content.getByRole('button', { name: 'К продолжению' }).click()
@@ -324,7 +324,7 @@ async function copyArticle(page, article) {
 
 test('long inline commands wrap between arguments and copy with their punctuation', async () => {
   const { page, url } = await workspace()
-  const command = 'shift_guide(section="mechanism")'
+  const command = 'shift_guide(section="editing")'
   const path = 'shift_read(path="docs/workspace/long-file-name.md", section="Details")'
   await page.route('**/instructions', async route => {
     const data = await (await route.fetch()).json()

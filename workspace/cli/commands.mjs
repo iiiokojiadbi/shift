@@ -5,8 +5,9 @@ import { parseArgs } from 'node:util'
 import {
   addDecision,
   agentName,
+  annotationGraph,
   annotationPage,
-  changeLink,
+  checkBindingWriter,
   checkCaseWriter,
   checkDocs,
   codeMap,
@@ -16,16 +17,13 @@ import {
   existingBinding,
   formatAnnotationPage,
   hintMentions,
-  isLinkId,
   knowledgeLabel,
-  knowledgeNames,
   knowledgePath,
-  linkPath,
-  linkView,
   projectView,
   readableMap,
   recordFile,
   saveSources,
+  skillNotes,
   sourceInventory,
   sourcePath,
   startupMap,
@@ -68,10 +66,6 @@ function publicClaim(row) {
   return { ...row, path: knowledgeLabel(row.path), ...(row.id === row.path ? { id: knowledgeLabel(row.id) } : {}) }
 }
 
-function publicLink(row) {
-  return { ...row, file: knowledgeLabel(row.file), document: knowledgeLabel(row.document) }
-}
-
 function bindingInput(input) {
   if (typeof input?.path !== 'string' || !Array.isArray(input.sources)) throw Error('Supply a claim path and sources.')
   return {
@@ -94,7 +88,7 @@ export async function execute() {
       'no-open': { type: 'boolean' },
       ...Object.fromEntries(
         [
-          'knowledge',
+          'graph',
           'glossary',
           'review',
           'focus',
@@ -170,6 +164,11 @@ export async function execute() {
   }
   if (rest.length < min || rest.length > max) throw Error(help(key))
   if (values.project !== undefined && !values.project.trim()) throw Error('Expected a nonempty path after --project.')
+  if (key === 'skill') {
+    if (values.project) throw Error('Global skill notes have no project.')
+    const note = values.from ? JSON.parse(await readInput(values.from)) : undefined
+    return output(await skillNotes(rest[0], note, values.revision), true)
+  }
   if (key === 'backup restore') {
     if (values.project !== undefined) throw Error('Supply the target folder directly')
     try {
@@ -219,7 +218,7 @@ export async function execute() {
       'Candidate mentions in private hints: ' + candidates.length + '. Check the reason against the source.',
       ...candidates.map(row => [row.path, row.section || 'File description', row.state + ' hint: ' + row.hint].join(' → ')),
       ...unavailable.map(path => 'Could not check hints: ' + path),
-      ...(target ? ['Declared relations: sft links PATH and sft sources PATH.'] : []),
+      ...(target ? ['See sft annotations PATH and sft sources PATH.'] : []),
     ].join('\n')
   }
   if (key === 'docs check') {
@@ -231,6 +230,7 @@ export async function execute() {
     ].join('\n')
   }
   if (key === 'source') {
+    await checkBindingWriter(project.root)
     const binding = values.recheck ? await existingBinding(project, sourceFilter(rest[0]), rest[1]) : bindingInput(selection)
     const result = await saveSources(project, binding, values.revision, values.recheck ? { recheck: true } : undefined)
     if (!values.json && !values.revision && binding.sources.length && !result.navigationOnly)
@@ -242,6 +242,11 @@ export async function execute() {
     return output(publicClaim(result), values.json)
   }
   if (key === 'annotations') {
+    if (values.graph) {
+      if (values.after || values.review || values.glossary) throw Error('Use --graph alone or with a path or annotation ID.')
+      const ref = rest[0]
+      return output(await annotationGraph(project, ref?.startsWith('#') ? { annotation: ref } : { path: ref }), true)
+    }
     if (Number(!!values.review) + Number(!!values.glossary) + rest.length !== 1)
       throw Error('Use sft annotations PATH, --glossary or --review.')
     if (values.after !== undefined && !/^[1-9]\d*$/.test(values.after)) throw Error('Use --after with a positive ID number.')
@@ -348,58 +353,6 @@ export async function execute() {
   } else if (key === 'web') {
     result = await openWorkspace(root ? await projects(root) : null, !values['no-open'])
     if (!values.json) return result.url
-  } else if (key === 'links') {
-    const [filter] = rest
-    const id = filter !== undefined && isLinkId(filter) ? filter : undefined
-    const path = filter === undefined || id ? undefined : linkPath(filter)
-    const { links } = await linkView(project, false, row => (id ? row.id === id : !path || row.file === path || row.document === path))
-    result = values.review ? links.filter(row => row.problem) : links
-    if (!values.json && filter !== undefined && !links.length)
-      return id ? 'Unknown knowledge link: ' + id + '.' : 'No knowledge links match this path or name.'
-    if (values.review && !values.json) {
-      if (id && !result.length) return 'Knowledge link ' + id + ' resolves. Inspect with sft links ' + id + '.'
-      if (!result.length) return 'No unresolved knowledge links.'
-      if (!path && !id) {
-        const targets = new Map()
-        for (const row of result) {
-          const group = targets.get(row.document) ?? { count: 0, topics: new Set() }
-          group.count++
-          group.topics.add(JSON.stringify([row.file, row.topic]))
-          targets.set(row.document, group)
-        }
-        return [
-          `Unresolved links: ${result.length}. Inspect one target with sft links --review PATH.`,
-          ...Array.from(targets, ([file, group]) => `${knowledgeLabel(file)} · links: ${group.count} · topics: ${group.topics.size}`),
-        ].join('\n')
-      }
-    }
-    if (!values.json)
-      return (
-        result
-          .map(row =>
-            [
-              row.id,
-              knowledgeLabel(row.file),
-              '→',
-              row.topic,
-              '↔',
-              knowledgeLabel(row.document),
-              row.section,
-              row.problem && `(${row.problem})`,
-            ]
-              .filter(Boolean)
-              .join(' '),
-          )
-          .join('\n') || 'No links. Run sft link --help.'
-      )
-    result = result.map(publicLink)
-  } else if (key === 'link' || key === 'unlink') {
-    const [file, topic, document, section] = rest
-    result =
-      key === 'link'
-        ? await changeLink(project, 'add', { file: linkPath(file), topic, document: linkPath(document), section })
-        : await changeLink(project, 'remove', { id: file })
-    if (key === 'link') return output(values.json ? publicLink(result) : { id: result.id }, values.json)
   } else if (key === 'decisions') {
     const [page, text] = rest
     if (page !== undefined && !['permanent', 'temporary'].includes(page)) throw Error('Choose permanent or temporary.')
@@ -425,22 +378,16 @@ export async function execute() {
   } else if (key === 'document') {
     const source = project.settings.files.always.includes(rest[0]) ? rest[0] : knowledgePath(rest[0])
     result = await projectView(project, key, source, rest[1])
-  } else if (key === 'records' && values.knowledge) {
-    if (rest.length) throw Error('Use sft records --knowledge alone. Read a topic with sft document NAME [HEADING].')
-    const names = await knowledgeNames(project)
-    return values.json ? output(names, true) : names.join('\n') || 'No knowledge records.'
-  } else if (key === 'map' && values.startup !== undefined) {
-    const preview = await startupMap(project, values.startup)
-    if (values.json) return output(preview, true)
-    const count = (preview.estimated ? 'about ' : '') + preview.tokens + ' tokens'
-    return ['Startup map preview (' + preview.role + ', ' + count + ')', preview.map || 'No map entries.'].join('\n\n')
-  } else if (key === 'records' && rest[0] && (knowledgeLabel(rest[0]) !== rest[0] || knowledgePath(rest[0]) !== rest[0])) {
-    throw Error('Find names with sft records --knowledge and use sft document NAME [HEADING]. Run sft records to list top-level records.')
   } else if (key === 'records') {
     if (!rest.length) result = (await projectView(project, key)).map(row => ({ ...row, name: agentName(row.name) }))
     else if (rest[0] === 'map') result = await readableMap(project, values.json)
     else if (['board', 'glossary'].includes(rest[0])) result = await projectView(project, key, recordFile(rest[0]))
     else throw Error('Unknown Shift record. Use sft records to list available names.')
+  } else if (key === 'map' && values.startup !== undefined) {
+    const preview = await startupMap(project, values.startup)
+    if (values.json) return output(preview, true)
+    const count = (preview.estimated ? 'about ' : '') + preview.tokens + ' tokens'
+    return ['Startup map preview (' + preview.role + ', ' + count + ')', preview.map || 'No map entries.'].join('\n\n')
   } else if (key === 'map') {
     result = await readableMap(project, values.json)
   } else if (key === 'contexts' && values.kind !== undefined) {

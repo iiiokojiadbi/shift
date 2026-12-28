@@ -109,7 +109,6 @@ export function orderMap(text: string, extra: Awaited<ReturnType<typeof mapSuppl
     if (combined) output.push(name + (body ? '\n' : '\n\n') + combined)
   }
   emit('## Always')
-  emit('## Knowledge')
   emit('## Annotations', extra.annotations)
   emit('## Pinned')
   emit(describedHeading, extra.paths && '### Manual entries (labels only)\n\n' + extra.paths)

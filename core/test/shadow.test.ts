@@ -183,16 +183,6 @@ test('the document budget counts the file list and keeps the full outline separa
   expect(seen).toEqual([2, 1])
 })
 
-test('Shadow Docs keeps canonical links when a duplicate disappears and resolves unambiguous legacy links', async () => {
-  const { linkTarget, linkProblem } = await import('../src/documents/links')
-  const link = { file: '.shift/knowledge/experience-test.md', topic: 'Topic', document: path, section: 'Auth → Users' }
-  const topic = linkTarget(link.file, '## Topic')
-  const target = linkTarget(path, auth, true)
-  expect(linkProblem(link, [topic, linkTarget(path, auth + '\n# Other\n## Users', true)])).toBe('')
-  expect(linkProblem(link, [topic, target])).toBe('')
-  expect(linkProblem({ ...link, section: 'Users' }, [topic, target])).toBe('')
-})
-
 test('an unnamed boundary keeps later changes out of the previous section for both roles', async () => {
   const { currentMap, initialMap } = await import('../src/context/map-observer')
   const p = await fixture()

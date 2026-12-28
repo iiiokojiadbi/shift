@@ -7,10 +7,9 @@ import { sessionSnapshot } from '../core/src/context/session'
 import { contextSizes } from '../core/src/context/sizes'
 import { workerAccess } from '../core/src/documents/access'
 import { presentedMap } from '../core/src/documents/map-render'
-import { archivedKnowledge } from '../core/src/documents/read'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
-import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, MAP, NAMES } from '../core/src/layout'
+import { BOARD, DECISIONS, GLOSSARY, MAP, NAMES } from '../core/src/layout'
 import { isInside, normalize, stripDotPrefix } from '../core/src/paths'
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
 import { keepRecordsOut } from '../core/src/project/privacy'
@@ -24,42 +23,34 @@ import { fileBlock } from '../core/src/texts/prompts'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules } from '../core/src/texts/user'
 import type { SupportLevel } from '../core/src/types'
-import { mapLabels, mapLinks, type RelatedRows, sessionTargets } from './navigation'
+import { mapLabels, mapLinks, sessionTargets } from './navigation'
 import { workspaceSettings } from './settings'
 
-export { isLinkId } from '../core/src/documents/links'
 export { agentName, recordFile } from '../core/src/records/names'
+export { annotationGraph } from '../core/src/records/graph'
 export { annotationPage, formatAnnotationPage } from '../core/src/records/annotations'
 export function knowledgePath(key: string) {
   const name = knowledgeFile(key)
   if (name) return '.shift/' + name
   const path = stripDotPrefix(key)
-  if (/^\.shift\/knowledge\//i.test(path) || (!path.includes('/') && path.includes(':') && !path.startsWith('case:')))
-    throw Error('Use a knowledge name from sft records --knowledge or a project-relative path.')
+  if (/^\.shift\/annotations\//i.test(path) || (!path.includes('/') && path.includes(':') && !path.startsWith('case:')))
+    throw Error('Use an annotation ID from sft annotations or a project-relative path.')
   return key
 }
 export function sourcePath(input: string) {
   const path = stripDotPrefix(input)
   if (!isInside(path) || normalize(path) !== path || /[\\\0\r\n]|^[a-z]:/i.test(path) || (path.startsWith('case:') && path !== input))
-    throw Error('Use a knowledge name, case:ID or a project-relative path.')
-  return path
-}
-export function linkPath(input: string) {
-  const path = stripDotPrefix(knowledgePath(input))
-  // The link resolver decides whether the document is active and linkable.
-  if (!isInside(path) || normalize(path) !== path || /[\\\0\r\n]|^[a-z]:/i.test(path))
-    throw Error('Use a knowledge name or a project-relative path, e.g. docs/guide.md.')
+    throw Error('Use an annotation ID, case:ID or a project-relative path.')
   return path
 }
 export function knowledgeLabel(path: string) {
   if (path === GLOSSARY) return 'glossary'
-  if (!path.startsWith('.shift/knowledge/') || !path.endsWith('.md')) return path
+  if (!path.startsWith('.shift/annotations/') || !path.endsWith('.md')) return path
   const name = agentName(path.slice(7))
   return knowledgeFile(name) === path.slice(7) ? name : path
 }
 export { hintMentions } from './hint-mentions'
 export { parseIdeaChanges } from './idea-input'
-export { changeLink, linkView } from './knowledge-links'
 export { statusValues } from './options'
 export { editRecord, mapAddress } from './record-edit'
 export { workspaceSettings }
@@ -72,6 +63,15 @@ async function helperTerminal(root: string) {
     !!process.env.HC_PARENT?.trim() ||
     (await startupRole(false, undefined, startupPort(root))) === 'worker'
   )
+}
+
+export async function checkBindingWriter(root: string) {
+  if (await helperTerminal(root)) throw Error('Only main can change shared connections.')
+}
+
+export async function skillNotes(file: string, input?: object, revision?: string) {
+  if (await helperTerminal(process.cwd())) throw Error('Use the confirmed skill list for this session.')
+  return JSON.parse(await disk.archive(process.cwd(), JSON.stringify({ action: 'global-note', file: resolve(file), input, revision })))
 }
 
 export async function checkCaseWriter(root: string) {
@@ -104,7 +104,7 @@ export async function docsReview(project: Project, selection?: unknown, document
     expected: { settings: project.settingsText ?? undefined },
   })
 }
-export { sourceInventory } from '../core/src/records/mechanisms'
+export { sourceInventory } from '../core/src/records/read-notice'
 export { codeMap }
 export { existingBinding, saveSources } from '../core/src/records/sources'
 export { checkDocs } from './docs-check'
@@ -146,25 +146,19 @@ async function navigationMap(project: Project, text: string | null, role?: 'main
   if (text === null) return { map: '' }
   const { snapshot, assets } = project.settings.docs.sources.length ? await shadowInventory(project) : {}
   const allowed = role === 'worker' ? workerAccess(project) : undefined
-  const related: RelatedRows = {}
   const { text: map } = await presentedMap(project, text, {
     allowed,
     session: !!role,
     snapshot,
     assets,
-    arrow(index, link) {
-      related[index] = link.document.startsWith(KNOWLEDGE + '/')
-        ? { path: link.file, section: link.topic }
-        : { path: link.document, section: link.section, link: link.id }
-    },
+    inventory: true,
   })
   if (role && snapshot)
     return {
       map,
-      related,
       targets: sessionTargets(map, snapshot),
     }
-  return { map, related, labels: snapshot ? mapLabels(map, snapshot, related) : undefined }
+  return { map, labels: snapshot ? mapLabels(map, snapshot) : undefined }
 }
 
 // Use the same role projection and framing as the map row in context sizes.
@@ -179,31 +173,10 @@ export async function startupMap(project: Project, role: 'main' | 'worker') {
   return { preview: true, role, tokens: counts[0], estimated, map: item?.text ?? '' }
 }
 
-// The working store merges archived and loose names. Listing them needs
-// neither document discovery nor the contents of each knowledge record.
-export async function knowledgeNames(project: Project) {
-  const allowed = (await helperTerminal(project.root)) ? workerAccess(project) : undefined
-  const names: string[] = []
-  for (const file of await project.store.list(join(project.root, KNOWLEDGE), 'file')) {
-    if (!file.endsWith('.md')) continue
-    const path = KNOWLEDGE + '/' + file
-    const name = knowledgeLabel(path)
-    if (name === path || (allowed && !(await allowed(path)))) continue
-    if (file.includes(':') && !(await archivedKnowledge(project, path))) continue
-    names.push(name)
-  }
-  return names.sort()
-}
-
 export async function readableMap(project: Project, fullHeadings = false) {
-  const { map, labels, related } = await navigationMap(project, await currentText(project, MAP))
-  return mapLinks(map, fullHeadings ? {} : (labels ?? {}), related)
-    .map((row, i) => {
-      const target = related?.[i]
-      if (target && !target.link) return row.line.replace(/↳ .*$/, () => '↳ ' + knowledgeLabel(target.path) + ' → ' + target.section)
-      if (!row.knowledge || !row.path || row.section) return row.line
-      return row.line.replace(row.path, () => knowledgeLabel(row.path!))
-    })
+  const { map, labels } = await navigationMap(project, await currentText(project, MAP))
+  return mapLinks(map, fullHeadings ? {} : labels)
+    .map(row => row.line)
     .join('\n')
 }
 

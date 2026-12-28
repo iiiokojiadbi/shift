@@ -12,7 +12,7 @@ import { loadProject } from '../src/project/load'
 import { DEFAULT_SETTINGS } from '../src/project/settings'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/shift/loop'
 import { mayUseShiftTool, shownTools, startSession, type ToolCall, TOOLS } from '../src/tools/registry'
-import { BOARD, DECISIONS, EXPERIENCE_EDITS, LETTER, R, ROOT } from './fixtures'
+import { BOARD, DECISIONS, EDIT_NOTE, LETTER, R, ROOT } from './fixtures'
 import { memoryProject, memoryStore, started } from './memory'
 
 const loopAt = (state: LoopState): Loop => ({
@@ -217,7 +217,6 @@ test('preparation is a repeatable main-only review, not consent to a shift', asy
   const denied = await shift.run({ action: 'prepare' }, call)
   if ('deny' in denied) throw Error(denied.deny)
   expect(denied.result).toContain('Document check unavailable')
-  expect(denied.result).toContain('Knowledge count unavailable')
   expect(denied.result).not.toContain('Review: 0')
   p.settings.docs.sources = ['private/docs']
   p.store.realPath = async path => (path === ROOT ? path : null)
@@ -243,7 +242,7 @@ test('the shift schema, refusal and preparation share the same scope for review'
   const review = schema.properties.review
   expect(review.enum).toEqual(['updated', 'no_changes_needed'])
   expect(review.description).toContain('user decisions and knowledge')
-  expect(review.description).toContain('procedures and pitfalls')
+  expect(review.description).toContain('skills and annotations')
   expect(review.description).toContain('this stretch')
   expect(await shift.run({ after: 'wait' }, call)).toEqual({
     deny: expect.stringContaining(review.description),
@@ -271,7 +270,7 @@ test('a shift review is required before writing and leaves the usual record chec
     [`${R}/letter`]: LETTER,
     [`${R}/decisions`]: DECISIONS,
     [`${ROOT}/docs/legacy.md`]: '---\ndescription: Legacy guide\n---\n# Guide\n\n## Old section\n',
-    [`${R}/knowledge/experience-edits.md`]: EXPERIENCE_EDITS,
+    [`${R}/annotations/1.md`]: EDIT_NOTE,
   })
   const call = callOn(project)
   const args = { after: 'wait' }
@@ -428,7 +427,7 @@ test('a fresh project supplies Shift terms once to every role without writing a 
     'Shadow Docs',
     'private description',
     'Shadow Code',
-    'mechanism records',
+    'skills for procedures',
     'optional source bindings',
   ])
     expect(terms.toLowerCase()).toContain(cue.toLowerCase())
@@ -482,7 +481,7 @@ test('the introduction matches the current documentation mode and shift level', 
       expect(full.result.includes('shift_record(action="prepare", path=')).toBe(shadow)
       expect(full.result).toContain('shift_record(action="prepare", entry=')
       expect(full.result).toContain('correct outdated descriptions')
-      expect(full.result).toContain('sft links --review PATH')
+      expect(full.result).toContain('annotation="graph"')
       expect(full.result).toContain('Would the description still help if the answer changed?')
       expect(full.result.includes('1a, not 1ba')).toBe(shadow)
       expect(/section="[^"]+ → [^"]+"/.test(full.result)).toBe(shadow)
@@ -505,7 +504,7 @@ test('role instructions explain Shift access without any project decisions', asy
     expect(doctrine).not.toContain('When delegating work on a tracked case')
     expect(doctrine).not.toContain('Would the description still help if the answer changed?')
     expect(doctrine).toContain('Only main manages asset and manual path descriptions')
-    expect(doctrine).toContain('Report the link ID and evidence to main.')
+    expect(doctrine).toContain('Report the annotation ID and evidence to main.')
     expect(doctrine).not.toContain('sft links --review')
     expect(doctrine).toContain('Cases and epics are read-only')
     expect(doctrine).toContain('Never comment, reply, move')
@@ -517,8 +516,7 @@ test('role instructions explain Shift access without any project decisions', asy
       expect(doctrine).not.toContain('shared symptom')
     }
     expect(doctrine.includes('shift_record')).toBe(!!options.editShared)
-    for (const format of ['Means:', '**Shows.**', 'Keep code locations in the source map'])
-      expect(doctrine.includes(format)).toBe(!!options.editShared)
+    for (const format of ['Means:', 'Free Markdown', 'A working route alone']) expect(doctrine.includes(format)).toBe(!!options.editShared)
     expect(doctrine).not.toMatch(/Permanent worker|shift_guide|action="confirm"/)
     expect(doctrine.includes('shift_read')).toBe(options.tools)
   }
@@ -548,9 +546,7 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
   }
   const context = (await readWorkerContext(project, undefined, { tools: false }))!.observation.doctrine
   for (const text of [doctrine, worker, sub, context]) {
-    expect(text).toContain('Choose a topic by its title and summary')
-    expect(text).toContain('A matching source alone cannot prove it')
-    expect(text).toContain('Check the prerequisites')
+    expect(text).toContain('Each #ID is a single annotation')
   }
   for (const text of [doctrine, worker, sub]) {
     expect(text).toContain('shift_read(case="CASE-1")')
@@ -560,16 +556,9 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
     expect(text).toContain('doc_outline(path="./")')
   }
   expect(context).not.toMatch(/shift_read|doc_outline|shift_record/)
-  expect(doctrine).toContain('Skip obvious highlights')
-  expect(doctrine).toContain('one #ID')
   expect(worker).toContain('report the reason and locations to the main agent')
-  expect(doctrine).toContain('Recheck affected examples, headings and summaries if meaning changes.')
   for (const text of [doctrine, worker]) {
     expect(text).not.toContain('add the same symptom')
-    expect(text).toContain('Name the task or symptom in the ## title or summary.')
-    expect(text).toContain('A topic can stand alone.')
-    expect(text).toContain('first nonblank line')
-    expect(text).toContain('`**Shows.**`')
     expect(text).not.toContain('In Managed docs')
   }
   expect(sub).toContain('Report missing descriptions')
@@ -629,8 +618,9 @@ test('the standing instructions route to small topics without repeating the cata
   expect(doctrine).not.toContain('worker instructions')
   expect(doctrine).not.toContain('## Tools')
   expect(doctrine).toContain('docs_mentioning')
-  expect(doctrine).toContain('shift:summary')
-  expect(doctrine).toContain('reread the whole item')
+  expect(doctrine).toContain('annotation="new"')
+  expect(doctrine).not.toMatch(/shift:summary|runbook:|experience:|mechanism:|sft links|action="extract"/)
+  expect(doctrine).toContain('reread the record')
   expect(doctrine).toContain('Read it in full before editing')
   expect(doctrine).toContain('When Shift asks you to save progress')
   expect(doctrine).not.toMatch(/soft reminder|final reminder/)
@@ -651,16 +641,11 @@ test('the standing instructions route to small topics without repeating the cata
     'Until <observable outcome>',
     'Means:',
     'Unconfirmed:',
-    '**Steps.**',
-    '**Shows.**',
-    '**Why.**',
-    '**Do.**',
-    'Keep code locations in the source map',
+    'annotation="new"',
+    'Free Markdown',
     'action="bind"',
     'action="label"',
     'sources="map"',
-    '## Flow',
-    '## Verification',
   ])
     expect(doctrine).toContain(format)
   const topics = {
@@ -724,10 +709,10 @@ test('opening task help leaves legacy task data alone', async () => {
 })
 
 test('a filtered knowledge outline leads to the same nested entry for either role', async () => {
-  const name = 'experience:retries'
+  const name = '#2'
   const project = await memoryProject(
     started({
-      [R + '/knowledge/experience-retries.md']: [
+      [R + '/annotations/2.md']: [
         '---',
         'kind: experience',
         'about: Retry diagnostics.',
@@ -760,11 +745,11 @@ test('a filtered knowledge outline leads to the same nested entry for either rol
     const outline = (options: Record<string, unknown>) => tool('doc_outline').run({ name, ...options }, caller)
     const read = (raw: Record<string, unknown>) => tool('shift_read').run(raw, caller)
     const section = 'Recovery → After → Retry'
-    expect(await outline({})).toMatchObject({ result: expect.stringContaining('Retry diagnostics.') })
+    expect(await outline({})).toMatchObject({ result: expect.stringContaining('After') })
     expect(await outline({ section: 'After', filter: 'RETRY' })).toMatchObject({
       result: expect.stringContaining('1 result · page 1/1\n12  ' + section),
     })
-    expect(await outline({ filter: 'receipts' })).toMatchObject({ result: expect.stringContaining('After — Inspect receipts.') })
+    expect(await outline({ filter: 'receipts' })).toMatchObject({ result: expect.stringContaining('0 results') })
     expect(await outline({ filter: 'attempt' })).toMatchObject({ result: expect.stringContaining('0 results') })
     expect(await read({ name, section })).toMatchObject({ result: expect.stringMatching(/### Retry ##\nLatest attempt\.\s*$/) })
     expect(await read({ name, section: 'Before → Retry' })).toMatchObject({ result: expect.stringContaining('Literal arrow.') })
@@ -800,9 +785,9 @@ test('a filtered knowledge outline leads to the same nested entry for either rol
 test('a knowledge path cannot reach past a new parent or an unnamed boundary', async () => {
   for (const boundary of ['##\tAfter', '##']) {
     const project = await memoryProject(
-      started({ [R + '/knowledge/experience-retries.md']: '# Root\n## Before\nFirst\n' + boundary + '\n### Retry\nSecond' }),
+      started({ [R + '/annotations/2.md']: '# Root\n## Before\nFirst\n' + boundary + '\n### Retry\nSecond' }),
     )
-    const read = (section: string) => tool('shift_read').run({ name: 'experience:retries', section }, callOn(project))
+    const read = (section: string) => tool('shift_read').run({ name: '#2', section }, callOn(project))
     expect(await read('Root → Before → Retry')).toHaveProperty('deny')
     expect(await read('Before')).toMatchObject({ result: expect.stringMatching(/## Before\nFirst\s*$/) })
     expect(await read('Root → Before')).toMatchObject({ result: expect.stringMatching(/## Before\nFirst\s*$/) })
@@ -810,57 +795,56 @@ test('a knowledge path cannot reach past a new parent or an unnamed boundary', a
       result: expect.stringContaining('Second'),
     })
   }
-  const project = await memoryProject(started({ [R + '/knowledge/experience-retries.md']: '# Root\n## A\n~~~\n## B\none\n## C\ntwo' }))
+  const project = await memoryProject(started({ [R + '/annotations/2.md']: '# Root\n## A\n~~~\n## B\none\n## C\ntwo' }))
   for (const numbered of [false, true]) {
-    const reply = await tool('shift_read').run({ name: 'experience:retries', section: 'B', numbered }, callOn(project))
+    const reply = await tool('shift_read').run({ name: '#2', section: 'B', numbered }, callOn(project))
     if ('deny' in reply) throw Error(reply.deny)
     expect(reply.result).toContain('one')
     expect(reply.result).not.toContain('two')
   }
 })
 
-test('a knowledge-only project delivers topics at startup and reads an entry without the tracker', async () => {
+test('a project with only annotations delivers an index at startup and reads an entry without the tracker', async () => {
   const project = await memoryProject({
     [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = []',
-    [`${R}/knowledge/experience-edits.md`]: EXPERIENCE_EDITS,
+    [`${R}/annotations/1.md`]: EDIT_NOTE,
   })
   project.store.archive = async () => {
     throw new Error('tracker offline')
   }
   const map = (await sessionFiles(project)).find(file => file.path === '.shift/map')?.text
-  expect(map).toContain('## Knowledge')
-  expect(map).toContain('  - Edits')
+  expect(map).toContain('## Annotations')
   expect(map).not.toContain('third replacement')
-  expect(map).toContain('`experience:edits`')
+  expect(map).toContain('- #1 ')
   expect(map).not.toContain('.shift/knowledge/')
   const read = (name: string, section?: string) => tool('shift_read').run({ name, section }, callOn(project))
-  const entry = await read('experience:edits', 'The script stopped on the third replacement')
+  const entry = await read('#1', 'The script stopped on the third replacement')
   expect(entry).toEqual({ result: expect.stringContaining('### The script stopped') })
-  expect(await read('experience:edits', 'Edits')).toEqual({ result: expect.stringContaining('## Edits') })
-  expect(await read('experience:edits')).toEqual({ result: expect.stringContaining(EXPERIENCE_EDITS) })
+  expect(await read('#1', 'Edits')).toEqual({ result: expect.stringContaining('## Edits') })
+  expect(await read('#1')).toEqual({ result: expect.stringContaining(EDIT_NOTE) })
   const reads = [
-    { name: 'experience:edits', section: 'Edits' },
-    { name: 'map', section: 'Knowledge' },
+    { name: '#1', section: 'Edits' },
+    { name: 'map', section: 'Annotations' },
   ]
   for (const role of ['main', 'worker'] as const) {
     const batch = (raw: Record<string, unknown>) => tool('shift_read').run(raw, callOn(project, { role }))
     const found = await batch({ reads })
     if (!('result' in found)) throw Error(found.deny)
     expect(found.result).toContain('### The script stopped')
-    expect(found.result).toStartWith('--- [1/2] experience:edits → Edits ---\n')
+    expect(found.result).toStartWith('--- [1/2] #1 → Edits ---\n')
     expect(found.result).toContain('## Edits')
-    expect(found.result).toContain('\n\n--- [2/2] map → Knowledge ---\n## Knowledge')
+    expect(found.result).toContain('\n\n--- [2/2] map → Annotations ---\n## Annotations')
     const repeated = await batch({ reads: [reads[0], reads[1], reads[0]] })
     if (!('result' in repeated)) throw Error(repeated.deny)
     expect(repeated.result.match(/^--- \[.*$/gm)).toEqual([
-      '--- [1/3] experience:edits → Edits ---',
-      '--- [2/3] map → Knowledge ---',
-      '--- [3/3] experience:edits → Edits ---',
+      '--- [1/3] #1 → Edits ---',
+      '--- [2/3] map → Annotations ---',
+      '--- [3/3] #1 → Edits ---',
     ])
     expect(await batch({ reads: [reads[0]] })).toEqual({
-      result: expect.stringMatching(/^experience:edits\n(?:File-backed record: [^\n]+\n)?## Edits/),
+      result: expect.stringMatching(/^#1\n(?:File-backed record: [^\n]+\n)?## Edits/),
     })
-    expect(await batch({ reads, path: 'knowledge/experience-edits.md' })).toHaveProperty('deny')
+    expect(await batch({ reads, path: 'annotations/1.md' })).toHaveProperty('deny')
     expect(await batch({ reads: [...reads, { path: '.shift/letter', numbered: true }] })).toHaveProperty('deny')
     expect(await batch({ reads: [] })).toHaveProperty('deny')
   }
@@ -877,7 +861,7 @@ test('workers receive shared records without extra files, board, letter or direc
     [`${R}/decisions`]: '# Loose owner',
   })
   disk.nativeRecords = true
-  const map = '# Shift\n\n## Documents\nCurrent map.\n\n## Knowledge\nSeparate section.\n'
+  const map = '# Shift\n\n## Documents\nCurrent map.\n\n## Annotations\nSeparate section.\n'
   const p = await loadProject(disk, ROOT)
   await p.working?.put({
     map: { text: map, revision: '' },
@@ -1023,10 +1007,9 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
   expect(JSON.stringify(next?.watch)).not.toMatch(/Hidden|(?:board|BOARD)\.md|letter\.md|private\.md/)
 })
 
-test('Empty sources remove project documents, retaining standalone mechanisms for both roles', async () => {
-  const path = `${R}/knowledge/mechanism-resume.md`
-  const text =
-    '---\nkind: mechanism\nabout: Retry safety\n---\n# Letter delivery\n## Entry points\n- `secret-path.ts` — run\n## Verification\nRetry once.'
+test('Empty sources remove project documents, retaining standalone notes for both roles', async () => {
+  const path = `${R}/annotations/3.md`
+  const text = '# Letter delivery\n\nRetry safety\n## Entry points\n- `secret-path.ts` — run\n## Verification\nRetry once.'
   const store = memoryStore(
     started({
       [path]: text,
@@ -1037,7 +1020,7 @@ test('Empty sources remove project documents, retaining standalone mechanisms fo
   const mapped = await loadProject(store, ROOT)
   const map = (await sessionFiles(mapped)).find(file => file.name === 'map')?.text ?? ''
   expect(map).toContain('docs/old.md')
-  expect(map.match(/mechanism:resume/g)).toHaveLength(1)
+  expect(map.match(/#3/g)).toHaveLength(1)
   expect(store.files.get(path)).toBe(text)
   const teamDoc = store.files.get(`${ROOT}/docs/old.md`)
   expect(sessionDoctrine(mapped.settings).doctrine).toContain('Shadow Docs')
@@ -1047,7 +1030,7 @@ test('Empty sources remove project documents, retaining standalone mechanisms fo
   const native = await tool('shift_read').run({ name: 'map' }, callOn(p))
   if ('deny' in native) throw Error(native.deny)
   for (const block of [worker?.text, native.result, (await sessionFiles(p)).find(file => file.name === 'map')?.text]) {
-    expect(block).toContain('### Mechanisms')
+    expect(block).toContain('## Annotations')
     expect(block).toContain('Letter delivery — Retry safety')
     expect(block).not.toMatch(/secret-path|Entry points|Verification|old.md|Obsolete/)
   }
@@ -1055,8 +1038,7 @@ test('Empty sources remove project documents, retaining standalone mechanisms fo
   const doctrine = sessionDoctrine(p.settings).doctrine
   expect(doctrine).toContain('No automatic document sources')
   expect(doctrine).not.toContain('docs_mentioning')
-  expect(doctrine).toContain('experience:topic')
-  expect(doctrine).toContain('mechanism:topic')
+  expect(doctrine).toContain('annotation="new"')
   expect(worker?.text).toContain('Tell the main agent what you found')
   for (const section of ['docs', undefined]) {
     const reply = await tool('shift_guide').run({ section }, callOn(p))
@@ -1066,9 +1048,7 @@ test('Empty sources remove project documents, retaining standalone mechanisms fo
   }
   const guide = await tool('shift_guide').run({}, callOn(p))
   if ('deny' in guide) throw Error(guide.deny)
-  expect(guide.result).toContain('kind and about in frontmatter')
-  expect(guide.result).toContain('Keep code locations in the source map')
-  expect(guide.result).toContain('## Verification')
+  expect(guide.result).toContain('Free Markdown')
   const setup = await tool('shift_setup').run({}, callOn(p))
   if ('deny' in setup) throw Error(setup.deny)
   expect(setup.result).not.toContain('Sections missing a map summary')
@@ -1138,22 +1118,19 @@ test('startup rules survive empty decisions and follow effective worker permissi
   expect(await project.store.read(path)).toBe('none')
 })
 
-test('a permission change retires only the generated rules from an older worker snapshot', async () => {
+test('a worker rebuilds both the map and instructions when the session format differs', async () => {
   const project = await memoryProject(started())
-  const prior = (await workerMemory(project, undefined, { tools: true, editShared: true }))!.memory
-  const old = 'Old permission to edit'
-  const head = '<shift-record name="decisions">\n'
-  const tail = 'User quoting: ' + old + '\n</shift-record>'
-  prior.observation.files = head + old + '\n\n---\n\n' + tail
-  prior.rulesSpan = { start: head.length, end: head.length + old.length }
-  const same = (await workerMemory(project, prior, { tools: true, editShared: true }))!
-  expect(same.memory.observation.files).toBe(prior.observation.files)
-  const restricted = (await workerMemory(project, same.memory))!
-  expect(restricted.memory.observation.files).toBe(head + tail)
-  expect(restricted.text).not.toContain('shift_record')
-  const restored = (await workerMemory(project, restricted.memory, { tools: true, editShared: true }))!
-  expect(restored.memory.observation.files).toBe(head + tail)
-  expect(restored.text).toContain('shift_record')
+  const prior = (await workerMemory(project))!.memory
+  const stale = {
+    ...prior,
+    version: prior.version - 1,
+    observation: { ...prior.observation, files: 'Stale map', doctrine: 'Stale instructions' },
+  }
+  const fresh = await workerMemory(project, stale)
+  expect(fresh?.changed).toBe(true)
+  expect(fresh?.text).not.toContain('Stale')
+  expect(fresh?.memory.version).toBe(prior.version)
+  expect((await workerMemory(project, fresh!.memory))?.text).toBe(fresh!.text)
 })
 
 test('every main level maintains project knowledge even when shifts are restricted', async () => {

@@ -6,6 +6,7 @@ import {
   type CompactionResult,
   type ExtensionAPI,
   type ExtensionContext,
+  formatSkillsForPrompt,
   type InputEvent,
   SettingsManager,
   type ToolResultEvent,
@@ -17,7 +18,9 @@ import {
   afterTool,
   afterTurn,
   afterWrite,
+  annotationLine,
   atPrompt,
+  attachSkills,
   awaitReplacement,
   beforeTool,
   checkpointChanged,
@@ -67,7 +70,6 @@ import {
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
-  reusableSessionFiles,
   SESSION_FILES_VERSION,
   sessionDoctrine,
   type SessionFile,
@@ -82,6 +84,12 @@ import {
   type ShiftRole,
   type ShiftStart,
   shownTools,
+  skillAccess,
+  type SkillFile,
+  skillNotices,
+  type SkillReceipt,
+  skillRows,
+  type SkillUpdate,
   SOURCES,
   startSession,
   startupRole,
@@ -105,6 +113,7 @@ import {
   type LetterOffer,
   OFFER_ENTRY,
   once,
+  promptSkills,
   receipts,
   SUGGESTION_ENTRY,
   WAIT_ENTRY,
@@ -113,6 +122,8 @@ import { piWorker } from './pi/worker'
 import { branchReminder } from './reminders'
 import { startupPort, toolPath } from './store'
 
+const skillEntry = 'shift:skills'
+type SkillDelivery = { root: string; session: string; started: boolean; stamp: number; receipt: SkillReceipt; updates: SkillUpdate[] }
 const nativeEntry = 'shift:native'
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
 
@@ -135,6 +146,10 @@ export default function shift(pi: ExtensionAPI): void {
   let carried: Suggestions | undefined
   const worker = piWorker(pi, child, () => ({ role, editShared }))
   let acceptPrompt: (() => Promise<void>) | undefined
+  // The loader is only a candidate list. Other extensions can still change
+  // it before pi builds the system message.
+  let candidates: (SkillFile & { section: string })[] = []
+  let forced = () => false
   let nativeMessage: string | undefined
   pi.on('context_with_system', async (event, ctx) => {
     if (
@@ -147,6 +162,72 @@ export default function shift(pi: ExtensionAPI): void {
       const confirm = acceptPrompt
       acceptPrompt = undefined
       await confirm()
+    }
+    if (!child && role === 'main' && candidates.length) {
+      const manager = ctx.sessionManager
+      promptSkills.delete(manager)
+      if (forced()) return
+      const session = manager.getSessionId()
+      const token = generation
+      let catalog: string | null | undefined
+      for (const message of event.messages)
+        if (message.role === 'system' && message.sections && 'skills' in message.sections) catalog = message.sections.skills
+      if (!catalog) return
+      const files = candidates
+        .filter(row => row.section && catalog.includes(row.section))
+        .map(({ name, file, scope }) => ({ name, file, scope }))
+      if (!files.length) return
+      const project = await branchProject(ctx)
+      await attachSkills(project, files)
+      const view = await skillRows(project).catch(() => undefined)
+      if (!view || token !== generation || manager.getSessionId() !== session) return
+      promptSkills.set(manager, { session, root: ctx.cwd, files })
+      const branch = manager.getBranch()
+      const start = branch.findLastIndex(entry => entry.type === 'compaction')
+      const history: SkillDelivery[] = []
+      for (const entry of branch.slice(start + 1)) {
+        if (entry.type !== 'custom' || entry.customType !== skillEntry) continue
+        const item = entry.data as SkillDelivery
+        if (item.session === session && item.root === ctx.cwd && (!item.started || project.started)) history.push(item)
+      }
+      const last = history.at(-1)
+      const allowed = skillAccess(project, view)
+      const at = event.messages.findLastIndex(message => message.role === 'user')
+      const user = event.messages[at]
+      if (
+        user?.role === 'user' &&
+        last?.stamp !== user.timestamp &&
+        !event.messages.slice(at + 1).some(message => message.role === 'assistant' || message.role === 'toolResult')
+      ) {
+        const notice = await skillNotices(view, last?.receipt, project.started ? row => annotationLine(project, row) : undefined, allowed)
+        if (token !== generation || manager.getSessionId() !== session) return
+        if (notice.text || Object.keys(last?.receipt ?? {}).length !== Object.keys(notice.receipt).length) {
+          const current = {
+            root: ctx.cwd,
+            session,
+            started: project.started,
+            stamp: user.timestamp,
+            receipt: notice.receipt,
+            updates: notice.updates,
+          }
+          pi.appendEntry(skillEntry, current)
+          history.push(current)
+        }
+      }
+      // context_with_system transforms a copy. Replay accepted notes at the
+      // same user message, only on the branch where they were delivered.
+      if (!history.length) return
+      const messages = [...event.messages]
+      for (const item of history.toReversed()) {
+        const at = messages.findLastIndex(message => message.role === 'user' && message.timestamp === item.stamp)
+        if (at < 0) continue
+        const lines = []
+        for (const row of item.updates) if (await allowed(row.id, row.paths)) lines.push(row.text)
+        const content = lines.join('\n\n')
+        if (content) messages.splice(at + 1, 0, { role: 'custom', customType: skillEntry, content, display: false, timestamp: item.stamp })
+      }
+      if (token !== generation || manager.getSessionId() !== session) return
+      return { messages }
     }
     if (child ? (await profile) === 'off' : role !== 'worker') return
     const first = event.messages[0]
@@ -306,19 +387,18 @@ export default function shift(pi: ExtensionAPI): void {
           map: SessionFile | null
           counts?: string
           others?: SessionFile[]
-          mapIndex?: number
+          mapIndex: number
           version?: number
           doctrine?: string
         } | null
-        if (!saved || !reusableSessionFiles(saved.version) || !saved.others || !saved.doctrine || saved.root !== ctx.cwd) {
-          looks = FRESH_LOOKS
+        if (!saved || saved.version !== SESSION_FILES_VERSION || !saved.others || !saved.doctrine || saved.root !== ctx.cwd) {
+          looks = saved?.root === ctx.cwd ? { ...FRESH_LOOKS, mapNotes: looks.mapNotes, ownerStarted: looks.ownerStarted } : FRESH_LOOKS
           break
         }
-        doctrine = saved.version === SESSION_FILES_VERSION ? saved.doctrine : ''
+        doctrine = saved.doctrine
         counts = saved.counts ?? ''
         mapFile = saved.map
-        // Earlier branches always delivered the map first.
-        records = mapFile ? saved.others.toSpliced(saved.mapIndex ?? 0, 0, mapFile) : saved.others
+        records = mapFile ? saved.others.toSpliced(saved.mapIndex, 0, mapFile) : saved.others
         break
       }
     }
@@ -517,6 +597,8 @@ export default function shift(pi: ExtensionAPI): void {
   // Tools are registered before the project is known, so an off project only takes them out of the active set.
   // A wait note survives a reload: the last wait entry on the branch says whether one is still undelivered.
   pi.on('session_start', async (event, ctx) => {
+    candidates = []
+    promptSkills.delete(ctx.sessionManager)
     if (nonTerminal(ctx)) {
       enabled = false
       role = 'unverified'
@@ -553,6 +635,8 @@ export default function shift(pi: ExtensionAPI): void {
   // Another branch has its own wait note, or none: a letter of the branch left behind never goes with this one.
   // Its history too: the gauge is counted anew from the branch.
   pi.on('session_tree', async (event, ctx) => {
+    candidates = []
+    promptSkills.delete(ctx.sessionManager)
     if (role === 'worker') worker.invalidate()
     if (!enabled) return
     // Returning to an existing tip keeps its working letter. Continuing from
@@ -587,6 +671,8 @@ export default function shift(pi: ExtensionAPI): void {
 
   // The doctrine every run; between turns a hint, and after a wait the letter, follow the owner's message.
   pi.on('before_agent_start', async (event, ctx) => {
+    candidates = []
+    promptSkills.delete(ctx.sessionManager)
     if (nonTerminal(ctx) || role === 'unverified') return
     if (role !== 'main') {
       const project = await branchProject(ctx)
@@ -596,6 +682,19 @@ export default function shift(pi: ExtensionAPI): void {
     acceptPrompt = undefined
     const project = once(ctx)
     const loadedProject = await follow(ctx, await project())
+    const options = event.systemPromptOptions
+    forced = () => options.forceSystemPrompt !== undefined
+    const skillReader = options.forceSystemPrompt === undefined && options.selectedTools?.some(name => name === 'read' || name === 'bash')
+    const entries = (skillReader && !options.sections.skills ? (options.skills ?? []) : []).filter(
+      skill =>
+        !skill.disableModelInvocation && (skill.sourceInfo?.scope === 'user' || skill.sourceInfo?.scope === 'project') && skill.description,
+    )
+    candidates = entries.map(skill => ({
+      name: skill.name,
+      file: skill.filePath,
+      scope: skill.sourceInfo.scope === 'user' ? 'global' : 'project',
+      section: formatSkillsForPrompt([skill]).match(/  <skill>\n[\s\S]*?\n  <\/skill>/)?.[0] ?? '',
+    }))
     if (!enabled) return
     // A task command from an earlier project, or one the owner removed or replaced: the instructions name the setup
     // tool instead. It is a file in its folder, not anything that sits at its path.
@@ -606,7 +705,7 @@ export default function shift(pi: ExtensionAPI): void {
       const { files, map } = await initialSession(loadedProject, carried ?? looks.map?.suggested)
       records = files
       mapFile = records.find(file => file.name === 'map') ?? null
-      looks = { ...looks, map, mapNotes: [] }
+      looks = { ...looks, map }
       carried = undefined
       counts = await taskCounts(loadedProject)
     }
@@ -629,8 +728,7 @@ export default function shift(pi: ExtensionAPI): void {
       start = startWithCounts(start, change)
     }
     event.systemPromptOptions.sections[MOD] = doctrine
-    // pi wraps contextFiles as project paths. Only real extras and previously delivered
-    // legacy entries belong there. Preserve the saved representation until compaction.
+    // Only project extras belong in contextFiles. pi wraps each of them as a path.
     const files = records
     loadedBlock = renderSessionFiles(files, counts)
     const extras = files.filter(file => file !== mapFile && !file.name)
@@ -753,6 +851,7 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
   pi.on('session_compact', async (event, ctx) => {
+    promptSkills.delete(ctx.sessionManager)
     const id = event.compactionEntry?.id
     if (id && (installed === id || id !== ctx.sessionManager.getBranch().findLast(entry => entry.type === 'compaction')?.id)) return
     installed = id

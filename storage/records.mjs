@@ -19,6 +19,14 @@ export const contentID = body => createHash('sha256').update(body).digest('hex')
 const validRevision = /^r-[0-9a-f]{16}$/
 const fixedRecords = new Set(['board', 'decisions', 'glossary', 'map', 'letter'])
 
+export function writeMarkdown(store, name, text, origin, current) {
+  const revision = `r-${store.next('working').toString(16).padStart(16, '0')}`
+  const source = name !== 'letter' && ['Web', 'CLI', 'Main', 'Worker'].includes(origin)
+  const next = { revision, text, ...(source && { origin, previous: current?.revision ?? '' }) }
+  store.working.set(name, next)
+  return next
+}
+
 function validRecord(name) {
   return fixedRecords.has(name) || !!knowledgeFile(name)
 }
@@ -45,14 +53,7 @@ export function workingOperation(store, r) {
   const records = currentRecords(store, r.session)
   if (r.action === 'working-list') return records
 
-  if (r.action === 'working-delete') {
-    if (!knowledgeFile(r.file)) throw new Error('only knowledge records can be deleted')
-    if (!r.revision || records[r.file]?.revision !== r.revision) {
-      throw revisionConflict(r.file)
-    }
-    store.working.delete(r.file)
-    return r.file
-  }
+  if (r.action !== 'working-write') throw Error('Unknown record action.')
 
   const changes = Object.entries(r.changes)
   if (!changes.length) throw new Error('no working record changes')
@@ -61,10 +62,9 @@ export function workingOperation(store, r) {
     const current = records[name]
     if ((current?.revision ?? '') !== change.revision) throw revisionConflict(name)
     if (current?.text === change.text) continue
-    const revision = `r-${store.next('working').toString(16).padStart(16, '0')}`
-    const origin = name !== 'letter' && ['Web', 'CLI', 'Main', 'Worker'].includes(r.origin) ? r.origin : null
-    const next = { revision, text: change.text, ...(origin ? { origin, previous: current?.revision ?? '' } : {}) }
-    store.working.set(recordKey(name, r.session), next)
+    if (knowledgeFile(name) && !current) throw new Error('Create an annotation with prepare and annotate.')
+    if (knowledgeFile(name) && !change.text.trim()) throw new Error('Use an explicit deletion to clear an annotation.')
+    const next = writeMarkdown(store, recordKey(name, r.session), change.text, name === 'letter' ? null : r.origin, current)
     records[name] = next
   }
   return records
