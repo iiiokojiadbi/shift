@@ -90,7 +90,7 @@ test('working batches and snapshot acceptance use the same revision rules', asyn
   )
   const records = await call({ action: 'working-list', session: 'writer' })
   assert.deepEqual(records, { board: board, ...local })
-  assert.deepEqual((await call(write('board', board.text, board.revision)))['board'], board)
+  assert.deepEqual(await call(write('board', board.text, board.revision)), { board })
 
   const snapshot = {
     ...begin('first'),

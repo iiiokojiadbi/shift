@@ -8,12 +8,15 @@ import {
   loadProject,
   type Project,
   sessionFiles,
+  skillDelivery,
   type SkillFile,
-  skillNotices,
   TOOLS,
 } from '../../../core/src'
+import { workerChanges } from '../../../core/src/context/changes'
+import { readRecords } from '../../../core/src/project/store'
 import { annotationGraph } from '../../../core/src/records/graph'
 import { existingBinding, saveSources } from '../../../core/src/records/sources'
+import { readDocuments } from '../../../core/src/tools/shift-read'
 import { nodeStore } from '../store'
 import { cleanup, isolateWorkspace, scratch } from './scratch'
 
@@ -34,9 +37,17 @@ async function request(root: string, fields: Record<string, unknown>) {
   return archiveCall(join(root, '.shift/history.db'), fields)
 }
 
-async function workspace(start = true) {
+async function workspace(start = true, observe?: (input: Record<string, unknown>, response: string) => unknown) {
   const root = await realpath(await scratch('unified'))
-  const store = { ...nodeStore, archive: async (dir: string, input: string) => JSON.stringify(await request(dir, JSON.parse(input))) }
+  const store = {
+    ...nodeStore,
+    archive: async (dir: string, input: string) => {
+      const fields = JSON.parse(input)
+      const response = JSON.stringify(await request(dir, fields))
+      await observe?.(fields, response)
+      return response
+    },
+  }
   const load = async (skills: SkillFile[] = [], actor = 'reader') => {
     const p = await loadProject(store, root, actor)
     await attachSkills(p, skills)
@@ -115,6 +126,49 @@ test('a private sentence grows into a multi-claim article under the same ID', as
   await run({ name: note.id, action: 'replace', revision: linked.revision, lines: '1', replacement: '# Renamed' })
   expect((await annotationGraph(await load())).edges.map(e => e.id)).toEqual(graph.edges.map(e => e.id))
   expect(await readFile(join(root, 'decoder.ts'), 'utf8')).toContain('false')
+})
+
+test.each(['bind', 'annotate'])('%s rejects equivalent ranges within one claim but keeps independent claims', async action => {
+  const { save, run, root, load } = await workspace()
+  await writeFile(join(root, 'range.txt'), 'Header\nRead once.\nTail')
+  const a = { path: 'range.txt', lines: '2' }
+  const b = { ...a, lines: '2-2' }
+  const note = await save({ annotation: 'new', replacement: '## First\nA\n## Second\nB' })
+  const prepare = (places: object[]) =>
+    run(
+      action === 'bind'
+        ? { action: 'bind', name: note.id, section: 'First', sources: places, reason: 'Verified.' }
+        : { action: 'prepare', annotation: note.id, places: places.map(t => ({ ...t, claim: 'First' })) },
+    )
+  await expect(prepare([a, b])).rejects.toThrow(/once|already selected/)
+  await expect(prepare([b, { ...a, routeOnly: true }])).rejects.toThrow(/once|already selected/)
+  expect((await annotationGraph(await load())).edges).toHaveLength(0)
+  await save({
+    annotation: note.id,
+    places: [
+      { ...a, claim: 'First' },
+      { ...b, claim: 'Second' },
+    ],
+  })
+  const graph = await annotationGraph(await load())
+  expect(graph.edges).toHaveLength(2)
+  expect(new Set(graph.edges.map(e => e.id)).size).toBe(2)
+  expect(new Set(graph.edges.map(e => e.to)).size).toBe(1)
+  if (action === 'annotate') await expect(prepare([b])).rejects.toThrow(/once|already selected/)
+})
+
+test('retaining a moved line and adding it again requires an explicit replacement', async () => {
+  const { save, run, root, load } = await workspace()
+  const body = 'Before\nImportant part.\nAfter'
+  const path = 'moved.txt'
+  await writeFile(join(root, path), body)
+  const old = await save({ annotation: 'new', places: [{ path, lines: '2' }] })
+  const prior = (await annotationGraph(await load())).edges[0]!
+  await writeFile(join(root, path), 'New start\n' + body)
+  const changes = { annotation: old.id, places: [{ path, lines: '3-3' }] }
+  await expect(run({ action: 'prepare', ...changes })).rejects.toThrow(/once|already selected/)
+  await save({ ...changes, detach: [1], revision: old.revision })
+  expect((await annotationGraph(await load())).edges).toMatchObject([{ id: prior.id, to: prior.to }])
 })
 
 test('one source can support two notes and multiple claims independently across movement and deletion', async () => {
@@ -198,27 +252,29 @@ test('a client-confirmed skill has isolated global and local additions, even wit
   expect(JSON.stringify(graph)).not.toContain(skillRoot)
   expect(await map(view)).toContain('browser [project]')
   expect(await map(view)).toContain('browser [global]')
+  expect((await view.working!.get(issue.id))?.text).toContain('Local login')
+  await attachSkills(view, [])
+  expect(await map(view)).not.toContain('browser [')
+  expect(await readDocuments(view, { role: 'main' }, { annotation: 'annotations' })).not.toContain('Local login')
+  expect(await view.working!.get(issue.id)).toBeUndefined()
+  await attachSkills(view, [skill])
+  expect(await map(view)).toContain('browser [project]')
   expect(await a.run({ annotation: global.id }, [skill])).toContain('Observe the loading flag.')
   expect(await b.run({ annotation: 'annotations' }, [skill])).not.toContain('Local login')
   const cold = await none.load([skill])
   expect(cold.started).toBe(false)
   expect(await sessionFiles(cold)).toEqual([])
-  const offered = await skillNotices(cold.skills!)
-  expect((await skillNotices(cold.skills!)).text).toContain('Observe the loading flag.')
-  expect((await skillNotices(cold.skills!, offered.receipt)).text).toBe('')
+  const delivery = (await skillDelivery(cold, [skill]))!
+  const offered = (await delivery.offer())!
+  expect((await delivery.offer())!.text).toContain('Observe the loading flag.')
+  expect(await delivery.offer(offered.receipt)).toBeUndefined()
   expect(offered.text).not.toContain('Local login')
-  const five = {
-    ...cold.skills!,
-    notes: Array.from({ length: 5 }, (_, i) => ({ ...cold.skills!.notes[0]!, id: 'G#' + (i + 1), text: 'x'.repeat(1000) + ' END' + i })),
-  }
-  const first = await skillNotices(five)
-  expect(first.text.length).toBeLessThanOrEqual(4000)
-  expect(first.text).toContain('sft skill FILE')
-  const rest = await skillNotices(five, first.receipt)
-  expect(rest.text).toContain('END4')
-  expect(rest.text).not.toContain('END0')
-  expect((first.text + rest.text).match(/END/g)).toHaveLength(5)
-  expect((await skillNotices(five, rest.receipt)).text).toBe('')
+  const projectDelivery = (await skillDelivery(await a.load(), [skill]))!
+  const startup = (await projectDelivery.offer())!
+  expect(startup.text).toContain('browser [project]')
+  expect(startup.text).toContain('browser [global]')
+  expect(await projectDelivery.replay(startup.updates)).toBe(startup.text)
+  expect(await projectDelivery.offer(startup.receipt)).toBeUndefined()
   expect(await nodeStore.exists(join(none.root, '.shift'))).toBe(false)
   expect(await annotationGraph(await a.load())).toEqual({ nodes: [], edges: [] })
   expect(await a.run({ name: issue.id })).not.toContain('Local login')
@@ -231,14 +287,57 @@ test('a client-confirmed skill has isolated global and local additions, even wit
   await writeFile(file, source.replace('twice', 'once'))
   const updated = await a.load([skill])
   expect(await a.run({ annotation: 'review' }, [skill])).toContain(global.id)
-  const active = await skillNotices(updated.skills!, offered.receipt)
+  const changed = (await skillDelivery(cold, [skill]))!
+  const active = (await changed.offer(offered.receipt))!
   expect(active.text).toContain('review before use')
-  expect((await skillNotices({ skills: updated.skills!.skills, notes: [] }, active.receipt)).text).toContain('no longer available')
   expect((await annotationGraph(updated)).edges.every(e => e.check === 'review')).toBe(true)
   await expect(request(a.root, { ...fields, input: { text: 'Use CASE-22' } })).rejects.toThrow('project data')
   await expect(a.save({ annotation: 'new', places: [{ skill: 'browser', path: '../other.md' }] }, [skill])).rejects.toThrow()
   await expect(a.save({ annotation: 'new', places: [{ skill: 'browser' }] }, [skill, { ...skill, file: duplicate }])).rejects.toThrow()
   expect(await readFile(file, 'utf8')).toBe(source.replace('twice', 'once'))
+  const remove = { action: 'global-note', file, input: { id: global.id, previous: global.revision, remove: true } }
+  const removal = await request(a.root, remove)
+  await request(a.root, { ...remove, revision: removal.revision })
+  const after = (await skillDelivery(cold, [skill]))!
+  const deleted = (await after.offer(active.receipt))!
+  expect(deleted.text).toContain('no longer available')
+  expect(await after.offer(deleted.receipt)).toBeUndefined()
+})
+
+test('skill delivery pages whole global notes outside projects and keeps their bodies out of project maps', async () => {
+  const file = join(await scratch('skill-budget'), 'SKILL.md')
+  await writeFile(file, '# Browser')
+  const skill: SkillFile = { name: 'browser', scope: 'global', file }
+  const received: string[] = []
+  const active = await workspace(true, (_, response) => received.push(response))
+  const none = await workspace(false)
+  for (let i = 0; i < 5; i++) {
+    const input = { action: 'global-note', file, input: { text: 'Note ' + i + '\n' + 'x'.repeat(1000) + ' END' + i } }
+    const plan = await request(active.root, input)
+    await request(active.root, { ...input, revision: plan.revision })
+  }
+  const p = await active.load()
+  const project = (await skillDelivery(p, [skill]))!
+  const brief = (await project.offer())!
+  expect(brief.updates).toHaveLength(5)
+  expect(await project.offer(brief.receipt)).toBeUndefined()
+  expect(p.skills).toBeUndefined()
+  await map(await active.load([skill]))
+  expect(received.join('')).not.toContain('xxxx')
+  const id = brief.updates[1]!.id
+  expect(await active.run({ annotation: id }, [skill])).toContain('END1')
+  expect(received.join('')).not.toContain('END2')
+  const cold = await none.load()
+  const reader = (await skillDelivery(cold, [skill]))!
+  const first = (await reader.offer())!
+  expect(first.text.length).toBeLessThanOrEqual(4000)
+  expect(first.text).toContain('sft skill FILE')
+  const rest = (await reader.offer(first.receipt))!
+  expect(rest.text).toContain('END4')
+  expect(rest.text).not.toContain('END0')
+  expect((first.text + rest.text).match(/END/g)).toHaveLength(5)
+  expect(await reader.offer(rest.receipt)).toBeUndefined()
+  expect(await nodeStore.exists(join(none.root, '.shift'))).toBe(false)
 })
 
 test('only exact adjacent edits carry authorship and a hidden place hides the whole relationship', async () => {
@@ -260,6 +359,159 @@ test('only exact adjacent edits carry authorship and a hidden place hides the wh
     expect(await run({ annotation: 'at', path: 'docs/a.md' }, [], role)).not.toContain(mark.id)
     await expect(run({ annotation: mark.id }, [], role)).rejects.toThrow('unavailable')
   }
+})
+
+test('a cold ID read, the startup map and change detection leave unrelated articles in the archive', async () => {
+  const calls: { action: unknown; projection: unknown; response: string }[] = []
+  const { load, save, run, root } = await workspace(true, ({ action, projection }, response) =>
+    calls.push({ action, projection, response }),
+  )
+  const first = await save({ annotation: 'new', replacement: 'Selected detail' })
+  const marker = 'Unrelated body stays in SQLite. '
+  const body = '# Other article\n\nShort introduction.\n\n' + marker.repeat(1300)
+  await writeFile(join(root, 'source.txt'), 'initial')
+  await save({ annotation: 'new', replacement: body, places: [{ path: 'source.txt' }] })
+  const check = () => {
+    expect(calls.some(call => call.response.includes(marker))).toBe(false)
+    expect(calls.reduce((total, call) => total + call.response.length, 0)).toBeLessThan(20000)
+    calls.length = 0
+  }
+  calls.length = 0
+  for (const field of ['annotation', 'name']) {
+    for (const role of ['main', 'worker'] as const) {
+      expect(await readDocuments(await load(), { role }, { [field]: first.id })).toContain('Selected detail')
+      if (field === 'annotation') expect(calls.map(item => item.action)).toEqual(['annotation-index', 'annotation-report'])
+      check()
+    }
+  }
+  expect(await map(await load())).toContain('#2 Other article — Short introduction.')
+  expect(calls.some(item => item.projection === 'summary')).toBe(true)
+  check()
+  expect(await run({ annotation: 'at', path: 'source.txt' })).toContain('Other article')
+  check()
+  const seen = (await changedRecords(await load(), null, 'other')).seen
+  expect(calls.filter(item => item.projection === 'outlines')).toHaveLength(1)
+  check()
+  await run({ name: first.id, action: 'replace', revision: first.revision, lines: 'all', replacement: 'Updated detail' })
+  expect((await changedRecords(await load(), seen, 'other')).body).toContain('#1')
+  check()
+  const snapshot = await readRecords(await load())
+  expect(snapshot?.knowledge.some(item => item.text === body)).toBe(true)
+  expect(calls.filter(item => item.projection === 'records')).toHaveLength(1)
+})
+
+test('changed notes reach each observer in one body batch while unchanged articles stay in the archive', async () => {
+  const batches: string[][] = []
+  const { save, load } = await workspace(true, (query, response) => {
+    if (query.projection === 'records') batches.push(Object.keys(JSON.parse(response)).sort())
+  })
+  const notes = []
+  for (const replacement of ['One', 'Two', 'Three']) notes.push(await save({ annotation: 'new', replacement }))
+  const p = await load()
+  const headers = await p.working!.headers()
+  expect(await p.working!.headers()).toBe(headers)
+  const main = await changedRecords(p, null, 'unknown')
+  const worker = await workerChanges(await load(), [])
+  expect(batches).toEqual([])
+  for (const note of notes.slice(0, 2)) await save({ annotation: note.id, replacement: 'Changed ' + note.id })
+  const mainUpdate = await changedRecords(await load(), main.seen, 'other')
+  expect(mainUpdate.body).toContain('#1')
+  expect(mainUpdate.body).toContain('#2')
+  expect(batches).toEqual([['#1', '#2']])
+  const workerUpdate = await workerChanges(await load(), [], worker.watch)
+  expect(workerUpdate.notice).toContain('#2')
+  expect(batches).toEqual([
+    ['#1', '#2'],
+    ['#1', '#2'],
+  ])
+})
+
+test('a runtime that ignores the requested annotation cannot return another ID', async () => {
+  const { save, load } = await workspace()
+  await save({ annotation: 'new', replacement: 'Unrelated text' })
+  const p = await load()
+  const original = p.store.archive!
+  p.store.archive = async (dir, fields) => {
+    const query = JSON.parse(fields)
+    if (query.action === 'annotation-index') delete query.filter
+    return original(dir, JSON.stringify(query))
+  }
+  await expect(readDocuments(p, { role: 'main' }, { annotation: '#999' })).rejects.toThrow('matching archive runtime')
+})
+
+test.each(['working-list', 'working-write'])('late %s cannot publish articles into a different skill catalog', async action => {
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let delay = false
+  const { root, load, save } = await workspace(true, async query => {
+    if (!delay || query.action !== action) return
+    delay = false
+    entered.resolve()
+    await release.promise
+  })
+  const file = join(root, 'SKILL.md')
+  await writeFile(file, '# Demo')
+  const skill: SkillFile = { name: 'demo', file, scope: 'project' }
+  const note = await save({ annotation: 'new', replacement: 'Earlier advice', places: [{ skill: 'demo' }] }, [skill])
+  const p = await load([skill])
+  const working = p.working!
+  const revision = action === 'working-write' ? (await working.get(note.id))!.revision : ''
+  delay = true
+  const inFlight = action === 'working-write' ? working.put({ [note.id]: { revision, text: 'Updated advice' } }) : working.index()
+  await entered.promise
+  try {
+    await attachSkills(p, [])
+    expect(await working.get(note.id)).toBeUndefined()
+  } finally {
+    release.resolve()
+  }
+  if (action === 'working-write') await inFlight
+  else await expect(inFlight).rejects.toThrow('Record access changed')
+  expect(await working.get(note.id)).toBeUndefined()
+  expect(await map(p)).not.toContain('advice')
+  await attachSkills(p, [skill])
+  expect((await working.get(note.id))?.text).toBe(action === 'working-write' ? 'Updated advice' : 'Earlier advice')
+})
+
+test('an index loaded without skills cannot retain access from a temporary catalog', async () => {
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let delay = false
+  const { root, load, save } = await workspace(true, async query => {
+    if (delay && query.action === 'working-list') {
+      entered.resolve()
+      await release.promise
+    }
+  })
+  const file = join(root, 'SKILL.md')
+  await writeFile(file, '# Demo')
+  const skill: SkillFile = { name: 'demo', file, scope: 'project' }
+  const note = await save({ annotation: 'new', replacement: 'Private advice', places: [{ skill: 'demo' }] }, [skill])
+  const p = await load()
+  delay = true
+  const first = p.working!.index()
+  await entered.promise
+  await attachSkills(p, [skill])
+  release.resolve()
+  await expect(first).rejects.toThrow('Record access changed')
+  await attachSkills(p, [])
+  expect(await p.working!.get(note.id)).toBeUndefined()
+  expect(await map(p)).not.toContain('Private advice')
+})
+
+test('an article or map cannot read a later revision through an earlier visibility check', async () => {
+  const { load, save, root } = await workspace()
+  const note = await save({ annotation: 'new', replacement: 'First revision' })
+  const p = await load()
+  await p.working!.index()
+  await save({ annotation: note.id, replacement: 'Second revision' })
+  await expect(p.working!.get(note.id)).rejects.toThrow('Annotation or evidence changed.')
+  await expect(readDocuments(p, { role: 'main' }, { annotation: 'annotations' })).rejects.toThrow('Annotation or evidence changed.')
+  const ready = await load()
+  await ready.working!.index()
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nexclude=["secret.txt"]\n')
+  await expect(ready.working!.get(note.id)).rejects.toThrow()
+  expect((await (await load()).working!.get(note.id))?.text).toBe('Second revision')
 })
 
 test('a graph read does not fetch all working articles and exact reattachment preserves edge keys', async () => {
@@ -367,6 +619,33 @@ test('a graph projection rejects a mixed read without transferring unrelated art
   }
   await expect(annotationGraph(p, { path: 'x.txt' })).rejects.toThrow('changed')
   expect((await annotationGraph(await load(), { path: 'x.txt' })).edges).toHaveLength(2)
+})
+
+test('relabeling a moved line does not certify a different source in the same claim', async () => {
+  const { save, run, root, load } = await workspace()
+  const text = 'One\nRead the receipt first.\nTwo'
+  await writeFile(join(root, 'first.txt'), text)
+  await writeFile(join(root, 'second.txt'), 'Original')
+  const note = await save({ annotation: 'new', replacement: 'Wait for the receipt.' })
+  const bind = async (lines: string, caption: string) => {
+    const req = {
+      action: 'bind',
+      name: note.id,
+      reason: 'Checked both.',
+      sources: [{ path: 'first.txt', lines, note: caption }, { path: 'second.txt' }],
+    }
+    const { revision } = JSON.parse(await run(req))
+    return JSON.parse(await run({ ...req, revision }))
+  }
+  await bind('2', 'Old')
+  const before = await annotationGraph(await load())
+  await writeFile(join(root, 'first.txt'), 'Header\n' + text)
+  await writeFile(join(root, 'second.txt'), 'Changed')
+  expect((await bind('3', 'New')).navigationOnly).toBe(true)
+  const after = await annotationGraph(await load())
+  expect(after.edges.map(e => e.id)).toEqual(before.edges.map(e => e.id))
+  expect(after.edges.every(e => e.check === 'review')).toBe(true)
+  expect(after.edges[0]?.note).toBe('New')
 })
 
 test.each([false, true])('navigation reordering cannot certify an edited line or silently move a route, routeOnly=%s', async routeOnly => {

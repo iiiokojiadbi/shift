@@ -5,7 +5,6 @@ import {
   acknowledgeWorkerWrite,
   acknowledgeWrite,
   afterTool,
-  annotationLine,
   atPrompt,
   attachSkills,
   beforeTool,
@@ -57,11 +56,9 @@ import {
   SHIFT_NOW,
   SHIFT_NOW_DESCRIPTION,
   type ShiftRole,
-  skillAccess,
+  skillDelivery,
   type SkillFile,
-  skillNotices,
   type SkillReceipt,
-  skillRows,
   startSession,
   startWithCounts,
   type Suggestions,
@@ -630,29 +627,21 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
         scope: item._source?.level === 'user' ? 'global' : 'project',
       }))
       if (files.length) {
-        const scoped = { ...project }
-        await attachSkills(scoped, files)
-        const view = await skillRows(scoped).catch(() => undefined)
+        const delivery = await skillDelivery(project, files)
         if (!current(ctx, token)) return
-        if (view) {
+        if (delivery) {
           const entries = ctx.sessionManager.getBranch()
           const boundary = entries.findLastIndex(item => 'type' in item && (item.type === 'compaction' || item.type === 'reset_boundary'))
           const last = entries.findLast((item, i) => i > boundary && item.customType === skillEntry)
           const prior = last?.data as { session: string; root: string; enabled: boolean; receipt: SkillReceipt } | undefined
           const receipt = prior?.session === session && prior.root === root && prior.enabled === enabled ? prior.receipt : undefined
-          const notice = await skillNotices(
-            view,
-            receipt,
-            enabled ? row => annotationLine(scoped, row) : undefined,
-            skillAccess(scoped, view),
-          )
+          const notice = await delivery.offer(receipt)
           if (!current(ctx, token)) return
-          additions = notice.text
+          additions = notice?.text ?? ''
           confirmSkills = () => {
             if (!current(ctx, token)) return
             promptSkills = files
-            if (additions || Object.keys(receipt ?? {}).length !== Object.keys(notice.receipt).length)
-              omp.appendEntry(skillEntry, { session, root, enabled, receipt: notice.receipt })
+            if (notice) omp.appendEntry(skillEntry, { session, root, enabled, receipt: notice.receipt })
           }
           if (!enabled && !additions) confirmSkills()
         }

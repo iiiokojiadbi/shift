@@ -77,7 +77,7 @@ export async function editRecord(
   if (base === null && (await project.store.exists(location, 'checked'))) throw Error('Unreadable user record')
   if (base?.includes('\ufffd') || base?.includes('\0')) throw Error('Expected UTF-8 Markdown')
   const name = project.working?.key(path)
-  const record = name ? (await project.working?.all())?.[name] : undefined
+  const record = name ? await project.working?.get(name) : undefined
   const version = (text: string | null, rev?: string) =>
     createHash('sha256')
       .update(JSON.stringify([path, rev ?? 'file', text]))
@@ -105,6 +105,6 @@ export async function editRecord(
       throw Error(conflict)
     throw error
   }
-  const saved = name && (await project.working?.all())?.[name]
+  const saved = name && (await project.working?.get(name))
   return result(text, version(text, saved ? saved.revision : undefined))
 }

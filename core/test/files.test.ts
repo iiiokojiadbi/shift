@@ -21,8 +21,8 @@ test('a mismatched archive runtime cannot silently drop link and source metadata
   }
   const project = await loadProject(store, ROOT, 'reader')
   await expect(project.working!.all()).rejects.toThrow('matching archive runtime')
-  expect(project.working?.annotations).toEqual([])
-  expect(project.working?.sources).toEqual([])
+  await expect(project.working!.index()).rejects.toThrow('matching archive runtime')
+  await expect(project.working!.sources()).rejects.toThrow('matching archive runtime')
 })
 
 test('the glossary: one article a word, Means present, an avoided word used nowhere', () => {

@@ -4,7 +4,7 @@ import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, LETTER, MAP, SETTINGS } from '..
 import { textFingerprint } from '../markdown'
 import { dirname, join } from '../paths'
 import { type Project } from '../project/load'
-import { readRecords } from '../project/store'
+import { fixedRecords } from '../project/store'
 import { budgetNotice, decisionSnapshot, type DecisionTotals } from '../records/decision-budget'
 import { recordLabel } from '../records/names'
 import { observeSources } from '../records/sources'
@@ -58,13 +58,28 @@ export async function changedRecords(
   const addresses: AddressNotices = []
   const external = new Map<string, string>()
   const records = watchedFiles(project)
+  const pending: { path: string; stamp: string; was: string }[] = []
   for (const [path, stamp] of Object.entries(await recordStamps(project, records))) {
     const was = seen && Object.hasOwn(seen, path) ? (seen[path] ?? '') : ''
-    const at = was.lastIndexOf('#')
-    if (!check.due && at !== -1 && was.slice(0, was.indexOf('#')) === stamp) {
+    if (!check.due && was.includes('#') && was.slice(0, was.indexOf('#')) === stamp) {
       now[path] = was
       continue
     }
+    if (knowledgePath(path) && project.working) {
+      const print = await project.working.outline(path)
+      if (print) {
+        const entry = `${stamp}#${JSON.stringify(print)}#${print.hash}`
+        if (!seen || entry === was) {
+          now[path] = entry
+          continue
+        }
+      }
+    }
+    pending.push({ path, stamp, was })
+  }
+  await project.working?.preload(pending.map(item => item.path))
+  for (const { path, stamp, was } of pending) {
+    const at = was.lastIndexOf('#')
     const text = await project.store.read(`${project.root}/${path}`)
     if (text === null) {
       if (was) now[path] = was
@@ -116,7 +131,7 @@ export async function changedRecords(
   } else if (sources) now[':sources'] = sources
   check.finish(now)
 
-  const work = changed.length ? await readRecords(project) : null
+  const work = changed.length ? await fixedRecords(project) : null
   let broken = false
   for (const path of changed) {
     const problem = path === LETTER ? await letterProblem(project) : work === null ? null : checkWritten(path, work, project)
@@ -162,7 +177,7 @@ async function recordStamps(project: Project, own: Set<string>): Promise<Seen> {
   ])
 
   const result: Seen = Object.assign({}, ...parts)
-  for (const path of project.working?.skillRecords() ?? []) delete result[path]
+  for (const path of (await project.working?.skillRecords()) ?? []) delete result[path]
   return result
 }
 

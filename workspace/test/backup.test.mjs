@@ -54,7 +54,8 @@ test('a private backup restores IDs, text, revision fences, links and counters w
   const { root, dir, parent, run } = await setup()
   const request = call(root)
   const runHere = (...args) => run(root, ...args)
-  const source = await request({ action: 'working-write', changes: { letter: { text: 'NEVER EXPORT' } } })
+  await request({ action: 'working-write', changes: { letter: { text: 'NEVER EXPORT' } } })
+  const source = await request({ action: 'working-list' })
   const create = async (send, replacement) => {
     const input = { settings: 'schema_version = 4\n', id: 'new', replacement, places: [], detach: [] }
     const { revision } = await send({ ...input, action: 'annotation-preview' })
@@ -176,7 +177,8 @@ test('native history restores an opted-in letter without making it a wait', asyn
   const request = call(root)
   const session = 'main'
   const letter = 'Native history fixture'
-  const records = await request({ action: 'working-write', session, changes: { letter: { text: letter, revision: '' } } })
+  await request({ action: 'working-write', session, changes: { letter: { text: letter, revision: '' } } })
+  const records = await request({ action: 'working-list', session })
   const expected = Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.revision]))
   const id = await request({
     action: 'native-shift',

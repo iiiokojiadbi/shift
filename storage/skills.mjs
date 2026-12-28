@@ -62,14 +62,32 @@ const belongs = (item, skill) => item.paths.length > 0 && item.paths.every(path 
 export async function skillView(entries, call) {
   const skills = availableSkills(entries)
   const shared = skills.filter(s => s.scope === 'global')
-  if (!shared.length) return { skills, notes: [] }
+  if (!shared.length) return { skills, index: [] }
   const db = globalDatabase()
-  if (!lstatSync(db, { throwIfNoEntry: false })) return { skills, notes: [] }
+  if (!lstatSync(db, { throwIfNoEntry: false })) return { skills, index: [] }
   const index = await call(db, { action: 'annotation-index' })
-  const selected = index.filter(row => shared.some(skill => belongs(row, skill)))
-  if (!selected.length) return { skills, notes: [] }
-  const notes = await call(db, { action: 'annotation-report', settings: null, selected, skills: shared })
-  return { skills, notes: notes.map(row => ({ ...row, id: 'G' + row.id })) }
+  return { skills, index: index.filter(row => shared.some(skill => belongs(row, skill))).map(row => ({ ...row, id: 'G' + row.id })) }
+}
+
+// The project reader checks access to every path before asking for text.
+// Reconfirm file identity and the selected global revisions on this request.
+export async function skillReport({ skills, selected, projection, match }, call) {
+  if (!['full', 'summary', 'graph'].includes(projection)) throw Error('Choose a skill view.')
+  const view = await skillView(skills, call)
+  const revisions = new Map(view.index.map(row => [row.id, row.revision]))
+  const subset = selected.map(({ id, revision }) => {
+    if (!revisions.has(id) || revisions.get(id) !== revision) throw Error('Skill annotation changed.')
+    return { id: id.slice(1), revision }
+  })
+  const notes = await call(globalDatabase(), {
+    action: 'annotation-report',
+    settings: null,
+    selected: subset,
+    skills: view.skills,
+    projection,
+    match,
+  })
+  return notes.map(row => ({ ...row, id: 'G' + row.id }))
 }
 
 // Publishing a global addition is a separate, explicit owner operation.
@@ -80,7 +98,7 @@ export async function globalNote(file, input, revision, call) {
   const view = await skillView([skill], call)
   if (!input) {
     if (revision) throw Error('Supply the same input with the preview revision.')
-    return view.notes
+    return view.index.length ? skillReport({ skills: [skill], selected: view.index, projection: 'full' }, call) : []
   }
   const { id = 'new', text, places = [{}], previous, remove = false, ...rest } = input
   if (Object.keys(rest).length || !Array.isArray(places) || !places.length || typeof remove !== 'boolean')
@@ -92,7 +110,7 @@ export async function globalNote(file, input, revision, call) {
       /(?:\b[A-Z][A-Z0-9]*-\d+\b|\.shift\/|file:\/\/|(?:^|\s)(?:\/|~\/|[a-z]:\\)|<letter\b)/m.test(text))
   )
     throw Error('Keep project data out of global skill notes.')
-  const old = view.notes.find(row => row.id === id)
+  const old = view.index.find(row => row.id === id)
   if (id !== 'new' && (!old || !previous || previous !== old.revision)) throw Error('Reread this skill annotation before editing.')
   if (id === 'new' && (remove || previous !== undefined)) throw Error('Choose an existing global annotation.')
   if (old && input.places !== undefined && !remove) throw Error('Edit the text alone or remove this note and prepare a new selection.')

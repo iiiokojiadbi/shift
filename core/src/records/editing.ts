@@ -152,17 +152,16 @@ async function prepareRecord(
     const kept = await keepRecordsOut(p)
     if ('deny' in kept) throw new Error(kept.deny)
   }
-  const all = await w.all()
   if (action === 'list' && raw.name === undefined)
     return (
-      Object.entries(all)
+      Object.entries(await w.headers())
         .filter(([n]) => w.key(w.path(n)))
         .map(([n, r]) => `${agentName(n)} ${agentRevision(r.revision)}`)
         .join('\n') || (w.session ? 'No current records. Use checkout to create one.' : 'No current records.')
     )
   if (!file) throw Error('Supply a Shift record name.')
   const name = agentName(file)
-  const r = all[name] ?? { revision: '', text: '' }
+  const r = (await w.get(name)) ?? { revision: '', text: '' }
   const visible = agentRevision(r.revision) || 'new'
   if (name.startsWith('#') && !r.revision) throw Error('Annotation unavailable.')
   if (action === 'list') return `${label} ${visible}`

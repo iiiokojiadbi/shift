@@ -18,6 +18,7 @@ export const archiveFiles = [
   'operations.mjs',
   'records.mjs',
   'annotations.mjs',
+  'places.mjs',
   'sources.mjs',
   'skills.mjs',
   'sqlite.mjs',

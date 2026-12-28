@@ -16,7 +16,8 @@ const writeJSON = (path: string, value: unknown) => writeFile(path, `${JSON.stri
 // imports into the shared source tree change when entries move to the package root.
 export async function stageModule(path: string, destination: string, target: string) {
   const prefix = '../'.repeat(target.split('/').length - 1) || './'
-  const text = (await readFile(path, 'utf8'))
+  const source = await readFile(path, 'utf8')
+  const text = (path.startsWith(join(ROOT, 'core/test/')) ? source.replace(/(from\s+['"])\.\.\/src\//g, '$1../core/') : source)
     .replace(/(from\s+['"])(?:\.\.\/)+core\/src\//g, `$1${prefix}core/`)
     .replace(/(from\s+['"])(?:\.\.\/)+core\/test\//g, '$1./')
   await writeFile(destination, text)
@@ -24,7 +25,8 @@ export async function stageModule(path: string, destination: string, target: str
 
 export async function addPluginTests(plugin: string) {
   await mkdir(join(plugin, 'tests'))
-  for (const name of ['archive-fixture.ts', 'data.ts']) await copyFile(join(ROOT, 'core/test', name), join(plugin, 'tests', name))
+  for (const name of ['archive-fixture.ts', 'data.ts'])
+    await stageModule(join(ROOT, 'core/test', name), join(plugin, 'tests', name), 'tests/' + name)
   const test = 'tests/shift.test.ts'
   await stageModule(join(ROOT, 'adapters/claude-code', test), join(plugin, test), test)
 }

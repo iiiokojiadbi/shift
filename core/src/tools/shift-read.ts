@@ -157,7 +157,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
   }
   const editable = !worker || (call.editShared === true && !call.subagent)
   const key = p.working?.key(path)
-  const current = key ? (await p.working!.all())[key] : undefined
+  const current = key ? await p.working!.get(key) : undefined
   const revision = editable ? current?.revision : undefined
   const text = current?.text ?? (await p.store.read(`${p.root}/${path}`))
   if (knowledge) await observeAddressSource(p, path, text)

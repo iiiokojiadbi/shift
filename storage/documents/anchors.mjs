@@ -5,11 +5,12 @@ import { codeBlocks, shadowBoundaries } from '../../core/src/markdown.ts'
 import { comparePassages, tokenPattern, windowSize as window } from './comparison.mjs'
 
 export { GLOSSARY, NAMES, SETTINGS } from '../../core/src/layout.ts'
+export { annotationCaption, canonicalLines, relatedText } from '../../core/src/records/places.ts'
 export { agentName, knowledgeFile } from '../../core/src/records/names.ts'
 export { parseSettings } from '../../core/src/project/settings.ts'
 export { documentFile } from '../../core/src/paths.ts'
 export { shadowMode, textFingerprint } from '../../core/src/markdown.ts'
-export { shadowShape, outlineText, characterCount } from '../../core/src/documents/shadow.ts'
+export { shadowShape, outlineText, characterCount, outlinePrint } from '../../core/src/documents/shadow.ts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const maxLines = 4096

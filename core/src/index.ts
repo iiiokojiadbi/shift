@@ -83,4 +83,5 @@ export { keepRecordsOut, staleLayout } from './project/privacy'
 export { guideText, sessionDoctrine } from './context/instructions'
 
 export * from './records/skills'
-export { openedSkill, attachSkills, skillAccess, skillRows, annotationLine } from './records/annotations'
+export { attachSkills } from './records/annotation-reader'
+export { openedSkill, skillDelivery, type SkillReceipt, type SkillUpdate } from './records/skill-delivery'

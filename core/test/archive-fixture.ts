@@ -1,5 +1,8 @@
 // A small stand-in for the archive process protocol. The runtime tests exercise
 // transactions, retention, retries and the on-disk format.
+import { outlinePrint } from '../src/documents/shadow'
+import { annotationCaption } from '../src/records/places'
+
 type Entry = { id: string; about: string; state: string; files: Record<string, string> }
 export type ArchiveFixture = {
   working?: Record<string, { revision: string; text: string }>
@@ -11,12 +14,35 @@ export const emptyArchive = (): ArchiveFixture => ({ entries: [], waiting: {} })
 export function archiveFixture(state: ArchiveFixture, stdin: string): string {
   const query = JSON.parse(stdin)
   const entry = state.entries.find(item => item.id === query.id)
+  const records = Object.entries(state.working ?? {})
+  const annotations = records.filter(([name]) => name.startsWith('#')).map(([id, { revision }]) => ({ id, revision, paths: [] }))
+
   switch (query.action) {
     case 'map-entries':
       return '[]'
+    case 'annotation-index':
+      return JSON.stringify(
+        annotations.filter(row => (!query.filter?.annotation || row.id === query.filter.annotation) && !query.filter?.path),
+      )
+    case 'annotation-report': {
+      const ids = query.selected.map((item: { id: string }) => item.id) as string[]
+      const selected = records.filter(([name]) => ids.includes(name))
+      if (query.projection === 'records') return JSON.stringify(Object.fromEntries(selected))
+      if (query.projection === 'outlines')
+        return JSON.stringify(Object.fromEntries(selected.map(([name, row]) => [name, outlinePrint(row.text, query.shadow)])))
+      return JSON.stringify(
+        selected.map(([id, { revision, text }]) => ({
+          id,
+          revision,
+          places: [],
+          ...(query.projection === 'summary' ? { caption: annotationCaption(text) } : { text }),
+        })),
+      )
+    }
     case 'working-list':
       if (query.key === 'migration') return JSON.stringify({ format: 'SQLite', waiting: Object.keys(state.waiting).length, pending: 0 })
-      if (query.key === 'records') return JSON.stringify({ records: state.working ?? {}, annotations: [], sources: [] })
+      if (query.key === 'records')
+        return JSON.stringify({ records: Object.fromEntries(records.filter(([id]) => !id.startsWith('#'))), annotations, sources: [] })
       return JSON.stringify(state.working ?? {})
     case 'working-write': {
       state.working ??= {}
@@ -25,7 +51,7 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
         const next = (change.revision ? BigInt('0x' + change.revision.slice(2)) : 0n) + 1n
         state.working[key] = { revision: 'r-' + next.toString(16).padStart(16, '0'), text: change.text }
       }
-      return JSON.stringify(state.working)
+      return JSON.stringify(Object.fromEntries(Object.keys(query.changes).map(key => [key, state.working![key]])))
     }
     case 'native-current':
       return JSON.stringify(!!entry && entry.files.board === query.board && !state.waiting[query.delivery])

@@ -97,6 +97,29 @@ export function shadowTarget(path: string, shape: ShadowShape) {
   return { path, sections, addresses }
 }
 
+// A session remembers only fingerprints and section names, never a second copy
+// of a document. Small unsectioned files can also identify a changed span.
+export type OutlinePrint = { hash: number; sections?: [string, number][]; rows?: number[] }
+export function outlinePrint(text: string, shadow: HeadingMode = false): OutlinePrint {
+  if (shadow) return shadowPrint(shadowShape(text, false, shadow))
+  const body = text
+  const lines = body.split('\n')
+  const hash = textFingerprint(body)
+  const base = { hash }
+  const topics = headings(body).filter(heading => heading.level === 2)
+  if (!topics.length) return lines.length <= 512 ? { hash, rows: lines.map(textFingerprint) } : base
+  const sections: [string, number][] = topics.map((heading, i) => [
+    heading.title,
+    textFingerprint(
+      lines
+        .slice(heading.line, (topics[i + 1]?.line ?? lines.length + 1) - 1)
+        .join('\n')
+        .trim(),
+    ),
+  ])
+  return { ...base, sections }
+}
+
 export function shadowPrint(shape: ShadowShape) {
   const { hash, boundaries, rows } = shape
   const base = { hash }

@@ -1,14 +1,14 @@
-import { sourceAccess, workerAccess } from '../documents/access'
 import { GLOSSARY, KNOWLEDGE, NAMES } from '../layout'
 import { isInside, normalize, stripDotPrefix } from '../paths'
-import { archiveCall, hasArchive } from '../project/archive'
+import { archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { readKnowledge } from '../project/store'
+import { annotationRows, annotationSelection, globalRows, placeReader } from './annotation-reader'
 import { knowledgeFile, recordLabel } from './names'
-import { expansion, overlaps } from './places'
+import { annotationCaption, expansion, overlaps, relatedText } from './places'
 import { agentRevision, storedRevision } from './revisions'
-import { skillContext, type SkillFile, skillLocation, type SkillView, visibleSkill } from './skills'
+import { skillLocation, visibleSkill } from './skills'
 
 export type AnnotationEntry = { id: string; revision: string; paths: string[] }
 type Place = {
@@ -32,21 +32,15 @@ type Located = Place & {
   currentLines?: string
 }
 export type Annotation = { origin?: string; previous?: string; id: string; revision: string; text: string; places: Located[] }
+export type AnnotationSummary = Omit<Annotation, 'text' | 'places'> & {
+  caption: string
+  sameText?: boolean
+  places: Omit<Located, 'edgeId' | 'placeId' | 'reason'>[]
+}
+type IndexRow = Annotation | AnnotationSummary
+type DisplayPlace = IndexRow['places'][number]
 const unavailable = 'Annotation unavailable.'
 const internal = (path: string) => path.startsWith(KNOWLEDGE + '/')
-
-function annotationContext(p: Project) {
-  return { settings: p.settingsText }
-}
-
-function placeAccess(p: Project) {
-  const shared = workerAccess(p)
-  const source = sourceAccess(p)
-  return (path: string) => {
-    if (path === GLOSSARY) return shared(GLOSSARY, false)
-    return internal(path) ? shared(path) : source([{ path }])
-  }
-}
 
 function placeLabel(p: Project, path: string) {
   const skill = visibleSkill(p, path)
@@ -54,40 +48,16 @@ function placeLabel(p: Project, path: string) {
   return path === GLOSSARY ? 'glossary' : recordLabel(path)
 }
 
-async function visible(p: Project) {
-  if (!p.store.nativeRecords || p.problem || !p.settings.enabled) return []
-  if (p.working) await p.working.all()
-  const index = p.working
-    ? p.working.annotations
-    : (await hasArchive(p))
-      ? await archiveCall<AnnotationEntry[]>(p, { action: 'annotation-index' })
-      : []
-  const allowed = placeAccess(p)
-  const result: AnnotationEntry[] = []
-  for (const item of index) {
-    // A common caption can name any of its places. Hide the whole mark if
-    // one lies outside the shared view, even when its other places match.
-    let ok = true
-    for (const path of item.paths)
-      if (!(await allowed(path))) {
-        ok = false
-        break
-      }
-    if (ok) result.push(item)
-  }
-  return result
+async function article(p: Project, id: string) {
+  const read = id.startsWith('G#') ? globalRows : annotationRows
+  const rows = await read(p, { projection: 'full', filter: { annotation: id } })
+  if (rows.length !== 1 || rows[0]?.id !== id) throw Error(unavailable)
+  return rows[0]!
 }
 
-export async function annotations(p: Project, id?: string, path?: string) {
-  const global = (p.skills?.notes ?? []).filter(row => (!id || row.id === id) && (!path || row.places.some(target => target.path === path)))
-  if (id?.startsWith('G#')) {
-    if (global.length !== 1) throw Error(unavailable)
-    return global
-  }
-  const selected = (await visible(p)).filter(row => (!id || row.id === id) && (!path || row.paths.includes(path)))
-  if (id && !selected.length) throw Error(unavailable)
-  if (!selected.length) return global
-  return [...(await archiveCall<Annotation[]>(p, { action: 'annotation-report', ...annotationContext(p), selected })), ...global]
+async function summaries(p: Project, path?: string, match?: string) {
+  const query = { projection: 'summary', match, filter: path ? { path } : undefined } as const
+  return [...(await annotationRows(p, query)), ...(await globalRows(p, query))]
 }
 
 function place(p: Project, raw: unknown): Place {
@@ -122,7 +92,7 @@ function place(p: Project, raw: unknown): Place {
   return { path: target, ...fields, note, claim, routeOnly, focus } as Place
 }
 
-function label(p: Project, row: Located) {
+function label(p: Project, row: DisplayPlace) {
   const path = placeLabel(p, row.path)
   const location = row.section ?? row.symbol ?? row.pointer
   return (
@@ -131,7 +101,7 @@ function label(p: Project, row: Located) {
 }
 export async function annotationNotice(p: Project, path: string, range?: import('./sources').ReadRange | import('./sources').ReadRange[]) {
   const selected = range ? (Array.isArray(range) ? range : [range]) : []
-  const rows = await annotations(p, undefined, path).catch(() => null)
+  const rows = await summaries(p, path).catch(() => null)
   if (!rows) return '[Annotation check unavailable.]\n\n'
   const ids = rows
     .filter(row =>
@@ -147,16 +117,11 @@ export async function annotationNotice(p: Project, path: string, range?: import(
   return ids.length ? '[Annotations: ' + ids.join(', ') + ']\n\n' : ''
 }
 
-const pending = (row: Located) => !['match', 'moved', 'route'].includes(row.state) || (!row.routeOnly && row.check !== 'match')
-function caption(item: Annotation) {
-  const first = item.text
-    .split(/\r?\n/)
-    .map(v => v.trim().replace(/^#{1,6}\s+/, ''))
-    .filter(Boolean)
-  const summary = first[0] ? (item.text.trimStart().startsWith('#') ? first.slice(0, 2).join(' — ') : first[0]) : ''
-  return summary.length > 240 ? summary.slice(0, 236).replace(/[\uD800-\uDBFF]$/, '') + '…' : summary
+const pending = (row: DisplayPlace) => !['match', 'moved', 'route'].includes(row.state) || (!row.routeOnly && row.check !== 'match')
+function caption(item: IndexRow) {
+  return 'caption' in item ? item.caption : annotationCaption(item.text)
 }
-export function annotationLine(p: Project, item: Annotation) {
+export function annotationLine(p: Project, item: IndexRow) {
   const reason = caption(item) || (item.places[0] ? label(p, item.places[0]) : '')
   const skill = item.places.map(place => visibleSkill(p, place.path)).find(Boolean)
   const scope = skill ? skill.name + ' [' + (item.id.startsWith('G#') ? 'global' : 'project') + '] · ' : ''
@@ -175,11 +140,11 @@ type Selection = 'review' | 'at'
 
 async function selectedAnnotations(p: Project, selection: Selection, path?: string) {
   if (p.problem || !p.settings.enabled || !p.store.nativeRecords) throw Error('Annotation check unavailable.')
-  const rows = await annotations(p, undefined, path)
+  const rows = await summaries(p, path)
   return rows.filter(row => selection === 'at' || row.places.some(pending)).sort((a, b) => compareNotes(a.id, b.id))
 }
 
-function summaryLine(p: Project, row: Annotation) {
+function summaryLine(p: Project, row: IndexRow) {
   const text = annotationLine(p, row)
   const issue = row.places.find(item => !['match', 'moved', 'route'].includes(item.state)) ?? row.places.find(pending)
   if (!issue) return text
@@ -192,7 +157,7 @@ function summaryLine(p: Project, row: Annotation) {
   return [
     '- ' + row.id,
     issue && 'review',
-    short(row.text),
+    short(caption(row)),
     short(label(p, lead)) + ' [' + lead.state + ']',
     row.places.length > 1 && row.places.length - 1 + ' other places',
     'Open by ID for details.',
@@ -241,9 +206,8 @@ export function formatAnnotationPage(page: Awaited<ReturnType<typeof annotationP
 }
 
 export async function readAnnotations(p: Project, id: string) {
-  const rows = await annotations(p, id === 'annotations' ? undefined : id)
-  if (id === 'annotations') return rows.map(item => annotationLine(p, item)).join('\n') || 'No annotations.'
-  const row = rows[0]!
+  if (id === 'annotations') return (await summaries(p)).map(item => annotationLine(p, item)).join('\n') || 'No annotations.'
+  const row = await article(p, id)
   return [
     row.id + ' ' + agentRevision(row.revision),
     row.text,
@@ -286,7 +250,7 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
   if (action !== 'prepare' && (typeof revision !== 'string' || !revision))
     throw Error('Supply the prepared revision or the current revision for deletion.')
   if (remove && storedRevision(String(revision)) === undefined) throw Error('Invalid record revision. Read the current annotation.')
-  const existing = id === 'new' ? undefined : (await visible(p)).find(row => row.id === id)
+  const existing = id === 'new' ? undefined : (await annotationSelection(p, { projection: 'full', filter: { annotation: id } }))[0]
   if (id !== 'new' && !existing) throw Error(unavailable)
   if (
     action === 'prepare' &&
@@ -295,9 +259,8 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
   )
     throw Error('Read the annotation and pass its current revision to prepare a detach.')
   const targets = places.map(item => place(p, item))
-  const allowed = placeAccess(p)
-  for (const target of targets)
-    if (!(await allowed(target.path))) throw Error('Choose a shared knowledge record, glossary or a visible project source.')
+  if (!(await placeReader(p)(targets.map(target => target.path))))
+    throw Error('Choose a shared knowledge record, glossary or a visible project source.')
   if (action !== 'prepare') {
     const kept = await keepRecordsOut(p)
     if ('deny' in kept) throw Error(kept.deny)
@@ -306,7 +269,7 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
   try {
     result = await archiveCall<{ id: string; revision?: string; removed?: boolean; places?: unknown }>(p, {
       action: action === 'prepare' ? 'annotation-preview' : 'annotation-save',
-      ...annotationContext(p),
+      settings: p.settingsText,
       origin: worker ? 'Worker' : 'Main',
       id,
       previous: existing?.revision,
@@ -363,9 +326,8 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
     const after = result.places.length
     if (after > Math.max(5, before)) advice.push(expansion(before, after))
     if ((id === 'new' || after > before) && (targets.length || replacement)) {
-      const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
-      const caption = typeof replacement === 'string' ? normalize(replacement) : ''
-      const rows = await annotations(p)
+      const match = typeof replacement === 'string' ? relatedText(replacement) : ''
+      const rows = await summaries(p, undefined, match)
       const other =
         rows.find(
           row =>
@@ -376,7 +338,7 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
               return targets.some(t => overlaps(t, { ...s, lines: s.currentLines }))
             }),
         ) ??
-        (caption && rows.find(row => row.id !== id && normalize(row.text) === caption))
+        (match && rows.find(row => row.id !== id && row.sameText))
       if (other) advice.push('Related mark ' + other.id + '. Extend it for the same question. Keep different questions separate.')
     }
     if (advice.length) Object.assign(result, { advice: advice.join(' ') })
@@ -392,8 +354,8 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
 }
 
 export async function annotationMap(p: Project) {
-  const rows: Annotation[] = p.store.nativeRecords
-    ? await annotations(p)
+  const rows: IndexRow[] = p.store.nativeRecords
+    ? await summaries(p)
     : (await readKnowledge(p))
         .filter(item => /^[1-9]\d*\.md$/.test(item.name))
         .map(item => ({ id: '#' + item.name.slice(0, -3), text: item.text, revision: '', places: [] }))
@@ -410,74 +372,4 @@ export async function pendingAnnotations(p: Project) {
   const list = ids.join(', ')
   const summary = 'Annotations to review: ' + ids.length + (list.length <= 80 ? ' (' + list + ')' : '')
   return summary + '. Inspect with shift_read(annotation="' + (ids.length === 1 ? ids[0] : 'review') + '").'
-}
-
-export async function attachSkills(p: Project, entries: readonly SkillFile[]) {
-  p.skills = undefined
-  if (!entries.length || p.problem || (p.started && !p.settings.enabled) || !p.store.archive) return
-  try {
-    const result = await archiveCall<SkillView>(p, { action: 'skill-view', skills: entries })
-    if (!Array.isArray(result.skills) || !result.skills.length) return
-    p.skills = result
-    const allowed = sourceAccess(p)
-    const notes = []
-    const withheld = new Set<string>()
-    for (const note of result.notes) {
-      if (await allowed(note.places)) notes.push(note)
-      else withheld.add(note.id)
-    }
-    p.skills = { ...result, notes, withheld }
-  } catch {
-    p.skills = undefined
-    // A missing client catalog must not prevent a prompt or guess a skill.
-  }
-}
-
-// The session block stays fixed. Build the skill rows separately after
-// the client has resolved visibility, even if the ordinary map was cached.
-export async function skillRows(p: Project) {
-  const view = p.skills
-  if (!view) return
-  if (!p.started || !p.working || !(await hasArchive(p))) return view
-  const index = await archiveCall<AnnotationEntry[]>(p, { action: 'annotation-index' })
-  const allowed = placeAccess(p)
-  const selected = []
-  for (const item of index) {
-    if (!item.paths.some(path => visibleSkill(p, path))) {
-      view.withheld?.add(item.id)
-      continue
-    }
-    if ((await Promise.all(item.paths.map(allowed))).every(Boolean)) selected.push(item)
-    else view.withheld?.add(item.id)
-  }
-  if (!selected.length) return view
-  const local = await archiveCall<Annotation[]>(p, { action: 'annotation-report', ...annotationContext(p), selected })
-  return { ...view, notes: [...view.notes, ...local] }
-}
-
-// A saved caption may refer to a file which has since been detached.
-// Replaying it requires access to both the old and current selections.
-export function skillAccess(p: Project, view: SkillView) {
-  const allowed = placeAccess(p)
-  return async (id: string, paths: string[]) => {
-    if (view.withheld?.has(id)) return false
-    if (!id) return !!view.notes.length
-    for (const path of paths) {
-      if (id.startsWith('G#') && visibleSkill(p, path)?.scope !== 'global') return false
-      if (!(await allowed(path))) return false
-    }
-    return true
-  }
-}
-
-// Some hosts disclose a path only when the skill is actually used.
-export async function openedSkill(p: Project, entry: SkillFile) {
-  await attachSkills(p, [entry])
-  if (!p.skills) return ''
-  const view = await skillRows(p)
-  if (!view) return ''
-  const shared = skillContext(p.skills)
-  return [shared, ...view.notes.filter(row => row.id.startsWith('#')).map(row => annotationLine(p, row) + '\n' + row.text)]
-    .filter(Boolean)
-    .join('\n\n')
 }

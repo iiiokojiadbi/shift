@@ -132,6 +132,8 @@ Check tool and web edits, CLI writes, author receipts and a second reader after 
 
 **Start with** [Checks and access](../core/src/records/annotations.ts), [publication](../storage/annotations.mjs), [evidence](../storage/sources.mjs), [backup](../storage/backup/data.mjs) and [restore](../storage/backup/restore.mjs).
 
+Follow the [annotation reader](../core/src/records/annotation-reader.ts) and [working view](../core/src/records/working.ts) for permission checks, revision conflicts and selective reads. Test reads by ID and by name, the startup map, change notices and full shift snapshots. Check the bytes returned by the archive as well as the final text.
+
 Resolve glossary places against the internal record. The [CLI](../workspace/cli/commands.mjs) and `shift_read` share the visible rows and numeric continuation for place and review queries.
 
 A failed [archive process](../storage/cli.mjs) can report a structured pre-write rejection. New marks receive an ID inside the write transaction. The same transaction records the creation receipt for exact retries. Preserve it across edits, deletion and backup. Check current state before repeating an uncertain edit or deletion. Check [description preparation](../storage/documents/annotations.mjs) and [write scope](../storage/documents/operations.mjs) separately from mark previews. A mark connects independently checked places. One place can belong to several marks. Keep separate review states, the ID sequence and lost selectors. Check the rendered map, notices and ordinary reads together.
@@ -140,13 +142,13 @@ A failed [archive process](../storage/cli.mjs) can report a structured pre-write
 
 ### Connections and skills
 
-**Start with** [Annotation storage](../storage/annotations.mjs), [connections](../storage/sources.mjs), [graph projection](../core/src/records/graph.ts), [skill access](../core/src/records/skills.ts) and [skill files](../storage/skills.mjs).
+**Start with** [Annotation storage](../storage/annotations.mjs), [connections](../storage/sources.mjs), [place identity and evidence](../storage/places.mjs), [graph projection](../core/src/records/graph.ts), [skill access](../core/src/records/skills.ts), [delivery and replay](../core/src/records/skill-delivery.ts) and [skill files](../storage/skills.mjs).
 
 Check both directions, including the one-way effect of losing access to a single place. Verify local and global annotations across two projects and a cold directory. Check the [assembled skill section](adapter-pi.md#context-and-tool-visibility), [branch receipts](adapter-omp.md#roles-and-tool-access) and skill activation hooks before giving the core a file.
 
-**Tests** — [Annotations and graph](../adapters/npm/test/unified-annotations.test.ts), [working records](../adapters/npm/test/working-records.test.ts), [browser navigation](../workspace/test/browser/knowledge.test.mjs) and [backup](../workspace/test/backup.test.mjs).
+The host supplies the visible files and the last receipt from this branch. Check that an unaccepted offer remains eligible, a hidden place suppresses the entire row and a longer batch leaves each omitted update for a later input. A change of skill access invalidates the working view.
 
-**Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [role instructions](../core/test/tools.test.ts).
+**Tests** — [Annotations and graph](../adapters/npm/test/unified-annotations.test.ts), [working records](../adapters/npm/test/working-records.test.ts), [browser navigation](../workspace/test/browser/knowledge.test.mjs), [backup](../workspace/test/backup.test.mjs), [role instructions](../core/test/tools.test.ts), [pi](../adapters/npm/test/pi.test.ts) and [OMP](../adapters/npm/test/omp.test.ts).
 
 ### Stored records and source checks
 
@@ -154,7 +156,7 @@ For grouped warnings, follow [source observations](../core/src/records/sources.t
 
 **Start with** [`core/src/records/working.ts`](../core/src/records/working.ts), [`records/sources.ts`](../core/src/records/sources.ts), [source map](../core/src/records/source-map.ts), [place overlap](../core/src/records/places.ts), [`storage/`](../storage/).
 
-Explicit reads, source search and excerpts, preview and confirmation through `bind`, `label` and `extract`, [source evidence](../storage/sources.mjs), shared mark previews, internal glossary checks under the source write lock, `sft sources --focus`, [code map and previews](../workspace/web/components/code.tsx), [document responses](../workspace/server/routes.mjs), backup export and restore. Check an older archive and a fresh project. Check that a metadata edit preserves the original time and evidence. With one changed dependency even a matching selection must lose its verified excerpt.
+Explicit reads, source search and excerpts, preview and confirmation through `bind` and `label`, [source evidence](../storage/sources.mjs), shared mark previews, internal glossary checks under the source write lock, `sft sources --focus`, [code map and previews](../workspace/web/components/code.tsx), [document responses](../workspace/server/routes.mjs), backup export and restore. Check an older archive and a fresh project. Check that a metadata edit preserves the original time and evidence. With one changed dependency even a matching selection must lose its verified excerpt.
 
 **Tests** — [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs).
 

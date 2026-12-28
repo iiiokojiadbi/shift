@@ -39,6 +39,17 @@ function revisionConflict(name) {
   return new Error(`${name} changed. Reread the whole record, review the changes and reapply only the edits still needed.`)
 }
 
+// Read the fixed records directly. An annotation has its own revision and
+// can be requested lazily without transmitting every article to the caller.
+export function fixedView(store, session) {
+  const entries = []
+  for (const name of fixedRecords) {
+    const row = store.working.get(recordKey(name, session))
+    if (row) entries.push([name, row])
+  }
+  return Object.fromEntries(entries)
+}
+
 export function currentRecords(store, session) {
   const records = Object.fromEntries([...store.working.entries()].filter(([name]) => !name.startsWith('letter:')))
   if (session) {
@@ -50,22 +61,25 @@ export function currentRecords(store, session) {
 }
 
 export function workingOperation(store, r) {
-  const records = currentRecords(store, r.session)
-  if (r.action === 'working-list') return records
+  if (r.action === 'working-list') return currentRecords(store, r.session)
 
   if (r.action !== 'working-write') throw Error('Unknown record action.')
 
+  const records = {}
   const changes = Object.entries(r.changes)
   if (!changes.length) throw new Error('no working record changes')
   for (const [name, change] of changes) {
     if (!validRecord(name)) throw new Error(`unknown working record ${JSON.stringify(name)}`)
-    const current = records[name]
+    const key = recordKey(name, r.session)
+    const current = store.working.get(key)
     if ((current?.revision ?? '') !== change.revision) throw revisionConflict(name)
-    if (current?.text === change.text) continue
+    if (current?.text === change.text) {
+      records[name] = current
+      continue
+    }
     if (knowledgeFile(name) && !current) throw new Error('Create an annotation with prepare and annotate.')
     if (knowledgeFile(name) && !change.text.trim()) throw new Error('Use an explicit deletion to clear an annotation.')
-    const next = writeMarkdown(store, recordKey(name, r.session), change.text, name === 'letter' ? null : r.origin, current)
-    records[name] = next
+    records[name] = writeMarkdown(store, key, change.text, name === 'letter' ? null : r.origin, current)
   }
   return records
 }

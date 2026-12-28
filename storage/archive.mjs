@@ -12,7 +12,7 @@ import { documentCall, shadowOperation } from './documents/operations.mjs'
 import { mapEntries } from './map-entries.mjs'
 import { historyAccess, missingArchive, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
-import { globalNote, skillView } from './skills.mjs'
+import { globalNote, skillReport, skillView } from './skills.mjs'
 import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
@@ -231,6 +231,7 @@ function boardCases(dir, references) {
 
 export async function archiveCall(path, raw) {
   if (raw?.action === 'skill-view') return skillView(raw.skills, archiveCall)
+  if (raw?.action === 'skill-report') return skillReport(raw, archiveCall)
   if (raw?.action === 'global-note') return globalNote(raw.file, raw.input, raw.revision, archiveCall)
   if (raw?.action === 'usage-count') {
     const { countUsage } = await import('./usage.mjs')
@@ -286,7 +287,7 @@ export async function archiveCall(path, raw) {
     return onArchive(path, raw, store => addressOperation(path, store, raw))
   if (['map-entries', 'map-entry-prepare', 'map-entry-save'].includes(raw?.action))
     return onArchive(path, raw, store => mapEntries(path, store, raw))
-  if (raw?.action === 'annotation-index') return onArchive(path, raw, store => annotationIndex(store, raw.graph))
+  if (raw?.action === 'annotation-index') return onArchive(path, raw, store => annotationIndex(store, raw.graph, raw.filter))
   if (raw?.action === 'annotation-report') return onArchive(path, raw, store => annotationReport(path, store, raw))
   if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save') {
     return withAnnotations(path, [], async (_, sameDirectory) => {

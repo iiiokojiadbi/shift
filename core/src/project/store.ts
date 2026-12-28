@@ -33,7 +33,8 @@ export type Store = {
   git: (root: string, args: readonly string[]) => Promise<{ code: number; stdout: string; stderr?: string } | null>
 }
 
-export async function readKnowledge({ store, root }: Project): Promise<KnowledgeFile[]> {
+export async function readKnowledge({ store, root, working }: Project): Promise<KnowledgeFile[]> {
+  if (working) await working.all()
   return Promise.all(
     (await store.list(`${root}/${KNOWLEDGE}`, 'file'))
       .filter(name => name.endsWith('.md'))
@@ -43,13 +44,17 @@ export async function readKnowledge({ store, root }: Project): Promise<Knowledge
 
 // Read current records from one consistent view.
 export async function readRecords(project: Project): Promise<Work | null> {
+  const fixed = await fixedRecords(project)
+  return fixed && { ...fixed, knowledge: await readKnowledge(project) }
+}
+
+export async function fixedRecords(project: Project) {
   const { root, store } = project
   const base = `${root}/${DIR}`
   const board = await store.read(`${base}/${NAMES.board}`)
   if (board === null) return null
   return {
     board,
-    knowledge: await readKnowledge(project),
     decisions: await store.read(`${root}/${DECISIONS}`),
     glossary: await store.read(`${root}/${GLOSSARY}`),
     map: await store.read(`${root}/${MAP}`),

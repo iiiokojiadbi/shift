@@ -14,7 +14,7 @@ import { handBack } from './flows'
 export async function nativeShift(project: Project, boundary?: string): Promise<NativeSnapshot | undefined> {
   const { working } = project
   if (!project.started || !project.settings.enabled || project.problem || !working?.session || working.key(LETTER) !== NAMES.letter) return
-  const record = (await working.all())[NAMES.letter]
+  const record = await working.get(NAMES.letter)
   if (!record || checkLetter(record.text)) return
   const about = openingParagraph(sections(record.text).get(LETTER_SECTIONS[0]) ?? '')
   if (!about || about.length > ABOUT_MAX) return
@@ -47,7 +47,7 @@ export async function nativeContext(project: Project, snapshot?: NativeSnapshot)
     (project.deliveryKey ?? project.actor ?? snapshot.session) !== snapshot.delivery
   )
     return
-  const current = (await project.working.all())[NAMES.letter]
+  const current = await project.working.get(NAMES.letter)
   if (!current || current.revision !== snapshot.revision) return
   const back = await handBack(project, snapshot.id, project.actor, false)
   if (!back.work) return

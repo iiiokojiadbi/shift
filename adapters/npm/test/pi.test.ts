@@ -1454,6 +1454,35 @@ test.each([false, true])('pi checks the final skill list and restores only branc
   force.forceSystemPrompt = 'Replacement'
   expect(await request(h, [system, user])).not.toContain('First skill hint.')
   await before(h)
+  if (!started) {
+    for (const event of ['session_tree', 'session_compact']) {
+      const read = nodeStore.realPath!
+      let crossed = false
+      const original = nodeStore.archive!
+      let replay = false
+      nodeStore.archive = async (dir, input) => {
+        const result = await original(dir, input)
+        if (JSON.parse(input).action === 'skill-report') replay = true
+        return result
+      }
+      nodeStore.realPath = async path => {
+        if (replay && !crossed && path === join(dirname(file), 'references/private.md')) {
+          crossed = true
+          await h.on(event)
+        }
+        return read(path)
+      }
+      try {
+        expect(await request(h, [system, user])).not.toContain('First skill hint.')
+        expect(crossed).toBe(true)
+        expect(JSON.stringify(h.saved)).not.toContain('First skill hint.')
+      } finally {
+        nodeStore.realPath = read
+        nodeStore.archive = original
+      }
+      await before(h)
+    }
+  }
   const first = await request(h, [system, user])
   expect(first).toContain('First skill hint.')
   expect(await request(h, [system, user])).toBe(first)

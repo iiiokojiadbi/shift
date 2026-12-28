@@ -41,15 +41,12 @@ export function claimAccess(p: Project) {
 
 async function recordKey(p: Project, path: string) {
   const name = p.working?.key(path)
-  return name && (await p.working?.all())?.[name] ? name : undefined
+  return name && (await p.working?.headers())?.[name] ? name : undefined
 }
 
 export async function sourceIndex(p: Project): Promise<SourceEntry[]> {
   if (!p.store.nativeRecords || p.problem || !p.settings.enabled) return []
-  if (p.working) {
-    await p.working.all()
-    return p.working.sources
-  }
+  if (p.working) return p.working.sources()
   if (!(await hasArchive(p))) return []
   return archiveCall(p, { action: 'source-index' })
 }
@@ -160,7 +157,7 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
     ...change,
     revision,
     origin: p.actor ? 'Main' : 'CLI',
-    ownerRevision: internal ? (await p.working?.all())?.[internal]?.revision : undefined,
+    ownerRevision: internal ? (await p.working?.headers())?.[internal]?.revision : undefined,
     settings: p.settingsText,
     internal: await recordKey(p, path),
   })
@@ -408,7 +405,7 @@ export async function observeSources(
     const keyOf = ({ path, lines, section, symbol, pointer }: Target) =>
       textFingerprint(JSON.stringify([path, lines, section, symbol, pointer]))
     const reports = await sourceReports(p)
-    const skills = p.working?.skillRecords()
+    const skills = await p.working?.skillRecords()
     for (const row of reports) {
       if (skills?.has(row.path)) continue
       const status = row.state

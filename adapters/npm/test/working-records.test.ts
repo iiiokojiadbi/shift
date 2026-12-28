@@ -5307,6 +5307,18 @@ test('recheck pairs simultaneous moves with original places when ranges cross fo
     const [row] = await sourceReports(await project(root))
     expect(row?.state).toBe('match')
     expect(row?.sources.map(target => target.currentLines)).toEqual(['5', '8'])
+    if (routeOnly) {
+      const map = await readMechanism(root, { sources: 'map' })
+      const source = map.match(/([a-f0-9]{12}\.2) /)![1]!
+      const label = { name, action: 'label', source, replacement: 'Second handler' }
+      expect((await publishBinding(root, label)).result.navigationOnly).toBe(true)
+      const [after] = await sourceReports(await project(root))
+      expect(after?.sources.map(target => [target.currentLines, target.note])).toEqual([
+        ['5', undefined],
+        ['8', 'Second handler'],
+      ])
+      await expect(edit(root, label)).rejects.toThrow('changed')
+    }
   }
 }, 15000)
 

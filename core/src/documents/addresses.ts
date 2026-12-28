@@ -202,7 +202,7 @@ export async function withAddresses<T>(
       const source = sources.get(path)!
       if (knowledgePath(path)) {
         const key = p.working?.key(path)
-        const saved = key ? (await p.working?.all())?.[key] : undefined
+        const saved = key ? await p.working?.get(key) : undefined
         if (saved && textFingerprint(saved.text) !== source.shape.hash) throw new StaleAddressSource(unavailableID)
         rows.push({ ...row, record: saved?.revision })
       } else rows.push({ ...row, stamp: source.stamp })

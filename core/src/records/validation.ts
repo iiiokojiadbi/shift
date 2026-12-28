@@ -32,7 +32,11 @@ export function checkWork(work: Work, project: Pick<Project, 'settings' | 'probl
 
 // After the agent wrote one record: only the checks of that file, so a broken record is seen as it is written, not
 // hundreds of K later at the shift. `path` is from the project's root; null for a file that is not a record.
-export function checkWritten(path: string, work: Work, project: Pick<Project, 'settings' | 'problem'>): string | null {
+export function checkWritten(
+  path: string,
+  work: Pick<Work, 'board' | 'glossary' | 'decisions'>,
+  project: Pick<Project, 'settings' | 'problem'>,
+): string | null {
   let problem: string | null = null
   if (path === SETTINGS) problem = checkSettings(project)
   else if (path === BOARD) problem = checkBoard(work.board)

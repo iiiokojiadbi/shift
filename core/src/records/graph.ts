@@ -1,6 +1,6 @@
-import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
-import type { Annotation, AnnotationEntry } from './annotations'
+import { annotationRows, globalRows } from './annotation-reader'
+import type { Annotation } from './annotations'
 import { recordLabel } from './names'
 import { visibleSkill } from './skills'
 
@@ -51,21 +51,7 @@ export function neighborhood(rows: Pick<Annotation, 'id' | 'places'>[], query: N
 
 export async function annotationGraph(p: Project, query: Neighborhood = {}) {
   if (p.problem || (p.started && !p.settings.enabled)) return { nodes: [], edges: [] }
-  const rows: Pick<Annotation, 'id' | 'places'>[] = [...(p.skills?.notes ?? [])]
-  if (p.working && (await hasArchive(p))) {
-    const index = await archiveCall<AnnotationEntry[]>(p, { action: 'annotation-index', graph: query })
-    const visible = p.working.placeReader()
-    const selected = []
-    for (const item of index) if (await visible(item.paths)) selected.push(item)
-    if (selected.length)
-      rows.push(
-        ...(await archiveCall<Pick<Annotation, 'id' | 'places'>[]>(p, {
-          action: 'annotation-report',
-          settings: p.settingsText,
-          selected,
-          graph: query,
-        })),
-      )
-  }
+  const rows = await annotationRows(p, { projection: 'graph', graph: query })
+  rows.unshift(...(await globalRows(p, { projection: 'graph', graph: query })))
   return neighborhood(rows, query, p)
 }

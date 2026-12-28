@@ -1,5 +1,5 @@
 import { annotationIndex } from './annotations.mjs'
-import { contentID, currentRecords, recordKey, workingOperation } from './records.mjs'
+import { contentID, currentRecords, fixedView, recordKey, workingOperation } from './records.mjs'
 import { sourceIndex } from './sources.mjs'
 
 // History transactions only. An absent database is distinct from an existing
@@ -561,7 +561,7 @@ export function transact(store, r) {
   if (r.action === 'working-list' && r.key) {
     if (r.key === 'records')
       return {
-        records: currentRecords(store, r.session),
+        records: fixedView(store, r.session),
         ...(store.proof('meta:map-entries')?.length ? { hasEntries: true } : {}),
         annotations: annotationIndex(store),
         sources: sourceIndex(store),

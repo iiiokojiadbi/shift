@@ -18,9 +18,7 @@ import {
   afterTool,
   afterTurn,
   afterWrite,
-  annotationLine,
   atPrompt,
-  attachSkills,
   awaitReplacement,
   beforeTool,
   checkpointChanged,
@@ -84,11 +82,9 @@ import {
   type ShiftRole,
   type ShiftStart,
   shownTools,
-  skillAccess,
+  skillDelivery,
   type SkillFile,
-  skillNotices,
   type SkillReceipt,
-  skillRows,
   type SkillUpdate,
   SOURCES,
   startSession,
@@ -150,8 +146,16 @@ export default function shift(pi: ExtensionAPI): void {
   // it before pi builds the system message.
   let candidates: (SkillFile & { section: string })[] = []
   let forced = () => false
+  // Skill additions also run outside started projects. A tree change there
+  // does not reset the shift loop, but must still invalidate pending delivery.
+  let skillGeneration = 0
+  function invalidateSkills(ctx: ExtensionContext) {
+    skillGeneration++
+    promptSkills.delete(ctx.sessionManager)
+  }
   let nativeMessage: string | undefined
   pi.on('context_with_system', async (event, ctx) => {
+    const admission = skillGeneration
     if (
       role === 'main' &&
       acceptPrompt &&
@@ -163,12 +167,14 @@ export default function shift(pi: ExtensionAPI): void {
       acceptPrompt = undefined
       await confirm()
     }
+    if (admission !== skillGeneration) return
     if (!child && role === 'main' && candidates.length) {
       const manager = ctx.sessionManager
       promptSkills.delete(manager)
       if (forced()) return
       const session = manager.getSessionId()
       const token = generation
+      const currentBranch = () => admission === skillGeneration && token === generation && manager.getSessionId() === session
       let catalog: string | null | undefined
       for (const message of event.messages)
         if (message.role === 'system' && message.sections && 'skills' in message.sections) catalog = message.sections.skills
@@ -178,10 +184,8 @@ export default function shift(pi: ExtensionAPI): void {
         .map(({ name, file, scope }) => ({ name, file, scope }))
       if (!files.length) return
       const project = await branchProject(ctx)
-      await attachSkills(project, files)
-      const view = await skillRows(project).catch(() => undefined)
-      if (!view || token !== generation || manager.getSessionId() !== session) return
-      promptSkills.set(manager, { session, root: ctx.cwd, files })
+      const delivery = await skillDelivery(project, files)
+      if (!delivery || !currentBranch()) return
       const branch = manager.getBranch()
       const start = branch.findLastIndex(entry => entry.type === 'compaction')
       const history: SkillDelivery[] = []
@@ -191,7 +195,7 @@ export default function shift(pi: ExtensionAPI): void {
         if (item.session === session && item.root === ctx.cwd && (!item.started || project.started)) history.push(item)
       }
       const last = history.at(-1)
-      const allowed = skillAccess(project, view)
+      let current: SkillDelivery | undefined
       const at = event.messages.findLastIndex(message => message.role === 'user')
       const user = event.messages[at]
       if (
@@ -199,10 +203,10 @@ export default function shift(pi: ExtensionAPI): void {
         last?.stamp !== user.timestamp &&
         !event.messages.slice(at + 1).some(message => message.role === 'assistant' || message.role === 'toolResult')
       ) {
-        const notice = await skillNotices(view, last?.receipt, project.started ? row => annotationLine(project, row) : undefined, allowed)
-        if (token !== generation || manager.getSessionId() !== session) return
-        if (notice.text || Object.keys(last?.receipt ?? {}).length !== Object.keys(notice.receipt).length) {
-          const current = {
+        const notice = await delivery.offer(last?.receipt)
+        if (!currentBranch()) return
+        if (notice) {
+          current = {
             root: ctx.cwd,
             session,
             started: project.started,
@@ -210,24 +214,23 @@ export default function shift(pi: ExtensionAPI): void {
             receipt: notice.receipt,
             updates: notice.updates,
           }
-          pi.appendEntry(skillEntry, current)
           history.push(current)
         }
       }
       // context_with_system transforms a copy. Replay accepted notes at the
       // same user message, only on the branch where they were delivered.
-      if (!history.length) return
       const messages = [...event.messages]
       for (const item of history.toReversed()) {
         const at = messages.findLastIndex(message => message.role === 'user' && message.timestamp === item.stamp)
         if (at < 0) continue
-        const lines = []
-        for (const row of item.updates) if (await allowed(row.id, row.paths)) lines.push(row.text)
-        const content = lines.join('\n\n')
+        const content = await delivery.replay(item.updates)
         if (content) messages.splice(at + 1, 0, { role: 'custom', customType: skillEntry, content, display: false, timestamp: item.stamp })
       }
-      if (token !== generation || manager.getSessionId() !== session) return
-      return { messages }
+      if (!currentBranch()) return
+      promptSkills.set(manager, { session, root: ctx.cwd, files })
+      if (current) pi.appendEntry(skillEntry, current)
+      if (history.length) return { messages }
+      return
     }
     if (child ? (await profile) === 'off' : role !== 'worker') return
     const first = event.messages[0]
@@ -598,7 +601,7 @@ export default function shift(pi: ExtensionAPI): void {
   // A wait note survives a reload: the last wait entry on the branch says whether one is still undelivered.
   pi.on('session_start', async (event, ctx) => {
     candidates = []
-    promptSkills.delete(ctx.sessionManager)
+    invalidateSkills(ctx)
     if (nonTerminal(ctx)) {
       enabled = false
       role = 'unverified'
@@ -636,7 +639,7 @@ export default function shift(pi: ExtensionAPI): void {
   // Its history too: the gauge is counted anew from the branch.
   pi.on('session_tree', async (event, ctx) => {
     candidates = []
-    promptSkills.delete(ctx.sessionManager)
+    invalidateSkills(ctx)
     if (role === 'worker') worker.invalidate()
     if (!enabled) return
     // Returning to an existing tip keeps its working letter. Continuing from
@@ -672,7 +675,7 @@ export default function shift(pi: ExtensionAPI): void {
   // The doctrine every run; between turns a hint, and after a wait the letter, follow the owner's message.
   pi.on('before_agent_start', async (event, ctx) => {
     candidates = []
-    promptSkills.delete(ctx.sessionManager)
+    invalidateSkills(ctx)
     if (nonTerminal(ctx) || role === 'unverified') return
     if (role !== 'main') {
       const project = await branchProject(ctx)
@@ -680,8 +683,10 @@ export default function shift(pi: ExtensionAPI): void {
       return worker.prompt(ctx, project)
     }
     acceptPrompt = undefined
+    const admission = skillGeneration
     const project = once(ctx)
     const loadedProject = await follow(ctx, await project())
+    if (admission !== skillGeneration) return
     const options = event.systemPromptOptions
     forced = () => options.forceSystemPrompt !== undefined
     const skillReader = options.forceSystemPrompt === undefined && options.selectedTools?.some(name => name === 'read' || name === 'bash')
@@ -851,9 +856,9 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
   pi.on('session_compact', async (event, ctx) => {
-    promptSkills.delete(ctx.sessionManager)
     const id = event.compactionEntry?.id
     if (id && (installed === id || id !== ctx.sessionManager.getBranch().findLast(entry => entry.type === 'compaction')?.id)) return
+    invalidateSkills(ctx)
     installed = id
     admitted = undefined
     acceptPrompt = undefined

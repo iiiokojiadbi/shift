@@ -32,6 +32,8 @@ Read the preview. After checking the sources, repeat the same fields with `actio
 - To remove a note use `shift_record(action="delete",annotation="#42",revision="r-a")` with the actual revision. Deleting one annotation leaves other notes at the same place intact. IDs are never reused.
 - Main manages places and [evidence](source-checks.md). Verified editors can create a text-only annotation and improve existing shared text. Other helpers report findings to main. A change notice attributes an edit only when Shift can verify the observed transition.
 
+A claim can use the same selection only once. For example, `lines:"3"` and `lines:"3-3"` select the same place. If the line moves, detach its old number and select the current range in one edit. A unique match keeps the place and edge IDs. Separate claims may use the same place with independent evidence.
+
 A place can refer to a whole file or use `lines`, `section`, `symbol` or a JSON `pointer`. Use `name:"glossary"` for the glossary. Give an exact heading path in `claim` to scope the evidence to one part of the annotation. Without it the whole note is the claim. Use `routeOnly:true` for a reading suggestion. Changing a label or navigating to a file never verifies a claim. Choose up to three precise starting points per claim with `focus:true`. Keep a sixth place when omitting it could hide an important change.
 
 ## Visibility and missing places

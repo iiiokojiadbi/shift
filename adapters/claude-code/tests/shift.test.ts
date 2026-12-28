@@ -123,7 +123,7 @@ function stubSession(
       archive.contexts.push(input)
       throw new Error('Context observation failed.')
     }
-    if (input.action === 'working-list' && seed().length) {
+    if (['working-list', 'annotation-index', 'annotation-report'].includes(String(input.action)) && seed().length) {
       const fixture = Object.fromEntries(
         seed().map(([path, text]) => [
           path.slice(13).replace(/^annotations\/(\d+)\.md$/, '#$1'),
@@ -132,11 +132,7 @@ function stubSession(
       )
       yield {
         stream: 'stdout',
-        text: JSON.stringify(
-          input.key === 'records'
-            ? { records: { ...fixture, ...archive.working }, annotations: [], sources: [] }
-            : { ...fixture, ...archive.working },
-        ),
+        text: archiveFixture({ ...archive, working: { ...fixture, ...archive.working } }, request.input ?? ''),
       }
       return { value: { code: 0, signal: null } }
     }

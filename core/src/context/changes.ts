@@ -2,9 +2,9 @@ import { workerAccess } from '../documents/access'
 import { addAddresses, type AddressNotices, addressSource, type AddressWatch, hasAddresses, knowledgePath } from '../documents/addresses'
 import { withMap } from '../documents/map-format'
 import { docStamps, type ShadowIndex, shadowMapIndex } from '../documents/scan'
-import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from '../documents/shadow'
+import { type OutlinePrint, outlinePrint, reviewChanges, type ReviewWatch, reviewWatch, shadowPrint } from '../documents/shadow'
 import { DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../layout'
-import { type HeadingMode, headings, type ShadowHints, shadowMode, textFingerprint } from '../markdown'
+import { type ShadowHints, shadowMode, textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
 import { recordLabel } from '../records/names'
 import { observeSources, type SourceWatch } from '../records/sources'
@@ -31,28 +31,7 @@ export function contentCheck(previous?: object | null) {
   }
 }
 
-// A session remembers only fingerprints and section names, never a second copy
-// of a document. Small unsectioned files can also identify a changed span.
-export type OutlinePrint = { hash: number; sections?: [string, number][]; rows?: number[] }
-export function outlinePrint(text: string, shadow: HeadingMode = false): OutlinePrint {
-  if (shadow) return shadowPrint(shadowShape(text, false, shadow))
-  const body = text
-  const lines = body.split('\n')
-  const hash = textFingerprint(body)
-  const base = { hash }
-  const topics = headings(body).filter(heading => heading.level === 2)
-  if (!topics.length) return lines.length <= 512 ? { hash, rows: lines.map(textFingerprint) } : base
-  const sections: [string, number][] = topics.map((heading, i) => [
-    heading.title,
-    textFingerprint(
-      lines
-        .slice(heading.line, (topics[i + 1]?.line ?? lines.length + 1) - 1)
-        .join('\n')
-        .trim(),
-    ),
-  ])
-  return { ...base, sections }
-}
+export { outlinePrint, type OutlinePrint } from '../documents/shadow'
 
 export function describeChange(old: OutlinePrint, now: OutlinePrint) {
   const names: string[] = []
@@ -181,7 +160,7 @@ export async function workerChanges(
   for (const path of [DECISIONS, GLOSSARY, MAP]) delete stamps[path]
   for (const { path, text } of shared) {
     const key = project.working?.key(path)
-    const stamp = key ? ((await project.working?.all())?.[key]?.revision ?? '') : ''
+    const stamp = key ? ((await project.working?.headers())?.[key]?.revision ?? '') : ''
     files[path] = { stamp, print: outlinePrint(path === MAP ? withMap(text || null, '').trim() : text) }
   }
   // A worker may see the generated map before a main session has published it.
@@ -204,8 +183,10 @@ export async function workerChanges(
       files[path] = prior
       continue
     }
-    const text = shadow ? null : await project.store.read(`${project.root}/${path}`)
-    const print = shape ? shadowPrint(shape) : text === null ? null : outlinePrint(text, hasAddresses(project) && knowledgePath(path))
+    const article = knowledgePath(path) ? await project.working?.outline(path) : undefined
+    const text = shadow || article ? null : await project.store.read(`${project.root}/${path}`)
+    const print =
+      article ?? (shape ? shadowPrint(shape) : text === null ? null : outlinePrint(text, hasAddresses(project) && knowledgePath(path)))
     if (print) {
       const version = prior?.addressVersion ?? snapshot?.[path]?.addressVersion
       files[path] = {
@@ -223,6 +204,7 @@ export async function workerChanges(
   const events: DocumentEvents = new Map()
   let shown: Suggestions | undefined
   if (old) {
+    await project.working?.preload(Object.keys(files).filter(path => knowledgePath(path) && old[path]?.stamp !== files[path]?.stamp))
     const switched = previous?.mode !== undefined && previous.mode !== mode
     if (switched) rows.push(documentationSwitch(mode, profile !== 'context'))
     for (const [path, entry] of Object.entries(files)) {

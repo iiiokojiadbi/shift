@@ -139,7 +139,7 @@ function currentRecords(_project: Project) {
 async function currentText(project: Project, path: string) {
   const key = project.working?.key(path)
   if (!key || key === NAMES.decisions || key === NAMES.letter) return null
-  return (await project.working!.all())[key]?.text ?? (key === NAMES.map ? '' : null)
+  return (await project.working!.get(key))?.text ?? (key === NAMES.map ? '' : null)
 }
 
 async function navigationMap(project: Project, text: string | null, role?: 'main' | 'worker') {

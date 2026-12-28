@@ -56,7 +56,7 @@ export async function editMapEntry(p: Project, raw: Record<string, unknown>) {
     revision,
     replacement,
   })
-  if (save && p.working) p.working.hasEntries = true
+  if (save) p.working?.addedEntry()
   return JSON.stringify(result)
 }
 
@@ -65,8 +65,7 @@ async function descriptions(p: Project) {
   const labels = new Map<string, string>()
   if (!p.store.nativeRecords || p.problem) return labels
   if (p.working) {
-    await p.working.all()
-    if (!p.working.hasEntries) return labels
+    if (!(await p.working.hasEntries())) return labels
   } else if (!(await hasArchive(p))) return labels
   const visible = visibleEntry(p)
   const rows = await archiveCall<Label[]>(p, { action: 'map-entries', settings: p.settingsText })

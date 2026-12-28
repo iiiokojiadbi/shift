@@ -123,7 +123,7 @@ export async function loadProject(
 
 // Whether the project has a board: an internal record, or a file in `.shift/`. It need not be readable to be there.
 async function hasBoard(project: Project): Promise<boolean> {
-  if (project.working && Object.hasOwn(await project.working.all(), NAMES.board)) return true
+  if (project.working && Object.hasOwn(await project.working.headers(), NAMES.board)) return true
   const files = await project.store.stamps(`${project.root}/${DIR}`).catch(() => null)
   // The listing tells of a board that cannot be read; where it shows none, the board is read by its name: a folder
   // that may not be listed answers as an empty one.
