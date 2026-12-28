@@ -24,7 +24,20 @@ test('unpublished file numbers can change without exposing a folded entry', asyn
   }
 })
 
-test('omitted standalone notes stay available on demand without a document budget', async () => {
+test('a shortened empty source list stays quiet until the configured scope changes', async () => {
+  const scope = 'Shadow Docs maps `docs/`. No documents yet.'
+  const full = '## Annotations\n- #1 Note\n\n## Documents\n\n' + scope
+  const map = (body: string) => [MAP_START, '## Always', '* `rules.md`', body, MAP_END].join('\n')
+  let cursor: MapCursor | undefined = deliveredMap(map('## Documents\nSee full map for sources.'), full, '- #1 Note')
+  const update: MapUpdate = async change => {
+    cursor = change(cursor)
+  }
+  expect(await readMap(map(full), update, false)).toStartWith('Map is up to date.\n1 folded')
+  expect(await readMap(map(full), update, false, '*')).toBe('- #1 Note')
+  expect(await readMap(map(full.replace('docs/', 'manual/')), update, false)).toContain('manual/')
+})
+
+test('omitted standalone notes stay available on demand without mapped documents', async () => {
   const marks = '- #1 One\n- #2 Two'
   const render = (text: string) => [MAP_START, '## Annotations', text, MAP_END].join('\n')
   let cursor: MapCursor | undefined = deliveredMap(render('- #1 One'), undefined, marks)

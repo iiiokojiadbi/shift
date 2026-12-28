@@ -191,10 +191,12 @@ test('context size offers a retry after a failed count and aligns bars across ne
 test('the size report distinguishes startup, overflow and full navigation and opens grouped files', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
-  await writeFixture(
-    join(cwd, '.shift/settings.toml'),
-    'schema_version = 4\n[docs]\nsources=["docs"]\nstartup_tokens=64\nexclude=["docs/hidden.md"]',
-  )
+  const settings = 'schema_version = 4\n[docs]\nsources=["docs"]\nstartup_tokens=64\nexclude=["docs/hidden.md"]'
+  await writeFixture(join(cwd, '.shift/settings.toml'), settings)
+  const call = fields => archiveCall(join(cwd, '.shift/history.db'), fields)
+  const mark = { settings, id: 'new', replacement: 'Check the archived entries. '.repeat(8), places: [], detach: [] }
+  const { revision } = await call({ ...mark, action: 'annotation-preview' })
+  await call({ ...mark, action: 'annotation-save', revision })
   await writeFixture(join(cwd, 'docs/hidden.md'), '## Hidden')
   await writeFixture(join(cwd, 'docs/plain.txt'), 'A standalone note.')
   await writeFixture(join(cwd, 'docs/invalid.md'), '\0')
@@ -209,6 +211,8 @@ test('the size report distinguishes startup, overflow and full navigation and op
   assert.ok(documents.startup.tokens - documents.reserveUsed <= 64)
   assert.doesNotMatch(JSON.stringify(documents), /hidden|standalone|Details/)
   const view = page.locator('[data-budget]')
+  assert.equal(documents.omittedRows, 1)
+  await view.getByText('Скрыто строк аннотаций, ручных путей и ресурсов · 1', { exact: true }).waitFor()
   await view.locator('[data-filter=sizeOverflow]').click()
   assert.equal(await view.locator('li').count(), documents.overflow)
   await view.locator('[data-filter=sizeUnavailable]').click()

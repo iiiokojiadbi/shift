@@ -45,7 +45,7 @@ function addSupplement(entries: Map<string, string>, lines: string[]) {
   }
 }
 
-function parts(text: string) {
+function parts(text: string, fullDocs?: string) {
   const { entries } = mapParts(text)
   const lines = text.split('\n')
   const { start, end } = mapBounds(lines)
@@ -53,12 +53,12 @@ function parts(text: string) {
   const metadata = [...lines.slice(0, start), ...lines.slice(end + 1)]
   const body = lines.slice(start, end)
   addSupplement(entries, body)
-  for (const line of body) {
-    if (
-      /^(?:\* `|Pinned:|off:|none:|Sources:|Shadow Docs maps |Some document sources|No visible document sources|<!-- shift:docs)/.test(line)
-    )
+  // Always files are outside the budget. Compare scope and pin warnings
+  // against the full snapshot even if startup only showed a short hint.
+  for (const line of body) if (/^(?:\* `|<!-- shift:docs)/.test(line)) metadata.push(line)
+  for (const line of fullDocs?.split('\n') ?? body)
+    if (/^(?:Pinned:|off:|none:|Sources:|Shadow Docs maps |Some document sources|No visible document sources)/.test(line))
       metadata.push(line)
-  }
   entries.set('@rules', metadata.join('\n').trim())
   return entries
 }
@@ -80,7 +80,7 @@ export function deliveredMap(
   assetRoots?: string[],
   folded?: string[],
 ): MapCursor {
-  const shown = parts(text)
+  const shown = parts(text, fullDocs)
   const all = new Map(shown)
   const omitted = new Set(folded)
   const compact = new Set<string>()
@@ -94,12 +94,6 @@ export function deliveredMap(
       // A one-line entry is complete by design. Keep the outline fingerprint
       // without advertising every omitted heading as a gap on each refresh.
       if (folded && !omitted.has(key) && shown.has(key) && shown.get(key) !== row) compact.add(key)
-    }
-    const warning = fullDocs.match(/^Pinned: .+$/m)?.[0]
-    if (warning && !shown.get('@rules')?.includes(warning)) {
-      const rules = [shown.get('@rules'), warning].filter(Boolean).join('\n')
-      shown.set('@rules', rules)
-      all.set('@rules', rules)
     }
   }
   if (fullAnnotations) addSupplement(all, fullAnnotations.split('\n'))

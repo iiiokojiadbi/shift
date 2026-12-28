@@ -9,7 +9,7 @@ import { type Doc, MAP_END, MAP_START, mapBounds, mapHeading, mapParts, renderMa
 import { documentGroups, mapSupplement, orderMap } from './map-layout'
 import { emptyShadowScope, type ShadowIndex, shadowInventory } from './scan'
 import { shadowSections } from './shadow'
-import { fitDocuments, fittingList, type MapItem, type StartupMap, utf8Bytes } from './startup-map'
+import { fitDocuments, fittingList, type MapItem, mapSections, type StartupMap, utf8Bytes } from './startup-map'
 
 function shadowDocs(snapshot: ShadowIndex) {
   const docs: Doc[] = []
@@ -29,7 +29,12 @@ function shadowDocs(snapshot: ShadowIndex) {
 // Neither the full projection nor the index belongs in the persisted session.
 export type ShadowPresentation = { source: string; full: string; plan: StartupMap }
 
-type Projection = { issued?: (text: string) => Promise<string>; session: boolean; contextOnly?: boolean }
+type Projection = {
+  issued?: (text: string) => Promise<string>
+  session: boolean
+  contextOnly?: boolean
+  extra?: Awaited<ReturnType<typeof mapSupplement>>
+}
 type MapView = {
   text: string
   observed?: string
@@ -85,13 +90,14 @@ async function projectDocuments(
   entries: Map<string, string>,
   sources: Map<string, AddressSource>,
   files: Map<string, FileAddresses>,
-  { session, contextOnly }: Projection,
+  { session, contextOnly, extra }: Projection,
 ): Promise<MapView> {
   const lines = source.split('\n')
   const { start, end } = mapBounds(lines)
   if (end < 0) return { text: source }
-  const first = mapHeading(lines, '## Documents', start, end)
-  if (first < 0) return { text: source }
+  const heading = mapHeading(lines, '## Documents', start, end)
+  if (heading < 0 && !(session && extra?.complete)) return { text: source }
+  const first = heading < 0 ? end : heading
   const after = end
   const formatted = new Map<string, string>()
   const items: MapItem[] = []
@@ -134,12 +140,15 @@ async function projectDocuments(
   }
   const documents = (rows: Map<string, string>) =>
     documentGroups(projectRows(first, after, rows), path => !!snapshot[path]?.hints?.description)
-  const full = documents(formatted)
+  const index = documents(formatted)
   const tail = projectRows(after, end, formatted)
   const joined = (body: string) => [...lines.slice(0, first), body, '', ...(tail ? [tail, ''] : []), ...lines.slice(end)].join('\n')
-  if (!session) return { text: joined(full) }
+  if (!session) return { text: joined(index) }
+  const full = extra ? mapSections(index, extra.full) : index
   const budget = {
     full,
+    extra: extra?.rows,
+    empty: items.length ? undefined : index,
     items,
     limit: project.settings.docs.startupTokens,
     pending,
@@ -179,17 +188,16 @@ export async function presentedMap(
   raw = withMap(raw || null, renderMap(docs, project.settings.docs, scope))
   const extra =
     session || agent || inventory
-      ? await mapSupplement(project, assets ?? [], session, contextOnly).catch((error: unknown) => {
+      ? await mapSupplement(project, assets ?? [], session).catch((error: unknown) => {
           if (agent || inventory) throw error
+          const rows = { annotations: ['Check unavailable.'], paths: [], described: [], missing: [] }
           return {
-            annotations: 'Check unavailable.',
+            rows,
+            full: rows,
             complete: '',
             locations: new Map<string, string[]>(),
             collections: new Map<string, string>(),
             assetRoots: [],
-            paths: '',
-            described: '',
-            missing: '',
           }
         })
       : undefined
@@ -205,6 +213,7 @@ export async function presentedMap(
       session,
       contextOnly,
       issued,
+      extra,
     })
     result = view.text
     presentation = view.presentation
@@ -219,7 +228,7 @@ export async function presentedMap(
       result = lines.join('\n')
     }
   }
-  if (extra) {
+  if (extra && !session) {
     const lines = result.split('\n')
     const { start, end } = mapBounds(lines)
     if (end < 0 && extra.complete) result = [result, '', MAP_START, '', MAP_END].join('\n')

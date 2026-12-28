@@ -96,6 +96,9 @@ function documentBudget(report: NonNullable<SizeTree['documents']>, navigation: 
           <strong>{pair(startup)}</strong>
           <span>{t('sizeLimit', { used: number(startup.tokens - reserveUsed), limit: number(limit) })}</span>
           <span>{t('sizeReserve', { n: number(overflow), used: number(reserveUsed), limit: number(reserve) })}</span>
+          <Show when={report.omittedRows > 0}>
+            <span>{t('sizeOmittedRows', { n: number(report.omittedRows) })}</span>
+          </Show>
         </div>
         <div>
           <span>{t('sizeFull')}</span>

@@ -357,6 +357,107 @@ test('only use the reserve after trying a bare path index', async () => {
   }
 }, 15000)
 
+test('the startup limit counts annotations, labels and asset rows with the document list', async () => {
+  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+  const { fitDocuments, fittingList, utf8Bytes } = await import('../src/documents/startup-map')
+  const extra = {
+    annotations: Array.from({ length: 100 }, (_, i) => '- #' + (i + 1) + ' Check the next setting ' + 'слово '.repeat(20)),
+    paths: ['- Path `src/` — Commands'],
+    described: ['- Folder `docs/img/` — Pictures\n  1 asset · 1 individual · 0 covered by folder', '  - `a.png` — Logo'],
+    missing: ['- File `docs/unlabeled.svg`'],
+  }
+  const items = [{ path: 'docs/a.md', entry: '- `docs/a.md` — Setup', description: 'current' as const }]
+  const input = { full: '## Documents', items, extra, limit: 12000 }
+  const all = fitDocuments(input, countTokens)
+  expect(all.text.length).toBeGreaterThan(12000)
+  expect(all.tokens).toBe(countTokens(all.text))
+  expect(all.text).toContain('#100 Check')
+  expect(all.text).toContain('Setup')
+  expect(all.text).toContain('Commands')
+  expect(all.text).toContain('Logo')
+  expect(all.text).toContain('unlabeled.svg')
+  expect(all.omittedRows).toBe(0)
+  expect(fittingList(input)).toBeUndefined()
+  expect(fitDocuments({ ...input, limit: all.tokens }, countTokens).text).toBe(all.text)
+  for (const limit of [all.tokens - 1, 160, 64]) {
+    for (const contextOnly of [false, true]) {
+      const plan = fitDocuments({ ...input, limit, contextOnly }, countTokens)
+      expect(plan.tokens).toBe(countTokens(plan.text))
+      expect(plan.tokens).toBeLessThanOrEqual(limit)
+      expect(plan.reserveUsed).toBe(0)
+      expect(plan.omittedRows).toBeGreaterThan(0)
+      expect(plan.text).toContain(contextOnly ? 'Ask the main agent' : 'missing="*"')
+      expect(plan.text).not.toContain('unlabeled.svg')
+      if (plan.text.includes('Logo')) expect(plan.text).toContain('Pictures')
+    }
+  }
+  for (const measure of [countTokens, utf8Bytes]) {
+    const plan = fitDocuments({ ...input, items: [], empty: '', limit: 64 }, measure)
+    expect(plan.tokens).toBeLessThanOrEqual(64)
+    expect(plan.text).not.toContain('## Documents')
+    expect(plan.text).toContain('missing="*"')
+  }
+  const warning = fitDocuments(
+    {
+      ...input,
+      items: [{ ...items[0]!, entry: 'x'.repeat(300), path: 'x'.repeat(300), pins: [{ section: 'Read', text: 'x'.repeat(300) }] }],
+      pending: true,
+      limit: 64,
+    },
+    utf8Bytes,
+  )
+  expect(warning.text).toContain('Pins omitted')
+  expect(warning.text).toContain('Review hints')
+  expect(warning.text).toContain('missing="*"')
+  expect(warning.tokens - warning.reserveUsed).toBeLessThanOrEqual(64)
+  const refilled = fitDocuments(
+    {
+      ...input,
+      items: [{ ...items[0]!, entry: items[0]!.entry + ' long'.repeat(500) }],
+      limit: 128,
+    },
+    countTokens,
+  )
+  expect(refilled.text).toContain('#1 Check')
+  expect(refilled.text).not.toContain('long')
+  expect(refilled.tokens).toBeLessThanOrEqual(128)
+})
+
+test('a short review entry fits beside a compact hint or paths in the reserve', async () => {
+  const { fitDocuments, utf8Bytes } = await import('../src/documents/startup-map')
+  const first = '- #1 · review Fix'
+  const extra = { annotations: [first], paths: [], described: [], missing: [] }
+  const path = 'docs/' + 'a'.repeat(90) + '.md'
+  const item = { entry: '- `' + path + '`', path, description: 'missing' as const }
+  const input = { full: '', limit: 64, extra }
+  const plan = fitDocuments({ ...input, items: [item] }, utf8Bytes)
+  expect(plan.text).toContain(first)
+  expect(plan.overflow).toEqual([path])
+  expect(plan.tokens - plan.reserveUsed).toBeLessThanOrEqual(64)
+  extra.annotations.push('- #2 ' + 'large'.repeat(60))
+  const only = fitDocuments({ ...input, items: [] }, utf8Bytes)
+  expect(only.text).toContain(first)
+  expect(only.text).toContain('missing="*"')
+  expect(only.tokens).toBeLessThanOrEqual(64)
+  expect(only.omittedRows).toBe(1)
+})
+
+test('compact review warnings protect file numbers before omitting annotations', async () => {
+  const { fitDocuments, utf8Bytes } = await import('../src/documents/startup-map')
+  const entry = '- 1 `docs/a.md`'
+  const items = [{ path: 'docs/a.md', id: '1', entry, review: true, description: 'review' as const }]
+  const extra = { annotations: ['- #1 · review Fix'], paths: [], described: [], missing: [] }
+  for (const limit of [81, 99]) {
+    const plan = fitDocuments({ items, full: entry, pending: true, limit, extra }, utf8Bytes)
+    expect(plan.text).toContain('Review hints')
+    expect(plan.text).toContain(entry)
+    expect(plan.reserveUsed).toBe(0)
+    expect(plan.tokens).toBeLessThanOrEqual(limit)
+    expect(plan.omittedRows).toBe(limit === 81 ? 1 : 0)
+    expect(plan.text).toContain(limit === 81 ? 'missing="*"' : '#1 · review Fix')
+  }
+})
+
 test('a flat path list can retain every file number without using the reserve', async () => {
   const { fitDocuments } = await import('../src/documents/startup-map')
   const items = Array.from('abcdefghijk', (c, i) => ({

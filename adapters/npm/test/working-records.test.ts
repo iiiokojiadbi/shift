@@ -4200,6 +4200,22 @@ test('mark review stays scoped and missing map reads follow explicit places once
   const id = await save('new', [line], caption)
   for (let k = 2; k <= 18; k++) await save('new', [], 'Memo ' + k + ' ' + 'x'.repeat(983))
   const visible = async () => (await sessionSnapshot(await project(root))).files.find(row => row.name === 'map')!.text
+  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+  for (const role of ['main', 'worker'] as const) {
+    const start = await sessionSnapshot(await project(root), { role })
+    const { plan, full } = start.presentation!
+    const map = start.files.find(row => row.name === 'map')!.text
+    expect(map).toContain(plan.text)
+    expect(plan.text.split('## Documents')[0]!.length).toBeGreaterThan(4000)
+    expect(plan.text).toContain('Memo 18')
+    expect(plan.text).not.toContain('Guide → Tests')
+    expect(full).toContain('Memo 18')
+    const report = await contextSizes(await project(root), { role, details: false })
+    expect(report.documents?.startup.tokens).toBe(countTokens(plan.text))
+    expect(report.documents?.full.tokens).toBe(countTokens(full))
+    expect(start.supplement).toContain('Memo 18')
+  }
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\nstartup_tokens=128\n')
   const before = await visible()
   expect(before).toContain(caption)
   expect(before).not.toContain('Memo 18')
@@ -4245,6 +4261,7 @@ test('mark review stays scoped and missing map reads follow explicit places once
   await writeFile(join(root, path), original)
   await writeFile(join(root, 'fixture.ts'), 'export const check = false')
   expect((await ids())[0]).toBe(linked)
+  expect(await visible()).toContain(linked + ' · review')
   expect(await edit(root, { path, section: 'Tests' })).toContain(linked + ' (review)')
   await writeFile(join(root, path), original.replace('Only run', 'Always run'))
   const all = await edit(root, { path })

@@ -44,7 +44,7 @@ Follow the [walkthrough](workflow.md#use-shadow-docs) to find an exclusion rule 
 
 Directory depth and [path exclusions](#exclude-translations-and-other-copies) limit discovery. Shift skips private records, main-only extras and linked files. It requires no frontmatter or summary comments. [Document checks](#check-documents-and-contents-lists) leave source files unchanged. Use `doc_outline` for heading paths and line numbers. For Markdown and MDX, Shift recognizes ATX headings (`#` through `######`) outside fenced code and leading frontmatter. An unnamed heading marks a boundary and has no address. A unique title or a path such as `Users → Refresh` selects a section. For indistinguishable siblings, open their parent or the file.
 
-Files in `[files] always` load in full for main. The separate **Always** group lists readable project files once, outside the Documents budget. Open a listed file with `shift_read(path=…)` or in the [workspace](workspace-editing.md#edit-documentation-and-user-decisions). Private notes such as `.shift/local-notes.md` can still load for main but stay out of this group. These files have no document addresses or private section hints. Worker and Sub sessions cannot open them.
+Files in `[files] always` load in full for main. The separate **Always** group lists readable project files once, outside the [startup map budget](map.md#startup-map-budget). Open a listed file with `shift_read(path=…)` or in the [workspace](workspace-editing.md#edit-documentation-and-user-decisions). Private notes such as `.shift/local-notes.md` can still load for main but stay out of this group. These files have no document addresses or private section hints. Worker and Sub sessions cannot open them.
 
 ## Check documents and contents lists
 

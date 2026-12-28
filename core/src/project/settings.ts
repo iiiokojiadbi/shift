@@ -156,7 +156,8 @@ export const SETTING_KEYS: readonly Key[] = [
     since: '0.64.0',
     kind: 'budget',
     at: ['docs', 'startupTokens'],
-    about: 'Token budget for the Shadow Docs startup map (minimum 64, default 12000). Knowledge and other records are separate.',
+    about:
+      'Token budget for the startup map, including document descriptions, annotations, manual paths and assets (minimum 64, default 12000).',
   },
   {
     key: 'docs.max_pinned',

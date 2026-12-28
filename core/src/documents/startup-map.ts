@@ -9,7 +9,10 @@ export type MapItem = {
   pins?: Pin[]
   review?: boolean
 }
+type MapRows = { annotations: string[]; paths: string[]; described: string[]; missing: string[] }
 export type MapBudget = {
+  extra?: MapRows
+  empty?: string
   full: string
   limit: number
   items: MapItem[]
@@ -21,9 +24,40 @@ export type StartupMap = {
   tokens: number
   fullTokens: number
   folded: string[]
+  omittedRows: number
   overflow: string[]
   reserveUsed: number
   estimated?: boolean
+}
+
+// Keep the order and spacing identical for measurement and delivery.
+export function mapSections(documents: string, extra: MapRows) {
+  const sections = new Map<string, string[]>()
+  let heading = ''
+  for (const line of documents.split('\n')) {
+    if (line.startsWith('## ')) heading = line.trimEnd()
+    else {
+      if (!sections.has(heading)) sections.set(heading, [])
+      sections.get(heading)!.push(line)
+    }
+  }
+  const output: string[] = []
+  function emit(name: string, tail = '') {
+    const body = sections.get(name)?.join('\n').trimEnd()
+    sections.delete(name)
+    const combined = [body, tail].filter(Boolean).join('\n\n')
+    // Preserve the measured spacing after a compact document heading.
+    if (combined) output.push(name + (body ? '\n' : '\n\n') + combined)
+  }
+  emit('## Always')
+  emit('## Annotations', extra.annotations.join('\n'))
+  emit('## Pinned')
+  emit(describedHeading, extra.paths.length ? '### Manual entries (labels only)\n\n' + extra.paths.join('\n') : '')
+  emit('## Assets with descriptions', extra.described.join('\n'))
+  emit(unsignedHeading)
+  for (const key of sections.keys()) emit(key)
+  emit('## Assets without descriptions', extra.missing.join('\n'))
+  return output.join('\n\n')
 }
 
 type Count = (text: string) => number
@@ -64,12 +98,12 @@ export function fittingList(budget: MapBudget): StartupMap | undefined {
 
 // The startup list answers which file to open. Keep headings in the full
 // projection and quote only explicitly pinned passages, once, outside it.
-export function fitDocuments({ full, limit, items, pending, contextOnly = false }: MapBudget, count: Count): StartupMap {
+export function fitDocuments({ full, limit, items, pending, contextOnly = false, extra, empty }: MapBudget, count: Count): StartupMap {
   const fullTokens = count(full)
-  if (!items.length) {
-    const text = fullTokens <= limit ? full : header + '\n\n' + (contextOnly ? 'Ask main for sources.' : 'See full map for sources.')
-    return { text, tokens: count(text), fullTokens, folded: [], overflow: [], reserveUsed: 0 }
-  }
+  const total = extra ? extra.annotations.length + extra.paths.length + extra.described.length + extra.missing.length : 0
+  let visible = total
+  let scope = empty ?? full
+  const shortScope = header + '\n\n' + (contextOnly ? 'Ask main for sources.' : 'See full map for sources.')
   const rows = items
     .map(item => {
       const { path, id, description } = item
@@ -101,22 +135,27 @@ export function fitDocuments({ full, limit, items, pending, contextOnly = false 
   let omitted = false
   let flat = false
   let showReviewFiles = !contextOnly
-  function render() {
+  let compactWarnings = false
+  const flags = () => [over && 'max_pinned!', omitted && 'Pins omitted.', pending && 'Review hints.'].filter(Boolean).join(' ')
+  function documents() {
+    if (!items.length) return scope
     const pins = rows.flatMap(row => (row.pins ? [row.pins] : []))
     const review = rows
       .filter(row => row.review && row.text)
       .slice(0, 3)
       .map(row => row.id ?? row.path)
-    const notes = [
-      over && 'Over max_pinned.',
-      omitted && (contextOnly ? 'Pins omitted. Ask main.' : 'Pins omitted. Read map.'),
-      pending &&
-        'Review hints' +
-          (showReviewFiles && review.length ? ' for ' + review.join(', ') : '') +
-          (contextOnly ? '. Tell main.' : '. See full map.'),
-    ]
-      .filter(Boolean)
-      .join(' ')
+    const notes = compactWarnings
+      ? flags()
+      : [
+          over && 'Over max_pinned.',
+          omitted && (contextOnly ? 'Pins omitted. Ask main.' : 'Pins omitted. Read map.'),
+          pending &&
+            'Review hints' +
+              (showReviewFiles && review.length ? ' for ' + review.join(', ') : '') +
+              (contextOnly ? '. Tell main.' : '. See full map.'),
+        ]
+          .filter(Boolean)
+          .join(' ')
     const lines: string[] = []
     if (pins.length) lines.push('## Pinned', '', ...pins, '')
     let group: boolean | undefined
@@ -142,11 +181,36 @@ export function fitDocuments({ full, limit, items, pending, contextOnly = false 
       lines.push(header, notes)
       if (count(lines.join('\n')) > limit) {
         // Even the byte estimate must fit the smallest base allowance.
-        const flags = [over && 'max_pinned!', omitted && 'Pins omitted.', pending && 'Review hints.'].filter(Boolean)
-        return [header, flags.join(' ')].join('\n')
+        return [header, flags()].join('\n')
       }
     }
     return lines.join('\n').trimEnd()
+  }
+  // Only trim the tail. This preserves review order and keeps a relative
+  // asset name with its folder. Measure headings and the omission hint too.
+  function render() {
+    const body = documents()
+    if (!extra || !total) return body
+    let left = visible
+    function take(group: string[]) {
+      const kept = group.slice(0, left)
+      left -= kept.length
+      return kept
+    }
+    const text = mapSections(body, {
+      annotations: take(extra.annotations),
+      paths: take(extra.paths),
+      described: take(extra.described),
+      missing: take(extra.missing),
+    })
+    if (visible === total) return text
+    const hint = contextOnly ? 'Ask the main agent.' : 'Use shift_read(name="map", missing="*").'
+    const result = [text, total - visible + ' more. ' + hint].filter(Boolean).join('\n\n')
+    if (count(result) <= limit) return result
+    const brief = contextOnly ? 'More: ask main.' : 'More: missing="*"'
+    const compact = [text, brief].filter(Boolean).join('\n')
+    if (visible || count(compact) <= limit || rows.some(row => row.text) || !items.length) return compact
+    return [flags(), brief].filter(Boolean).join('\n')
   }
   let text = render()
   let tokens = count(text)
@@ -155,6 +219,7 @@ export function fitDocuments({ full, limit, items, pending, contextOnly = false 
     tokens,
     fullTokens,
     folded: rows.filter(r => r.text !== r.title || (r.pinned && !r.pins)).map(r => r.path),
+    omittedRows: total - visible,
     overflow: rows.filter(r => !r.text).map(r => r.path),
     reserveUsed: 0,
   })
@@ -173,7 +238,10 @@ export function fitDocuments({ full, limit, items, pending, contextOnly = false 
       do {
         const { row, gain } = candidates[i++]!
         row[field] = bare ? row.bare : ''
-        if (field === 'pins') omitted = true
+        if (field === 'pins') {
+          omitted = true
+          compactWarnings = true
+        }
         estimate -= gain
       } while (i < candidates.length && estimate > limit)
       text = render()
@@ -194,9 +262,42 @@ export function fitDocuments({ full, limit, items, pending, contextOnly = false 
     text = render()
     tokens = count(text)
   }
-  reduce('text', true)
+  if (tokens > limit && total && (pending || over)) {
+    compactWarnings = true
+    text = render()
+    tokens = count(text)
+  }
+  if (tokens > limit && total) {
+    visible = 0
+    text = render()
+    tokens = count(text)
+  }
+  if (tokens > limit && !items.length && scope) {
+    scope = shortScope
+    text = render()
+    tokens = count(text)
+  }
+  if (tokens > limit) reduce('text', true)
   if (tokens > limit) reduce('pins')
   if (tokens > limit) reduce('text')
+  // A large description can free room for many short entries when folded.
+  // Try the complete list first since it needs no omission hint.
+  if (visible < total) {
+    let low = 0
+    let high = total
+    while (low < high) {
+      visible = high === total ? total : Math.ceil((low + high) / 2)
+      const candidate = render()
+      const size = count(candidate)
+      if (size > limit) high = visible - 1
+      else {
+        text = candidate
+        tokens = size
+        low = visible
+      }
+    }
+    visible = low
+  }
   const plan = result()
   if (!plan.overflow.length) return plan
   for (const note of overflowNotes(plan.overflow, contextOnly)) {

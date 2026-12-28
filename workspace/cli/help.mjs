@@ -310,7 +310,7 @@ const examples = {
   map: [
     'sft map --startup worker previews the next startup using current records. It cannot verify delivery.',
     'Full map, including individual assets. Use sft map --json for full heading paths.',
-    'For startup cost compare the map row in shift_sizes(role="main", details=true) or use role="worker". Documents covers only part of the map.',
+    'For startup cost compare the map row in shift_sizes(role="main", details=true) or use role="worker". The startup budget covers documents, annotations, manual paths and assets.',
   ],
   source: [
     '{"path":"docs/setup.md","section":"Setup → Install","reason":"Checked the entry point.","sources":[{"path":"package.json","pointer":"/omp/extensions"}]}',

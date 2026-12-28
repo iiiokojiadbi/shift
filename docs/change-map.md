@@ -178,7 +178,7 @@ Agent map in [`documents/address-map.ts`](../core/src/documents/address-map.ts),
 
 **Start with** [Visibility](../core/src/documents/access.ts), [index](../core/src/documents/scan.ts), [`documents/startup-map.ts`](../core/src/documents/startup-map.ts), [`context/session.ts`](../core/src/context/session.ts).
 
-Compare `sft map --startup` with the [role snapshot](../core/src/context/session.ts). Cross-check the sidebar, size preview, `shift_read` and full map after folding or hiding a file. Compare the complete list at the byte boundary with exact token counts in the size report.
+Compare `sft map --startup` with the [role snapshot](../core/src/context/session.ts). Cross-check the sidebar, size preview, `shift_read` and full map after folding or hiding a file. Compare the complete list at the byte boundary with exact token counts in the size report. Include [annotation captions](../core/src/records/annotations.ts), manual paths and asset groups from the [map layout](../core/src/documents/map-layout.ts). Check a map with no document sources, a folder with relative names and a large set of marks under a small token budget.
 
 **Tests** — [`tools.test.ts`](../core/test/tools.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs).
 

@@ -69,6 +69,7 @@ type DocumentsReport = {
   reserve: number
   reserveUsed: number
   overflow: number
+  omittedRows: number
   startup: TextSize
   full: TextSize
   estimated: boolean
@@ -101,6 +102,7 @@ function documentsReport(
     reserve: PATH_RESERVE,
     reserveUsed: plan.reserveUsed,
     overflow: overflow.size,
+    omittedRows: plan.omittedRows,
     estimated: !!plan.estimated,
     startup: { characters: characterCount(plan.text), tokens: plan.tokens },
     full: { characters: characterCount(presentation.full), tokens: plan.fullTokens },
@@ -340,10 +342,11 @@ export async function sizeReport(project: Project, options: Options = {}): Promi
     }
   }
   if (report.documents) {
-    const { startup, full, limit, rows, estimated, reserveUsed, reserve, overflow } = report.documents
+    const { startup, full, limit, rows, estimated, reserveUsed, reserve, overflow, omittedRows } = report.documents
     lines.push(
-      `Documents${estimated ? ' (byte estimate)' : ''} — startup ${startup.tokens - reserveUsed}/${limit} tokens, reserve ${reserveUsed}/${reserve} for ${overflow} overflow paths, full ${full.tokens} tokens outside total, ${rows.filter(row => row.folded).length} of ${rows.length} files folded.`,
+      `Startup map budget${estimated ? ' (byte estimate)' : ''} — ${startup.tokens - reserveUsed}/${limit} tokens, reserve ${reserveUsed}/${reserve} for ${overflow} document paths, full ${full.tokens} tokens outside total, ${rows.filter(row => row.folded).length} of ${rows.length} files folded.`,
     )
+    if (omittedRows) lines.push(`Omitted rows for annotations, manual paths and assets — ${omittedRows}.`)
   }
   list(report.included)
   if (report.outside.length) {
