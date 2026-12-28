@@ -102,7 +102,7 @@ export function registerShift(modules: ShiftModules) {
     async tools() {
       if (role !== 'main' && (role !== 'worker' || !tools)) return []
       const project = await call.project()
-      return shownTools(project.settings, project.started, role, level, editShared)
+      return shownTools(project.settings, project.started, role, level, editShared, call.host)
     },
     async run(tool: Tool, raw: Record<string, unknown>): Promise<ToolDone> {
       if (!mayUseShiftTool(tool.name, role, editShared)) return { deny: MAIN_SHIFT_TOOLS }

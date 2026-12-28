@@ -39,6 +39,7 @@ export function resumeWith($: EngineInterface): DeliverInput {
     const carried = attachments as PromptSubmitArgs['attachments']
     const submitted = await $.prompt.submit(carried === undefined ? { text: prompt } : { text: prompt, attachments: carried })
     if ('drop' in submitted) throw new Error(`the message was dropped: ${submitted.drop}`)
+    return { acceptedText: submitted.text }
   }
 }
 

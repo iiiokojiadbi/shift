@@ -188,6 +188,53 @@ test.each(['turn/start', 'thread/queue/start'])(
   },
 )
 
+test.each(['autonomous', 'during replacement', 'during injection'])('launcher continues exactly once with owner input %s', async timing => {
+  const root = await scratch('launcher-continue')
+  const records = join(root, '.shift')
+  await mkdir(records)
+  await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
+  await writeFixture(join(records, 'board'), BOARD)
+  await writeFixture(join(records, 'letter'), LETTER, { session: 'cid' })
+  await writeFixture(join(records, 'decisions'), DECISIONS)
+  const turns: Fields[] = []
+  const payloads: string[] = []
+  let owner: Promise<unknown> | undefined
+  const input = [{ text: 'New owner request' }, { url: 'fixture-image' }]
+  const session = new Session(
+    'cid',
+    root,
+    undefined,
+    async (method, params) => {
+      const payload = JSON.stringify(params)
+      payloads.push(payload)
+      if (method === 'turn/start') turns.push(params)
+      if (method === 'thread/compact/start') {
+        if (timing === 'during replacement') owner = session.ownerRequest('turn/start', { input })
+        session.event('turn/started', { turn: { id: 'compact' } })
+        session.event('item/completed', { item: JSON.parse('{"type":"contextCompaction"}'), turnId: 'compact' })
+        session.event('turn/completed', { turn: { id: 'compact', status: 'completed' } })
+      }
+      if (timing === 'during injection' && method === 'thread/inject_items' && payload.includes('fixing tests') && !owner)
+        owner = session.ownerRequest('turn/start', { input })
+      return {}
+    },
+    () => {},
+  )
+  try {
+    session.event('turn/started', { turn: { id: 't1' } })
+    await session.tool('shift', { after: 'continue', review: 'updated' }, 't1')
+    session.event('turn/completed', { turn: { id: 't1', status: 'completed' } })
+    await expect.poll(() => session.shifting, { timeout: 4000 }).toBe(false)
+    await owner
+    expect(turns).toHaveLength(1)
+    expect(payloads.filter(t => t.includes('fixing tests'))).toHaveLength(1)
+    if (timing !== 'autonomous') expect(turns[0]?.input).toEqual(input)
+    else expect(JSON.stringify(turns)).toContain('Resume only if')
+  } finally {
+    session.close()
+  }
+})
+
 test('a rejected native injection is offered again only on real input', async () => {
   const root = await scratch('native-inject')
   const records = join(root, '.shift')
@@ -224,7 +271,7 @@ test('a rejected native injection is offered again only on real input', async ()
   }
 }, 12000)
 
-test('a late RPC error cannot turn a completed replacement into a refusal', async () => {
+test.each(['wait', 'continue'])('a late RPC error cannot turn a completed %s replacement into a refusal', async after => {
   const root = await scratch('codex-conflict')
   const records = join(root, '.shift')
   await mkdir(records)
@@ -252,9 +299,10 @@ test('a late RPC error cannot turn a completed replacement into a refusal', asyn
     join(root, 'session'),
   )
   session.event('turn/started', { turn: { id: 't1' } })
-  await session.tool('shift', { after: 'wait', review: 'updated' }, 't1')
+  await session.tool('shift', { after, review: 'updated' }, 't1')
   session.event('turn/completed', { turn: { id: 't1', status: 'completed' } })
   await expect.poll(() => session.shifting, { interval: 10, timeout: 2000 }).toBe(false)
+  expect(calls).not.toContain('thread/queue/add')
   expect(calls).toContain('thread/compact/start')
   expect(calls).not.toContain('turn/start')
   const list = await nodeStore.archive?.(root, JSON.stringify({ action: 'list' }))

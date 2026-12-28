@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { countTokens } from 'gpt-tokenizer/encoding/o200k_base'
 import { sessionDoctrine } from '../src/context/instructions'
+import { CONTEXT_HOSTS } from '../src/context/observations'
 import { readWorkerContext, sessionFiles, workerMemory } from '../src/context/session'
 import { contextSizes } from '../src/context/sizes'
 import { tasksView } from '../src/context/tasks'
@@ -247,8 +248,8 @@ test('the shift schema, refusal and preparation share the same scope for review'
   expect(await shift.run({ after: 'wait' }, call)).toEqual({
     deny: expect.stringContaining(review.description),
   })
-  for (const level of [2] as const) {
-    const context = { ...call, level }
+  for (const host of CONTEXT_HOSTS) {
+    const context = { ...call, host, level: 2 as const }
     const flow = await tool('shift_guide').run({ section: 'flow' }, context)
     const prepared = await shift.run({ action: 'prepare' }, context)
     if ('deny' in prepared || 'deny' in flow) throw Error('Missing shift guidance')
@@ -256,8 +257,8 @@ test('the shift schema, refusal and preparation share the same scope for review'
     expect(prepared.result).not.toContain('letter="letter"')
     expect(prepared.result).toContain(review.description)
     expect(prepared.result).not.toContain('shift_guide')
-    expect(prepared.result.includes('Shift Full + Exp')).toBe(level === 2)
-    expect(prepared.result).not.toContain('after="continue"')
+    expect(prepared.result).toContain('Shift Full + Exp')
+    for (const text of [prepared.result, flow.result]) expect(text.includes('after="continue"')).toBe(host !== 'omp')
     expect(flow.result).not.toContain('Where I am')
     expect(flow.result).toContain('shift_history')
     expect(flow.result).not.toContain('action="prepare"')
@@ -477,7 +478,7 @@ test('the introduction matches the current documentation mode and shift level', 
       if (level > 1) expect(full.result).toContain('shift(after="wait", review="updated")')
       expect(full.result).toBe(doctrineBody)
       expect(full.result.includes('shift(action="prepare")')).toBe(level !== 1)
-      expect(full.result).not.toContain('after="continue"')
+      expect(full.result.includes('after="continue"')).toBe(level === 2)
       expect(full.result.includes('shift_record(action="prepare", path=')).toBe(shadow)
       expect(full.result).toContain('shift_record(action="prepare", entry=')
       expect(full.result).toContain('correct outdated descriptions')
@@ -489,7 +490,6 @@ test('the introduction matches the current documentation mode and shift level', 
       expect(full.result.includes('Do not call shift')).toBe(level === 1)
       expect(full.result.includes('no_changes_needed')).toBe(level > 1)
       expect(full.result.includes('Shift Full + Exp')).toBe(level === 2)
-      expect(full.result).not.toContain('after="continue"')
       for (const heading of LETTER_SECTIONS) expect(full.result).toContain(heading)
     }
   }
@@ -1167,11 +1167,11 @@ test('every main level maintains project knowledge even when shifts are restrict
     expect(rules).toContain('Make routine updates without asking the user unless explicit approval is required.')
     expect(rules).toContain('when it applies and how to check it')
     expect(rules.includes('before the host replaces history')).toBe(level === 1)
-    expect(rules.includes('Only an explicit request')).toBe(level === 2)
+    expect(rules.includes('between major stages')).toBe(level === 2)
     expect(rules).toContain('keep working')
     expect(rules).toContain('When Shift asks you to save progress, update the board and save your private working letter now')
     expect(rules).toContain('shift_read(name="board") and shift_read(name="letter") before resuming')
-    expect(rules).not.toContain('after="continue"')
+    expect(rules.includes('after="continue"')).toBe(level === 2)
     expect(start.doctrine.includes('Only the main chat can shift.')).toBe(level !== 1)
     expect(start.doctrine).toMatch(/Workers and subagents.*filtered map.*limited Shift tools.*resume/)
     expect(start.doctrine).toContain('Subagents are read-only in Shift')
@@ -1184,13 +1184,13 @@ test('every main level maintains project knowledge even when shifts are restrict
     expect(start.doctrine).toContain(guide.result)
     expect(start.doctrine).toContain(level === 1 ? 'Shift Full.' : 'Shift Full + Exp.')
     const input = { review: 'updated', after: 'continue' }
-    expect(await tool('shift').run(input, call)).toHaveProperty('deny', expect.stringContaining(level === 1 ? 'Shift Full' : 'wait'))
     if (level === 1) {
+      expect(await tool('shift').run(input, call)).toHaveProperty('deny', expect.stringContaining('Shift Full'))
       expect(start.doctrine).not.toContain('final hint shift now')
       expect(await tool('shift').run({ ...input, after: 'wait' }, call)).toHaveProperty('deny', expect.stringContaining('Shift Full'))
     } else {
-      expect(shift?.schema).toMatchObject({ properties: { after: { enum: ['wait'] } } })
-      expect(await shift?.run(input, callOn(project))).toHaveProperty('deny', expect.stringContaining('wait'))
+      expect(shift?.schema).toMatchObject({ properties: { after: { enum: ['wait', 'continue'] } } })
+      expect(await shift?.run(input, { ...call, host: 'omp' })).toHaveProperty('deny', expect.stringContaining('wait'))
     }
     expect((await call.loop.read()).pending).toBeNull()
   }

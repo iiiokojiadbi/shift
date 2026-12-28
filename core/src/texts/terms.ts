@@ -19,6 +19,11 @@ export const MEMORY_ONLY =
 export const WAIT_ONLY =
   'Shift Full + Exp. Only an explicit request for a fresh history calls for shift with after="wait". The next user message resumes the work.'
 
+export function shiftChoice(canContinue: boolean) {
+  if (!canContinue) return WAIT_ONLY
+  return 'Shift Full + Exp. Use after="wait" when the user requests a fresh history and should resume with their next message. You may choose after="continue" on your own between major stages of an unfinished task, even before a reminder. Use it when the next step is clear and fresh context would help more than the details you would lose. Do not use continue while waiting for a user decision.'
+}
+
 export const SHADOW_OVERVIEW =
   'Shadow Docs builds the map from selected files. A private description helps readers choose a file and skip the search. Descriptions and named passages stay in this working tree across shifts.'
 
@@ -31,10 +36,10 @@ export function shiftTerms(shadow: boolean) {
 - Shadow Code: mechanism records (mechanism:topic) explain how code works and how to check it. Optional source bindings flag claims to recheck after edits.`
 }
 
-export function shiftCycle(level: SupportLevel) {
+export function shiftCycle(level: SupportLevel, canContinue = true) {
   const routine = `Keep the board, letter and ${REVIEW_SCOPE} current as you finish each stage. When Shift asks you to save progress, update the board and save your private working letter now, then keep working. Revise Next if the plan changes. The host replaces history when needed. If no letter arrives after replacement, use shift_read(name="board") and shift_read(name="letter") before resuming. Check the latest request and actual results. Skip completed work.`
   if (level === 1) return `${MEMORY_ONLY} ${routine}`
   return `${routine}
 
-${WAIT_ONLY} On that request only, call ${TOOL}(action="prepare") alone. Review the records, finish the letter and call ${TOOL} alone with after="wait" and review. End the turn on acceptance. For a simple pause, save the letter and answer normally.`
+${shiftChoice(canContinue)} To shift, call ${TOOL}(action="prepare") alone. Review the records, finish the letter and call ${TOOL} alone with after and review. End the turn on acceptance. For a simple pause, save the letter and answer normally.`
 }

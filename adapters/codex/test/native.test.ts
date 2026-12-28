@@ -17,10 +17,11 @@ beforeAll(async () => {
   archive = await historyRuntime()
 }, 60000)
 afterAll(cleanup)
-for (const mode of ['wait', 'wait twice', 'wait with owner', 'wait with display command'])
+for (const mode of ['continue', 'continue with owner', 'wait', 'wait twice', 'wait with owner', 'wait with display command'])
   test.skipIf(!Bun.which('codex'))(
     `installed marketplace plugin returns the map and letter on ${mode}`,
     async () => {
+      const resume = mode.startsWith('continue')
       const twice = mode === 'wait twice'
       const racing = mode.endsWith('with owner')
       const display = mode === 'wait with display command'
@@ -68,7 +69,7 @@ for (const mode of ['wait', 'wait twice', 'wait with owner', 'wait with display 
                   call_id: `fixture-call-${step}`,
                   namespace: 'mcp__shift',
                   name: shiftCall ? 'shift' : 'shift_status',
-                  arguments: JSON.stringify(shiftCall ? { after: 'wait', review: 'updated' } : {}),
+                  arguments: JSON.stringify(shiftCall ? { after: resume ? 'continue' : 'wait', review: 'updated' } : {}),
                 }
               : {
                   type: 'message',
@@ -219,9 +220,9 @@ trust_level = "trusted"
         }
         await showTasks()
         expect(requests).toHaveLength(0)
-        await rpc.call('turn/start', { threadId, input: pick('shift') })
+        await rpc.call('turn/start', { threadId, input: resume ? [textInput('Move to the next stage.')] : pick('shift') })
         const reply = [textInput('Owner reply.')]
-        const first = racing ? '' : await resumeAfterWait(3, '', twice ? pick('shift') : reply)
+        const first = racing || resume ? '' : await resumeAfterWait(3, '', twice ? pick('shift') : reply)
         await waitFor('first resume', Promise.race([firstResume.promise, end.promise]))
         // The second shift and the status probes start only after the first letter arrives.
         // Give each phase its own deadline within the overall test timeout.
@@ -242,7 +243,8 @@ trust_level = "trusted"
         expect(requests[3]).not.toContain('Hidden heading')
         if (twice) await resumeAfterWait(6, first, reply)
         await waitFor(twice ? 'second resume' : 'final response', end.promise)
-        expect(requests[0]).toContain('The user asks you to shift now')
+        expect(requests[0]).toContain(resume ? 'Move to the next stage.' : 'The user asks you to shift now')
+        if (resume) expect(archive.latest(root)?.about).toContain('after: continue')
         expect(requests[0]).not.toContain('Estimated text tokens (4 characters per token).')
         expect(requests.join('')).not.toContain('to see your cases or sft web to open the Shift board')
         expect(requests[0]?.split('Acceptance marker').length).toBe(2)

@@ -8,7 +8,7 @@
 
 ## Activation and context limits
 
-The npm manifest selects `omp.ts` through `omp.extensions` before the pi fallback. The main TUI supports Full. With `ctx.compact` it also supports explicit waits (Full + Exp). The two commands that submit prompts, `/shift` and `/unshift`, require `sendUserMessage` and an idle terminal. Without command support use the available tools to inspect saved work.
+The npm manifest selects `omp.ts` through `omp.extensions` before the pi fallback. The main TUI supports Full. With `ctx.compact` it also supports explicit waits (Full + Exp). The tool offers only `after="wait"`. A manual continuation could discard a background summary already in progress. Leave routine replacement and continuation to OMP. The two commands that submit prompts, `/shift` and `/unshift`, require `sendUserMessage` and an idle terminal. Without command support use the available tools to inspect saved work.
 
 Shift opts out of automatic strict mode for OMP tools so unused arguments can be omitted. A short [read](records.md#layout) by `ids` needs no `reads` array. Shift still rejects conflicting selectors.
 

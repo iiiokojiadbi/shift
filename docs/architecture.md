@@ -25,7 +25,7 @@ The host supplies capabilities. The caller's verified role and [client profile](
 |---|---|---|
 | `knowledge` | Sub | Supply a verified role and a project loader. Deliver shared context. Opt into read tools and change notices independently. Pass `editShared` only for a standalone worker with a [named OMP grant](workflow.md#named-omp-workers) or verified worker terminal. |
 | `memory` | Full | Supply status, the main session block and reminders. Report installed histories and deliver recovery context on existing requests. |
-| `shift` | Full + Exp | Supply the loop, session ID and clock. Observe turn completion, confirm replacement and keep the letter for the next user input. |
+| `shift` | Full + Exp | Supply the loop, session ID and clock. Observe turn completion, confirm replacement and deliver the letter on the next admitted turn. Expose continuation only on supported hosts. |
 
 For a context-only integration the complete registration is `registerShift({ knowledge: { role, project } })`. Use `context()` for a fresh block after startup or history replacement. Pass the last accepted `memory` to `context(memory)` to keep the existing block and obtain a separate notice. A host keeping only a watch can pass that watch and decide from its transcript whether to insert the fresh block. With `tools: true`, register the rows from `tools()` and route calls through `run(tool, args)`. With `notifyChanges: true`, advance the watch after the host accepts the update. See the OMP adapter for a host that can supply any prefix.
 
@@ -60,7 +60,7 @@ All adapters and the workspace import the same pure TypeScript modules from `cor
 Each adapter handles the following host-specific operations.
 - where its live state and delivery receipts live, described in [adapter slots](adapters.md#slots);
 - measuring history usage, the window and the automatic threshold when available;
-- reporting installed history replacements and, for explicit waits, requesting one and preserving user input,
+- reporting installed history replacements and, for explicit shifts, requesting one and preserving user input,
 - delivering text: the doctrine, a hint, the message after a shift, the user's rows;
 - registering the core's tools and the commands: `/unshift`; `/shift` — the user's word to shift now, a turn of its own after the one in flight with the words typed after it (`SHIFT_NOW`); and `/shift-tasks` for the Shift board commands.
 
@@ -80,7 +80,7 @@ For normal work, the host decides when to replace history. A summary in progress
 
 At the next eligible prompt, `nativeContext` checks the project, letter channel, delivery channel and revision. A final archive read checks the saved board, current private letter and newer activity before including the letter. A stale snapshot gives way to a read reminder. A tool result can suggest a read while leaving the snapshot available for a prompt. A manual restore can open an archived snapshot independently. No part of this path starts a turn.
 
-A **user-requested wait** uses the following separate flow.
+Both explicit actions share preparation, replacement and letter delivery. The [adapter](adapters.md#slots) determines whether a main agent can request continuation.
 
 ```mermaid
 sequenceDiagram
@@ -88,15 +88,19 @@ sequenceDiagram
   participant H as Adapter
   participant L as Shift loop
   participant F as Archive
-  A->>H: shift(after="wait", review)
+  A->>H: shift(after, review)
   H->>F: Check and save the pending snapshot
   H->>L: Hold the accepted request
   A-->>H: Finish the turn
   H->>L: afterTurn
   L->>H: Request replacement with Hold
   H-->>L: Report replacement evidence
-  L->>F: Complete and park the wait
-  H->>A: Supply the letter with the next user input
+  L->>F: Complete and protect the letter
+  alt wait or user input already arriving
+    H->>A: Supply the letter with user input
+  else continue
+    H->>A: Request one turn with the matching letter
+  end
   H->>F: Confirm matching delivery
 ```
 
@@ -108,7 +112,7 @@ The diagram shows a successful shift. `afterTurn` claims the accepted ID and sta
 - **Refused** means the host explicitly declined the operation. An aborted turn also leaves history intact. Shift records the failure and tells the user.
 - **Unknown** means Shift could not establish what happened, for example after a disconnect. It protects the snapshot as `unsettled` with an unconfirmed result, holds any captured input for recovery and starts no automatic turn. A confirmed replacement followed by a settlement failure has its own result in the same protected state.
 
-A host that can take input back uses `holdOwner` to preserve the text and attachments together. A prompt hook that can wait uses `awaitShift` to carry the letter on the user's turn. A durable hook can park a wait before settlement through `parkWait`. Only an actual held message calls for replay through `deliverInput`. Confirm admission of the matching offer before clearing its wait.
+A host that can take input back uses `holdOwner` to preserve the text and attachments together. A prompt hook that can wait uses `awaitShift` to carry the letter on the user's turn. A durable hook can park a wait before settlement through `parkWait`. After a confirmed `continue`, the adapter can use `deliverInput` to start one turn. An incoming prompt takes the letter instead, or joins it with any attachments. A refused or lost submission leaves the letter available for recovery. Confirm admission of the matching offer before clearing its wait.
 
 The [input parser](../core/src/tools/input.ts) takes only the outcome and review for a submission. The adapter checks the fixed working letter path. For a shift using the chat’s private working letter, acceptance binds the snapshot to that letter’s channel, revision and content hash. Delivery may use a different key, for example after a branch change. When preparing the return message, the archive compares the snapshot with the current private letter while listing earlier shifts. A different content hash on the same channel prompts the agent to read its working letter. The response carries only the comparison result. A different channel, shared fallback or missing source gives no evidence of an edit.
 

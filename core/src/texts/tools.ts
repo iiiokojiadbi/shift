@@ -23,8 +23,10 @@ export function resultHeader(label: string, index: number, count: number) {
 export const REVIEW_SCOPE = 'affected documentation, file descriptions and marked passages, user decisions and knowledge'
 export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including procedures and pitfalls or mechanisms verified this stretch. Use updated for changes this stretch, otherwise no_changes_needed. The letter alone does not count.`
 
-export const SHIFT_INSTRUCTIONS = `Only when the user explicitly asks for a fresh history, call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift with your working letter, omit action and pass after and review.`
-export const TOOL_DESCRIPTION = `${SHIFT_INSTRUCTIONS} After acceptance, send your full answer and wait for the user.`
+const WAIT_INSTRUCTIONS = `Only when the user explicitly asks for a fresh history, call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift with your working letter, omit action and pass after and review.`
+export const SHIFT_INSTRUCTIONS =
+  'Use wait for a user-requested shift. You may choose continue between major stages when fresh context will help with the next step. A save reminder alone never requires a shift.'
+export const TOOL_DESCRIPTION = `${SHIFT_INSTRUCTIONS} Call shift(action="prepare") alone, review the records and save your letter. Then omit action and pass after and review. End the turn immediately on acceptance.`
 
 export const GUIDE_SECTIONS = ['docs', 'editing', 'flow', 'migration'] as const
 export function guideHint(section: (typeof GUIDE_SECTIONS)[number]) {
@@ -144,9 +146,20 @@ export const TOOL_SCHEMA = {
     after: {
       type: 'string',
       enum: [...AFTER],
-      description: 'Wait for the next user message after the requested shift.',
+      description: 'Use wait to stop until the user writes. Use continue to resume unfinished work automatically.',
     },
     review: { type: 'string', enum: [...SHIFT_REVIEWS], description: REVIEW_DESCRIPTION },
+  },
+}
+
+export const WAIT_TOOL = {
+  description: `${WAIT_INSTRUCTIONS} After acceptance, send your full answer and wait for the user.`,
+  schema: {
+    ...TOOL_SCHEMA,
+    properties: {
+      ...TOOL_SCHEMA.properties,
+      after: { ...TOOL_SCHEMA.properties.after, enum: ['wait'], description: 'Wait for the next user message after the requested shift.' },
+    },
   },
 }
 

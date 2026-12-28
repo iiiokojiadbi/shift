@@ -6,6 +6,7 @@ import { archiveCall, deliveryStatus, isNotice, isSaved, noticeId, readSaved, re
 import type { Project } from '../project/load'
 import {
   compactInstructions,
+  continuePrompt,
   FAILURE_NOTE,
   HELD_NOTE,
   NOT_MADE_NOTE,
@@ -17,8 +18,9 @@ import {
   UNSETTLED_NOTE,
   waitContext,
 } from '../texts/prompts'
-import { DELIVERED, NOT_CONTINUED } from '../texts/rows'
+import { DELIVERED, NOT_CONTINUED, RETRY_CONTEXT } from '../texts/rows'
 import type { PendingShift, Settled, WaitNote } from '../types'
+import { readAbout } from './about'
 import { handBack, resumeShift, settleShift, shiftNotMade, shiftUnconfirmed, shiftUnsettled } from './flows'
 import type { Replacement } from './lifecycle'
 
@@ -62,8 +64,18 @@ export type LetGoHarness = {
   // How full the history is now; undefined before the first reading.
   fill(): Promise<number | undefined>
   letGo(instructions: string): Promise<Replacement>
-  // Replay owner input held during an explicit wait. Never initiate a turn without it.
-  deliverInput?(prompt: string, attachments?: readonly unknown[], receipt?: WaitNote & { localOnly?: boolean }): Promise<void>
+  // Finish asynchronous admission checks before claiming the input. A real prompt
+  // can still take the letter while the adapter prepares to submit it.
+  canDeliver?(): Promise<boolean>
+  // Checked inside the claim, including prompts still resolving their session role.
+  ownerPending?(): boolean
+  // Replay held input or start one turn after a confirmed continue.
+  // A synchronous host can return the text admitted by downstream hooks.
+  deliverInput?(
+    prompt: string,
+    attachments?: readonly unknown[],
+    receipt?: WaitNote & { localOnly?: boolean },
+  ): Promise<void | { acceptedText: string }>
   // Remember the clean message for the next prepared session block.
   starting?(start: ShiftStart): void | Promise<void>
   admission?: 'queued'
@@ -134,7 +146,13 @@ export async function discarded(project: Project, pending: PendingShift) {
 
 // Once the turn has ended: a pending shift lets the history go, unless the turn was aborted. Every outcome is written
 // to the shift's about and told to the owner; nothing is lost silently.
-export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarness, aborted: boolean, expected?: string): Promise<void> {
+export async function afterTurn(
+  project: Project,
+  loop: Loop,
+  harness: LetGoHarness,
+  aborted: boolean,
+  expected?: string,
+): Promise<Settled | undefined> {
   // Claim in the same update that takes responsibility for arriving owner input.
   const claim: { shift?: LoopState['pending'] } = {}
   await loop.update(state => {
@@ -149,6 +167,7 @@ export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarn
   if (shift === undefined || shift === null) return
   // A fallback can beat the terminal callback to this claim, not undo a
   // cancellation already recorded for the same acceptance.
+  let settled: Settled | undefined
   const cancelled = aborted || shift.aborted === true
   try {
     let removed: boolean
@@ -172,7 +191,7 @@ export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarn
       }
       return
     }
-    await letGoShift(project, loop, harness, shift, cancelled)
+    settled = await letGoShift(project, loop, harness, shift, cancelled)
   } catch (error) {
     // In particular, a failed checkpoint must never trigger a new turn with
     // the held text alone. A retry only parks the input still owned here.
@@ -180,6 +199,7 @@ export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarn
     throw error
   }
   await finish(loop, harness, '', { context: '', dir: shift.dir, files: [] })
+  return settled
 }
 
 async function parkRecovery(loop: Loop, dir: string) {
@@ -195,7 +215,13 @@ function lettingOf(current: LoopState): Letting {
   return { ...current.letting, heard: current.letting?.heard === true }
 }
 
-async function letGoShift(project: Project, loop: Loop, harness: LetGoHarness, shift: PendingShift, aborted: boolean): Promise<void> {
+async function letGoShift(
+  project: Project,
+  loop: Loop,
+  harness: LetGoHarness,
+  shift: PendingShift,
+  aborted: boolean,
+): Promise<Settled | undefined> {
   const before = await harness.fill().catch(() => undefined)
   const name = basename(shift.dir)
   if (aborted) {
@@ -240,20 +266,21 @@ async function letGoShift(project: Project, loop: Loop, harness: LetGoHarness, s
   }
   loop.tell(settled.row, 'info')
   if (harness.parkWait) await dropWaiting(loop)
-  else await leave(loop, harness, settled.note, project)
+  else await leave(loop, harness, settled.note, project, settled.after === 'continue' && !!harness.deliverInput)
+  return settled
 }
 
 async function tellAgent(loop: Loop, harness: LetGoHarness, shift: PendingShift, context: string): Promise<void> {
   await leave(loop, harness, { context, dir: shift.dir, files: [FAILURE_NOTE] })
 }
 
-async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?: Project): Promise<void> {
+async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?: Project, resume = false): Promise<void> {
   const heard = { now: false }
   await loop.update(current => {
     heard.now = current.letting?.heard === true
-    return heard.now ? current : { ...current, note, letting: null }
+    return heard.now || resume ? current : { ...current, note, letting: null }
   })
-  if (heard.now) {
+  if (heard.now || resume) {
     const id = project && isSaved(note.dir) ? note.dir : undefined
     if (!project || !id) return finish(loop, harness, note.context, note)
     // Recheck the exact wait in one snapshot. A second completion may have
@@ -267,7 +294,7 @@ async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?
         const key = noticeId(status.notice.id)
         fresh = { dir: key, files: [], context: retiredLetter(status.notice.reason) }
         confirm = () => confirmDelivery(loop, project, key)
-      } else if (status.removed || (status.id && status.id !== id))
+      } else if (status.removed || (status.id && status.id !== id) || (resume && !status.id))
         fresh = { dir: id, files: [], context: 'This letter is no longer waiting. Check the current board.' }
       else {
         initial = status.saved?.initial
@@ -277,7 +304,8 @@ async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?
     } catch {
       fresh = { dir: id, files: [FAILURE_NOTE], context: 'Could not verify the waiting letter. Check shift_history and the current board.' }
     }
-    await finish(loop, harness, fresh.context, fresh, confirm, initial)
+    // An absent or retired letter cannot authorize a new turn. Actual input can still carry a warning.
+    await finish(loop, harness, fresh.context, fresh, confirm, initial, resume && fresh.dir === id && !!confirm)
   }
 }
 
@@ -300,31 +328,36 @@ async function finish(
   keep: WaitNote,
   delivered?: () => Promise<void>,
   initial?: string,
+  resume = false,
 ): Promise<void> {
+  const send = harness.deliverInput?.bind(harness)
+  if (send && prompt && delivered && isSaved(keep.dir)) await rememberStart(harness, keep.dir, prompt, initial)
+  const allowed = !send || !prompt || !harness.canDeliver || (await harness.canDeliver().catch(() => false))
   const taken: { held: HeldMessage[]; waits: boolean } = { held: [], waits: true }
   await loop.update(current => {
     const attempt = isNotice(keep.dir) ? keep.dir.slice(7) : keep.dir
     if (current.letting?.dir !== attempt) return current
     taken.held = current.letting.held ?? []
-    taken.waits = !current.letting.heard || !harness.deliverInput || (current.letting.waiting ?? 0) > 0
+    taken.waits =
+      (!resume && !current.letting.heard) || !send || !allowed || (current.letting.waiting ?? 0) > 0 || harness.ownerPending?.() === true
     const text = withHeld(prompt, taken.held)
     // Release the held input and park it for a queue in one state transition.
     const park = taken.waits || (harness.admission === 'queued' && (delivered || taken.held.length))
     return {
       ...current,
-      note: text && park ? { ...keep, context: text, held: taken.held } : current.note,
+      note: text && park ? { ...keep, context: text, held: taken.held } : resume ? null : current.note,
       letting: null,
       sending: !taken.waits && text ? keep.dir : undefined,
     }
   })
   const text = withHeld(prompt, taken.held)
-  if (taken.waits || text === '' || !harness.deliverInput) return
+  if (taken.waits || text === '' || !send) return
+  let admitted: void | { acceptedText: string }
   try {
     const admission = harness.admission
     const note =
       delivered || (admission && taken.held.length) ? { ...keep, context: text, held: taken.held, localOnly: !delivered } : undefined
-    if (delivered && isSaved(keep.dir)) await rememberStart(harness, keep.dir, prompt, initial)
-    await harness.deliverInput(text, attachmentsOf(taken.held), note)
+    admitted = await send(text, attachmentsOf(taken.held), note)
   } catch (error) {
     const kept = { ...keep, context: withHeld(keep.context, taken.held), held: taken.held }
     let failed = false
@@ -337,6 +370,13 @@ async function finish(
       return { ...current, sending: undefined, note: kept }
     })
     if (failed) loop.tell(NOT_CONTINUED(String(error), keep.files.includes(FAILURE_NOTE) ? FAILURE_NOTE : undefined), 'error')
+    return
+  }
+  // A successful submission owns the user input and files, even if a later hook
+  // edited them. Check only our block and retry only that block if it was lost.
+  if (admitted && !admitted.acceptedText.includes(prompt)) {
+    await loop.update(current => (current.sending === keep.dir ? { ...current, sending: undefined, note: keep } : current))
+    loop.tell(RETRY_CONTEXT, 'warning')
     return
   }
   try {
@@ -426,7 +466,8 @@ export async function archivedWait(project: Project, id: string, saved?: SavedEn
   const entry = saved ?? (await readSaved(project, id, NAMES.letter, 'delivery'))
   const letter = entry.files[NAMES.letter]
   if (!letter) throw new Error(`Missing letter in saved shift ${id}.`)
-  return sinceLetter(waitContext(letter, await handBack(project, id, project.actor)), entry.newer)
+  const render = readAbout(entry.about).after === 'continue' ? continuePrompt : waitContext
+  return sinceLetter(render(letter, await handBack(project, id, project.actor)), entry.newer)
 }
 export { deliveryStatus, isNotice, retiredLetter }
 export async function acknowledgeWait(project: Project, id: string) {

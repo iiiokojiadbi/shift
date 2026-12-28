@@ -96,14 +96,16 @@ If the agent [links a note to the code it describes](docs/source-checks.md#check
 
 ## Support levels
 
-The host decides when to replace history and whether the next turn runs. Shift helps the main agent keep its place. Check `shift_status` to see which actions are available.
+The host decides when to replace history and whether the next turn runs. Shift helps the main agent keep its place. Check `shift_status` for the current level and `shift_guide()` for the actions available in this session.
 
 | Level | What the agent can do |
 |---|---|
 | **Full** | Keep project knowledge, decisions, the board and a private letter up to date. After a confirmed history replacement, recover the letter or a reminder to check current records. |
-| **Full + Exp** | Full plus an explicit shift on your request. The agent saves its work, requests a fresh history and waits for your next message. |
+| **Full + Exp** | Full plus a shift and wait on request. Where supported, the agent can also shift between stages and resume on its own. |
 
 **For a long task, just let the agent work.** A reminder tells it to save progress and keep going. If the host continues the same turn after compaction, the agent may get a prompt to read the board and letter before the full letter can arrive.
+
+**A fresh start between stages.** In Full + Exp the main agent can choose `after="continue"` even before a reminder. All [current adapters](docs/adapters.md#slots) except OMP support it. In Codex it requires the shared App Server. For example, after finishing an investigation it can save the findings and start implementation from its letter. If you write during the shift, your message takes priority. OMP keeps automatic replacement and the requested wait so it can reuse its background summary.
 
 **To stop after a shift**, use `$shift:shift` in Codex or `/shift` elsewhere with Full + Exp. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
 

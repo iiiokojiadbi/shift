@@ -9,14 +9,21 @@ function documentMode({ docs }: Settings) {
   return !!docs.sources.length
 }
 
-export function sessionDoctrine(settings: Settings, level: SupportLevel = 2) {
+export function sessionDoctrine(settings: Settings, level: SupportLevel = 2, canContinue = true) {
   const mode = documentMode(settings)
-  const body = doctrineBody(settings.enabled && mode, settings.knowledge, level)
+  const body = doctrineBody(settings.enabled && mode, settings.knowledge, level, canContinue)
   return { doctrine: doctrine(body), doctrineBody: body }
 }
 
-export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[number] | undefined, level: SupportLevel = 2) {
-  return section ? guideFor(section, documentMode(settings), level).trimEnd() : sessionDoctrine(settings, level).doctrineBody
+export function guideText(
+  settings: Settings,
+  section: (typeof GUIDE_SECTIONS)[number] | undefined,
+  level: SupportLevel = 2,
+  canContinue = true,
+) {
+  return section
+    ? guideFor(section, documentMode(settings), level, canContinue).trimEnd()
+    : sessionDoctrine(settings, level, canContinue).doctrineBody
 }
 
 export type WorkerProfile = 'context' | 'read' | 'edit'

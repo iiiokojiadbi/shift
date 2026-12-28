@@ -11,7 +11,7 @@ import { readFixture, writeFixture } from '../../../core/test/project-fixture'
 import type { historyRuntime } from '../../npm/test/native-history'
 import { isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { bindRole, checkpointRole, sessionState } from '../checkpoint'
-import { prepareHandover, withSessionDb } from '../handover'
+import { prepareHandover, wakeInput, withSessionDb } from '../handover'
 import { runHook } from '../hooks/run'
 import { stateFile } from '../profile'
 import { Session } from '../session'
@@ -352,19 +352,23 @@ test('resume retries only the latest knowledge instructions until they reach sur
   expect(await resume()).toBe('')
 })
 
-test('a parked letter without a local handover samples counts on delivery and retry', async () => {
-  const { root, hook } = await fixture()
-  const about = '---\nafter: wait\nresult: shifted\n---'
-  const id = archive.query<string>(root, { action: 'begin', key: 'scope', about, files: { letter: LETTER, board: BOARD } })
-  archive.query(root, { action: 'finish', id, session: 'scope', about, wait: true, state: 'complete', limit: 10 })
-  expect(await hook('SessionStart')).toContain('Hold 0')
-  execFileSync('bun', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
-  for (const turn_id of ['first', 'retry']) {
-    const received = await hook('UserPromptSubmit', { prompt: 'Go', turn_id })
-    expect(received).toContain(LETTER.trim())
-    expect(received.match(/Cases · To Do 0 · Hold 1 · In Progress 0/g)).toHaveLength(1)
-  }
-})
+test.each(['wait', 'continue'])(
+  'a parked letter without a local handover keeps the action and samples counts on retry (%s)',
+  async after => {
+    const { root, hook } = await fixture()
+    const about = `---\nafter: ${after}\nresult: shifted\n---`
+    const id = archive.query<string>(root, { action: 'begin', key: 'scope', about, files: { letter: LETTER, board: BOARD } })
+    archive.query(root, { action: 'finish', id, session: 'scope', about, wait: true, state: 'complete', limit: 10 })
+    expect(await hook('SessionStart')).toContain('Hold 0')
+    execFileSync('bun', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
+    for (const turn_id of ['first', 'retry']) {
+      const received = await hook('UserPromptSubmit', { prompt: 'Go', turn_id })
+      expect(received).toContain(LETTER.trim())
+      expect(received).toContain(after === 'continue' ? 'Resume the unfinished task' : 'You shifted and waited')
+      expect(received.match(/Cases · To Do 0 · Hold 1 · In Progress 0/g)).toHaveLength(1)
+    }
+  },
+)
 
 test('an unrecorded letter survives resume and a display command; its recorded retry is acknowledged once', async () => {
   const { root, home, transcript, hook, rawHook } = await fixture()
@@ -836,7 +840,26 @@ test('one MCP connection follows the hook project for edits and knowledge repair
   }
 })
 
-test('a late wait keeps the accepted letter and flags edits to the working letter until delivery', async () => {
+test.each(['wait', 'continue'])('a queued wake can claim only its exact confirmed continuation (%s)', async after => {
+  const { root, home, hook, rawHook } = await fixture()
+  const about = `---\nafter: ${after}\nresult: shifted\n---`
+  const id = archive.query<string>(root, { action: 'begin', key: 'scope', about, files: { letter: LETTER, board: BOARD } })
+  archive.query(root, { action: 'finish', id, session: 'scope', about, wait: true, state: 'complete', limit: 10 })
+  await hook('SessionStart')
+  const file = stateFile('scope', join(home, 'plugins/data/shift-sessions')).file
+  prepareHandover(file, root, id, 0)
+  const submit = (prompt: string) => rawHook('UserPromptSubmit', { prompt, turn_id: 'queued' })
+  expect((await submit(wakeInput(id, root))).continue).toBe(false)
+  await hook('SessionStart', { source: 'compact' })
+  expect((await submit(wakeInput(id, root + '-other'))).continue).toBe(false)
+  if (after === 'wait') expect((await submit(wakeInput(id, root))).continue).toBe(false)
+  const text = await hook('UserPromptSubmit', { prompt: 'Owner message', turn_id: 'owner' })
+  expect(text).toContain(LETTER.trim())
+  // A wake must not treat the still unacknowledged owner offer as a lost delivery.
+  expect((await submit(wakeInput(id, root))).continue).toBe(false)
+})
+
+test('a delayed continuation keeps the accepted letter and flags edits to the working letter until delivery', async () => {
   const { root, home, hook, rawHook, transcript } = await fixture()
   const session = 'scope'
   const file = 'letter'

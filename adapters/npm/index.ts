@@ -821,15 +821,17 @@ export default function shift(pi: ExtensionAPI): void {
 
   function resumeOn(branch: number, start?: ShiftStart): DeliverInput {
     return async (prompt, attachments, receipt) => {
-      if (branch !== generation) throw new Error('The active branch changed.')
+      if (branch !== generation || role !== 'main' || !enabled) throw new Error('The active branch changed.')
       // The images of the owner's held messages go with it as pi gave them.
       const content = withImages(prompt, attachments)
       if (receipt) offerLetter(receipt.dir, prompt, undefined, receipt.localOnly, start)
-      pi.sendMessage({ customType: MOD, content, display: true }, { triggerTurn: true })
+      // A clean continuation needs no second, transcript-sized status row.
+      const display = !receipt || !!receipt.held?.length
+      pi.sendMessage({ customType: MOD, content, display }, { triggerTurn: true })
     }
   }
 
-  // A custom message is needed only for input held across an explicit wait.
+  // Held input and automatic continuation use the same queued message and receipt.
   function letGoOf(ctx: ExtensionContext, branch: number): LetGoHarness {
     let starting: ShiftStart | undefined
     return {

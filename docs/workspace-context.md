@@ -15,7 +15,7 @@
 
 Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) (Full or Full + Exp) or a worker’s instructions with read access, shared edits or no tools. **On request** opens with `shift_guide()`, the same main instructions without the startup wrapper. Look there for the record formats. The four topics cover document controls, advanced edits, recovery and saved history, and project upgrades. Use **Source text** to see the original text, including any message wrapper.
 
-The selectors change only the preview. For the block prepared for a particular session, open **Session context**. For the start after a particular shift, open **Shifts**.
+The Full + Exp preview shows a host with continuation support. OMP offers only the requested wait. The selectors change only the preview. For the block prepared for a particular session, open **Session context**. For the start after a particular shift, open **Shifts**.
 
 ## Records and knowledge
 
@@ -68,7 +68,7 @@ The browser renders tables, lists and code, skips embedded HTML and shows image 
 
 **Shifts** marks snapshots taken at native history replacement as **Host shift**. Open one to read the saved letter. This is the archive copy. Its existence says nothing about later prompt delivery.
 
-**Shifts** lists the newest saved shifts first, with their descriptions, stable IDs, times and token counts when available. For an explicit wait, open the entry to inspect what Shift prepared for the next stretch. The session block holds the instructions and files supplied by the adapter. A link to a knowledge file in the map costs only the text of the link. The continuation shows the board, earlier history and letter as assembled for this shift. Records can change while a letter waits. The adapter's receipt covers only the letter.
+**Shifts** lists the newest saved shifts first, with their descriptions, stable IDs, times and token counts when available. For an explicit shift, open the entry to inspect what Shift prepared for the next stretch. The session block holds the instructions and files supplied by the adapter. A link to a knowledge file in the map costs only the text of the link. The continuation shows the board, earlier history and letter as assembled for this shift. Records can change while a letter waits. The adapter's receipt covers only the letter.
 
 The view identifies missing parts. An older shift, an unregistered project or an expired observation may have no startup snapshot. Shift leaves that gap visible. Later reads appear in **Activity log**. For the full [archive at acceptance](project-memory.md#saved-shifts), use `sft history ID`.
 

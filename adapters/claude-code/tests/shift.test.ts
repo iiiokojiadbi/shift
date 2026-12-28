@@ -412,6 +412,53 @@ test("the user's message while a shift is under way is held and goes after the l
   expect(submitted.at(-1)).toBe('NEXT')
 })
 
+test('continue submits the saved letter once after one direct replacement', async ($, on) => {
+  const archive = stubSession(on, project())
+  const clock = mock.clock(on, { now: AT })
+  const sent: string[] = []
+  let replacements = 0
+  on('turn.complete', () => ({ text: '' }))
+  on('session.compact', () => {
+    replacements++
+    return { messages: [{ role: 'user', text: 'summary', toolUses: [], toolResults: [] }] }
+  })
+  on('prompt.submit', (_$, e) => {
+    sent.push(e.text)
+    return { text: e.text }
+  })
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', review: 'updated' })
+  await $.turn.complete({ turnId: 't1', answer: 'next step', durationMs: 1, isAborted: false, reason: 'answer' })
+  await clock.advance(1500)
+  expect(replacements).toBe(1)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('HOLD-THIS')
+  expect(archive.entries[0]?.about).toContain('after: continue')
+  expect(archive.waiting.sess).toBeUndefined()
+})
+
+test('a rewritten continuation leaves the letter for the next owner message', async ($, on) => {
+  const archive = stubSession(on, project())
+  const clock = mock.clock(on, { now: AT })
+  const sent: string[] = []
+  on('turn.complete', () => ({ text: '' }))
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [], toolResults: [] }] }))
+  on('prompt.submit', (_$, e) => {
+    sent.push(e.text)
+    return { text: sent.length === 1 ? 'Replaced by a later hook' : e.text, context: e.context }
+  })
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', review: 'updated' })
+  await $.turn.complete({ turnId: 't1', answer: 'next step', durationMs: 1, isAborted: false, reason: 'answer' })
+  await clock.advance(1500)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('HOLD-THIS')
+  expect(archive.waiting.sess).toBe(ID)
+  const owner = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+  expect(String((await owner('Resume')).context)).toContain('HOLD-THIS')
+  expect(archive.waiting.sess).toBeUndefined()
+  expect(String((await owner('Next')).context)).not.toContain('HOLD-THIS')
+  expect(sent).toHaveLength(3)
+})
+
 test('commands cannot compete with an accepted shift and input during replacement survives', async ($, on) => {
   const archive = stubSession(on, project())
   const clock = mock.clock(on, { now: AT })
@@ -1639,7 +1686,8 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
   const resumed = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
   const instruction = resumed.sections.find(s => s.id === 'shift:doctrine')?.text
   expect(instruction).toContain('Shift Full + Exp.')
-  expect(instruction).not.toContain('after="continue"')
+  expect(instruction).not.toContain('At the final hint shift now')
+  expect(instruction).toContain('after="continue"')
   expect(await full()).not.toContain('Prior rules')
   const guide = await $.tool.call({ tool: 'mcp__shift__shift_guide' })
   expect(String(guide.result)).toContain('Save yourself a second investigation')

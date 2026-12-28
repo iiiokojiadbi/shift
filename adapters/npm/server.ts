@@ -179,6 +179,7 @@ const plugin: Definition = {
     const { state, keep, loopOf, saveContext, tell } = sessions
     const { receive, saveWaitOffers, promotedOffer, takeWaitStart, confirmWait, finishMap, confirmNotes } = deliveryOffers(ctx, sessions)
     const { updateWorker, workerState } = workerSessions(ctx, canEdit, keep)
+    const incoming = new Map<string, number>()
     const parents = new Map<string, string | null>()
     const forks = new Map<string, string>()
     const windows = new Map<string, { window: number; inputBudget?: number }>()
@@ -396,10 +397,10 @@ const plugin: Definition = {
       void afterTurn(project, loop, letGoOf(sessionID), aborted, expected).catch(error => loop.tell(String(error), 'error'))
     }
 
-    async function sendContinuation(input: Parameters<typeof ctx.session.synthetic>[0], start?: ShiftStart, command = false) {
-      const session = await state(input.sessionID)
+    async function sendContinuation(input: Parameters<typeof ctx.session.synthetic>[0], start?: ShiftStart, ready?: Session) {
+      const session = ready ?? (await state(input.sessionID))
       // A shift may have been accepted while the command was reading the archive.
-      const problem = command && shiftCommandProblem(session.loop)
+      const problem = !ready && shiftCommandProblem(session.loop)
       if (problem) {
         await tell(input.sessionID, problem, 'info', 'steer')
         return false
@@ -414,15 +415,9 @@ const plugin: Definition = {
       }
     }
 
-    function resumeIn(sessionID: string, start?: ShiftStart) {
-      return async (prompt: string) => {
-        if ((await sessionRole(sessionID)) !== 'main') throw Error(MAIN_SHIFT_TOOLS)
-        await sendContinuation({ sessionID, text: prompt, description: CONTINUED }, start)
-      }
-    }
-
     function letGoOf(sessionID: string): LetGoHarness {
       let starting: ShiftStart | undefined
+      let target: Session | undefined
       return {
         fill: async () => (await state(sessionID)).fill,
         letGo: async instructions => {
@@ -436,6 +431,7 @@ const plugin: Definition = {
               // A terminal event can beat the reply that identifies the queued item.
               if ((await sessionRole(sessionID)) !== 'main') return report({ outcome: 'refused', reason: MAIN_SHIFT_TOOLS })
               const { id } = await ctx.session.compact({ sessionID, delivery: 'queue' })
+              if (!id) return report({ outcome: 'unknown', reason: 'the queued compaction has no input ID' })
               attempt.id = id
               const result = attempt.early.get(id)
               if (result) report(result)
@@ -451,7 +447,15 @@ const plugin: Definition = {
         starting: start => {
           starting = start
         },
-        deliverInput: prompt => resumeIn(sessionID, starting)(prompt),
+        canDeliver: async () => {
+          target = await state(sessionID)
+          return (await sessionRole(sessionID)) === 'main' && target.enabled && !stopped
+        },
+        ownerPending: () => incoming.has(sessionID),
+        deliverInput: async prompt => {
+          if (!target || stopped || !target.enabled) throw Error(MAIN_SHIFT_TOOLS)
+          await sendContinuation({ sessionID, text: prompt, description: CONTINUED, resume: true }, starting, target)
+        },
       }
     }
 
@@ -538,7 +542,7 @@ const plugin: Definition = {
     // the owner's, whether it steers or waits in the queue.
     // While a shift is under way the owner's message waits here, before it enters the session: entered, it would run
     // before the shift's message, which then takes it as a note and goes first.
-    await ctx.session.hook('prompt', async event => {
+    const preparePrompt: Parameters<typeof ctx.session.hook<'prompt'>>[1] = async event => {
       const { sessionID } = event
       const role = await sessionRole(sessionID)
       if (role !== 'main') {
@@ -712,6 +716,18 @@ const plugin: Definition = {
       })
       session.prompting = turn.catch(() => undefined)
       await turn
+    }
+    await ctx.session.hook('prompt', async event => {
+      // Reserve before the first role lookup. The shift may finish while storage is still reading.
+      const { sessionID } = event
+      incoming.set(sessionID, (incoming.get(sessionID) ?? 0) + 1)
+      try {
+        await preparePrompt(event)
+      } finally {
+        const remaining = (incoming.get(sessionID) ?? 1) - 1
+        if (remaining) incoming.set(sessionID, remaining)
+        else incoming.delete(sessionID)
+      }
     })
 
     // Every note to the agent mid-run goes with a tool's result: what changed in the records around a tool of the agent,
@@ -929,7 +945,7 @@ const plugin: Definition = {
             now.start = startWithCounts(now.start, counts)
           }
           if ((await sessionRole(sessionID)) !== 'main') return
-          if (await sendContinuation({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' }, now.start, true))
+          if (await sendContinuation({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' }, now.start))
             await now.delivered()
         },
       })
@@ -951,8 +967,7 @@ const plugin: Definition = {
           const words = prompt.text.trim()
           if ((await sessionRole(sessionID)) !== 'main') return
           if (resumed.prompt === undefined) return tell(sessionID, resumed.text, 'info')
-          if (!(await sendContinuation({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' }, start, true)))
-            return
+          if (!(await sendContinuation({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' }, start))) return
           // The newest letter went: one waiting for the owner's message is not told again.
           await resumed.delivered()
           await restoredNative(
@@ -976,7 +991,8 @@ const plugin: Definition = {
     function reportResult(session: Session, id: string | undefined, result: Replacement) {
       const attempt = session.letGo
       if (!attempt) return
-      if (id === undefined || id === attempt.id) attempt.report(result)
+      if (!id) return attempt.report({ outcome: 'unknown', reason: 'the manual compaction could not be matched to its input' })
+      if (id === attempt.id) attempt.report(result)
       else if (!attempt.id && !attempt.early.has(id)) attempt.early.set(id, result)
     }
 
@@ -1179,11 +1195,11 @@ const plugin: Definition = {
         case 'session.inbox.cancelled':
           if (data.inboxID !== undefined) reportResult(session, data.inboxID, { outcome: 'refused', reason: 'the let-go was cancelled' })
           return
-        // A run is over, whichever way it ended: a shift held in it lets go now, unless the owner interrupted it.
+        // A run is over, and only success permits an accepted shift to run.
         case 'session.execution.succeeded':
         case 'session.execution.failed':
         case 'session.execution.interrupted': {
-          const aborted = event.type === 'session.execution.interrupted'
+          const aborted = event.type !== 'session.execution.succeeded'
           session.run = aborted ? 'interrupted' : 'idle'
           session.endedRuns += 1
           const pending = session.loop.pending

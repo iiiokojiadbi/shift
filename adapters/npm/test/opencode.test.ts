@@ -857,7 +857,8 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   cache.checkpoint.mapNotes = ['Queued before the interrupted upgrade.']
   const upgraded = await setup(root, storage)
   const current = await upgraded.context('reader')
-  expect(current).not.toMatch(/stale task card|after="continue"/)
+  expect(current).not.toMatch(/stale task card|At the final hint shift now/)
+  expect(current).toContain('after="continue"')
   expect(current).toContain('Shift Full + Exp.')
   expect(await upgraded.prompt('reader')).toContain('Queued before the interrupted upgrade.')
   expect(await upgraded.prompt('reader')).not.toContain('Queued before')
@@ -1173,40 +1174,133 @@ test.each(['promoted', 'stripped', 'cancelled', 'missed cancellation'])('native 
   }
 })
 
-test('an OpenCode prompt arriving during replacement carries the letter once without a competing command or wake', async () => {
-  const root = await scratch('opencode-racing-prompt')
+test.each(['wait', 'continue'])(
+  'an OpenCode prompt arriving during %s carries the letter once without a competing command or wake',
+  async after => {
+    const root = await scratch('opencode-racing-prompt')
+    await mkdir(join(root, '.shift'))
+    await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+    await writeFixture(join(root, '.shift/board'), BOARD)
+    await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'main' })
+    await writeFixture(join(root, '.shift/decisions'), DECISIONS)
+    const started = Promise.withResolvers<void>()
+    const host = await setup(root, new Map(), 0, { onCompact: started.resolve })
+    const sessionID = 'main'
+    try {
+      await host.notify('session.execution.started', sessionID)
+      native.seed(root, 'OLDER LETTER', BOARD)
+      const args = { after, review: 'updated' }
+      await host.tools.get('shift')!.execute(args, { sessionID })
+      await host.commands.get('shift')!.execute({ sessionID, prompt: { text: '' } })
+      await host.notify('session.execution.succeeded', sessionID)
+      await started.promise
+      await host.commands.get('unshift')!.execute({ sessionID, prompt: { text: '' } })
+      const prompt = { text: 'New owner input', files: [{ uri: 'file:///original.png' }] }
+      const incoming = host.send('prompt', { sessionID, prompt, messageID: 'first' })
+      await host.notify('session.compaction.ended', sessionID, { reason: 'manual', inputID: 'manual' })
+      await incoming
+      expect(prompt.text).toMatch(/HOLD-THIS[\s\S]+New owner input/)
+      expect(prompt.files).toEqual([{ uri: 'file:///original.png' }])
+      expect(host.compacted).toEqual([sessionID])
+      expect(host.synthetic.every(row => row.resume === false)).toBe(true)
+      expect(native.latest(root)?.about).toContain('description: fixing tests')
+      await host.enqueue(sessionID, 'first', prompt.text)
+      expect(await host.prompt(sessionID)).not.toContain('HOLD-THIS')
+    } finally {
+      await host.close()
+    }
+  },
+)
+
+test('a prompt waiting for its role keeps its files and takes priority over automatic continuation', async () => {
+  const root = await scratch('opencode-continue-input')
   await mkdir(join(root, '.shift'))
   await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFixture(join(root, '.shift/board'), BOARD)
   await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'main' })
   await writeFixture(join(root, '.shift/decisions'), DECISIONS)
-  const started = Promise.withResolvers<void>()
-  const host = await setup(root, new Map(), 0, { onCompact: started.resolve })
-  const sessionID = 'main'
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let block = false
+  const storage = new (class extends Map<string, unknown> {
+    override get(key: string) {
+      if (block && key === 'role:main') {
+        block = false
+        entered.resolve()
+        return release.promise
+      }
+      return super.get(key)
+    }
+  })()
+  const host = await setup(root, storage, 0, { onCompact: async () => {} })
   try {
-    await host.notify('session.execution.started', sessionID)
-    native.seed(root, 'OLDER LETTER', BOARD)
-    const args = { after: 'wait', review: 'updated' }
-    await host.tools.get('shift')!.execute(args, { sessionID })
-    await host.commands.get('shift')!.execute({ sessionID, prompt: { text: '' } })
-    await host.notify('session.execution.succeeded', sessionID)
-    await started.promise
-    await host.commands.get('unshift')!.execute({ sessionID, prompt: { text: '' } })
-    const prompt = { text: 'New owner input', files: [{ uri: 'file:///original.png' }] }
-    const incoming = host.send('prompt', { sessionID, prompt, messageID: 'first' })
-    await host.notify('session.compaction.ended', sessionID, { reason: 'manual', inputID: 'manual' })
-    await incoming
-    expect(prompt.text).toMatch(/HOLD-THIS[\s\S]+New owner input/)
-    expect(prompt.files).toEqual([{ uri: 'file:///original.png' }])
-    expect(host.compacted).toEqual([sessionID])
-    expect(host.synthetic.every(row => row.resume === false)).toBe(true)
-    expect(native.latest(root)?.about).toContain('description: fixing tests')
-    await host.enqueue(sessionID, 'first', prompt.text)
-    expect(await host.prompt(sessionID)).not.toContain('HOLD-THIS')
+    await host.notify('session.execution.started', 'main')
+    await host.tools.get('shift')!.execute({ after: 'continue', review: 'updated' }, { sessionID: 'main' })
+    await host.notify('session.execution.succeeded', 'main')
+    await expect.poll(() => host.compacted.length).toBe(1)
+    block = true
+    const input = { text: 'New direction', files: [{ url: 'file:///diagram.png' }] }
+    const prompt = host.send('prompt', { sessionID: 'main', messageID: 'first', prompt: input })
+    await entered.promise
+    await host.notify('session.compaction.ended', 'main', { reason: 'manual', inputID: 'manual' })
+    const launches = () => host.synthetic.filter(row => row.resume !== false)
+    await expect.poll(() => storage.has('wait:main') || launches().length > 0).toBe(true)
+    release.resolve()
+    await prompt
+    expect(input.text).toContain('New direction')
+    expect(input.text.match(/HOLD-THIS/g)).toHaveLength(1)
+    expect(input.files).toEqual([{ url: 'file:///diagram.png' }])
+    await host.enqueue('main', 'first', input.text)
+    expect(await host.prompt('main', 'Next')).not.toContain('HOLD-THIS')
+    expect(launches()).toHaveLength(0)
   } finally {
+    release.resolve()
     await host.close()
   }
 })
+
+test.each(['succeeded', 'interrupted', 'failed', 'unmatched'])(
+  'OpenCode only schedules continue after a successful run and matching replacement (%s)',
+  async outcome => {
+    const root = await scratch('opencode-continue')
+    await mkdir(join(root, '.shift'))
+    await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+    await writeFixture(join(root, '.shift/board'), BOARD)
+    await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'main' })
+    await writeFixture(join(root, '.shift/decisions'), DECISIONS)
+    const host = await setup(root, new Map(), 0, { onCompact: async () => {} })
+    try {
+      await host.notify('session.execution.started', 'main')
+      await host.tools.get('shift')!.execute({ after: 'continue', review: 'updated' }, { sessionID: 'main' })
+      await host.notify('session.execution.' + (outcome === 'unmatched' ? 'succeeded' : outcome), 'main')
+      const launches = () => host.synthetic.filter(row => row.resume !== false)
+      if (outcome === 'unmatched') {
+        await expect.poll(() => host.compacted.length).toBe(1)
+        await host.notify('session.compaction.ended', 'main', { reason: 'manual' })
+        await host.notify('session.inbox.cancelled', 'main', { inboxID: 'manual' })
+        await expect.poll(() => native.latest(root)?.state).toBe('unsettled')
+        expect(launches()).toHaveLength(0)
+      } else if (outcome === 'succeeded') {
+        await expect.poll(() => host.compacted.length).toBe(1)
+        await host.notify('session.compaction.ended', 'main', { reason: 'manual', inputID: 'unrelated' })
+        expect(launches()).toHaveLength(0)
+        await host.notify('session.compaction.started', 'main', { reason: 'manual', inputID: 'manual' })
+        await host.notify('session.compaction.ended', 'main', { reason: 'manual' })
+        await expect.poll(() => launches().length).toBe(1)
+        expect(JSON.stringify(launches()[0])).toContain('HOLD-THIS')
+        await host.notify('session.execution.succeeded', 'main')
+        expect(launches()).toHaveLength(1)
+        expect(await host.prompt('main', 'Later input')).not.toContain('HOLD-THIS')
+      } else {
+        await expect.poll(() => native.latest(root)?.state).toBe('failed')
+        expect(host.compacted).toEqual([])
+        expect(launches()).toHaveLength(0)
+      }
+    } finally {
+      await host.close()
+    }
+  },
+)
 
 test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own manual result (%s)', async scenario => {
   const root = await scratch('opencode-fill')
@@ -1239,8 +1333,8 @@ test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own
       await host.notify('session.compaction.failed', 'main', { reason: 'manual', inputID: 'other' })
       await host.notify('session.compaction.started', 'main', { reason: 'manual', inputID: 'another' })
       for (let i = 0; i < 2; i++) await host.notify('session.compaction.ended', 'main', { reason: 'manual', text: 'foreign' }, 'other-end')
-      await host.notify('session.compaction.started', 'main', { reason: 'manual', inputID: 'manual' })
     }
+    await host.notify('session.compaction.started', 'main', { reason: 'manual', inputID: 'manual' })
     await host.notify('session.compaction.ended', 'main', { reason: 'manual', text: 'host'.repeat(2000) })
     reply.resolve()
     for (let i = 0; i < 20 && native.latest(root)?.state === 'pending'; i++) await Bun.sleep(10)

@@ -18,7 +18,7 @@ import {
 } from '../layout'
 import type { Placement } from '../project/settings'
 import { readAbout } from '../shift/about'
-import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, Work } from '../types'
+import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, Work } from '../types'
 import { CASE_READING, MAP_READING, MAPPED_READING, OPEN_RECORDS, SHADOW_READING } from './reading'
 import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MAIN_SHIFT, MECHANISM_FORMAT, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
@@ -27,7 +27,7 @@ import { builtInRules } from './user'
 export { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, supportLabel, WAIT_ONLY } from './terms'
 
 export const SERVER_HINT =
-  'For explicit waits (Full + Exp), start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
+  'For explicit shifts (Full + Exp), start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
 export function documentationSwitch(mode: string, tools = true) {
   if (!tools && mode !== 'No sources') return `Documentation switched to ${mode}. Ask the main agent for the current map.`
   return mode === 'No sources'
@@ -46,9 +46,11 @@ export const NOTE_KINDS = {
 export type NoteKind = keyof typeof NOTE_KINDS
 
 // What the engine's summarizer is told; the model never sees this framing.
-export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'dir'>): string {
+export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'dir'> & { after?: ShiftAfter }): string {
   return [
-    'The user requested a shift. The agent will wait for the next user message.',
+    shift.after === 'continue'
+      ? 'The agent is moving to the next stage of the current task. It will resume from its saved letter.'
+      : 'The user requested a shift. The agent will wait for the next user message.',
     `Its board and saved letter (${shift.dir}) return after the shift. Preserve the reasoning behind the work without repeating these records.`,
     'Keep, as precisely as possible, what it asked to hold below, and the reasoning behind its current approach; everything else in this history may be dropped or reduced to one line.',
     'Do not write next steps or a plan.',
@@ -251,8 +253,12 @@ export function nativePrompt(letter: string, back: HandedBack): string {
 }
 
 // An explicit restore must not substitute a different shift for a missing letter.
-function expectedLetter(id: string) {
+export function expectedLetter(id: string) {
   return `Resume only if the letter's shift ID matches ${id}. Otherwise stop automatic work and report the missing letter. Never substitute another shift or infer "${NEXT}".`
+}
+
+export function continuePrompt(letter: string, back: HandedBack) {
+  return shiftMessage('Resume the unfinished task from this letter. Follow any new user instructions first.', letter, back)
 }
 
 export function waitContext(letter: string, back: HandedBack): string {
@@ -282,8 +288,8 @@ export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call shift with after="wait" an
 export const SHIFT_NOW = (words: string) =>
   `<${MOD} note="from the user's /${SHIFT_COMMAND}">The user asks you to shift now and wait for their next message. ${SHIFT_CHECKLIST}${words === '' ? '' : ` The user's words: ${words}`}</${MOD}>`
 
-export const ACCEPTED = (dir: string) =>
-  `Shift accepted (${dir}). Send your complete final answer to the user now, including results and any decisions you need from them. They only see that answer. No progress messages, tool calls or further work this turn. The host replaces history only after your final answer.`
+export const ACCEPTED = (dir: string, after: ShiftAfter) =>
+  `Shift accepted (${dir}). ${after === 'continue' ? 'Send a one-line final answer naming the next step. Shift will request continuation after a confirmed replacement.' : 'Send your complete final answer to the user now, including results and any decisions you need from them. They only see that answer.'} No progress messages, tool calls or further work this turn. The host replaces history only after your final answer.`
 
 // A project that never started Shift: said only to an agent that called a tool it was not shown, and to an owner
 // who typed one of its commands.
@@ -329,8 +335,10 @@ export const OMP_DIGEST_LIMIT =
   'OMP hit the digest output limit (stopReason: length). Before retrying, ask the user to approve a larger compaction.summaryMaxTokens for this session or lower /effort'
 
 // The shift refused before anything is written: the harness would not let this history go.
-export const SHIFT_TOO_EARLY = (why: string) =>
-  `Nothing to shift yet: ${why} Nothing was written. Explain that the history is too short. Keep the working letter current. Retry only if the user still wants a fresh history after more work.`
+export const SHIFT_TOO_EARLY = (why: string, after: ShiftAfter) =>
+  after === 'continue'
+    ? `Nothing to shift yet: ${why} Nothing was written. Keep working with the current history. Keep the letter current and reconsider a shift at a later stage.`
+    : `Nothing to shift yet: ${why} Nothing was written. Explain that the history is too short. Keep the working letter current. Retry only if the user still wants a fresh history after more work.`
 
 // A reason the harness gives, in the mod's words: it reaches the model, which reads only "shift" and "let go". A word
 // inside a path or a file's name is left as it is, so the path still names the file.

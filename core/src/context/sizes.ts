@@ -43,7 +43,7 @@ const labels = {
 }
 type Kind = keyof typeof labels
 type Role = 'main' | 'worker'
-type Options = { level?: SupportLevel; role?: Role; workerProfile?: WorkerProfile; details?: boolean }
+type Options = { level?: SupportLevel; canContinue?: boolean; role?: Role; workerProfile?: WorkerProfile; details?: boolean }
 type Source = {
   kind: Kind
   text?: string
@@ -170,7 +170,7 @@ async function measure(
 
 export async function contextSizes(
   project: Project,
-  { level = 1, role = 'main', workerProfile = 'read', details = true }: Options = {},
+  { level = 1, canContinue = true, role = 'main', workerProfile = 'read', details = true }: Options = {},
 ): Promise<SizeTree> {
   const { files, shadow, presentation } = await sessionSnapshot(project, {
     refresh: false,
@@ -179,7 +179,7 @@ export async function contextSizes(
   })
   const documents = shadow && presentation ? documentsReport(shadow, presentation, project.settings.docs) : undefined
   const worker = role === 'worker' ? workerContext(project.settings, files, workerProfile) : null
-  const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings, level).doctrine
+  const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings, level, canContinue).doctrine
   const session = worker?.text ?? [doctrine, renderSessionFiles(files, await taskCounts(project))].filter(Boolean).join('\n\n')
   const rows: Source[] = [
     { kind: 'doctrine', text: doctrine },

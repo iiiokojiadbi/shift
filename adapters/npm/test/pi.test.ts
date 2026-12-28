@@ -389,6 +389,10 @@ test('a shift lets go once the run settles and delivers held input; an aborted r
     'Nothing to shift yet: the history since the last let-go is about 10K tokens, and pi keeps its last 20K whole',
   )
 
+  await expect(small.call('shift', { review: 'no_changes_needed', after: 'continue' })).rejects.toThrow(
+    'Keep working with the current history.',
+  )
+
   const stopped = load(await project(records))
   await stopped.on('session_start')
   await stopped.call('shift', { review: 'no_changes_needed', after: 'wait' })
@@ -539,7 +543,7 @@ test('a working letter keeps its revision across a shift and stays on its pi bra
   expect(await pi.call('shift_read', { name })).toBe(before)
 })
 
-test.each(['wait'])('a sibling cannot consume a %s letter; the original branch recovers it after restart', async after => {
+test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the original branch recovers it after restart', async after => {
   const root = await project({
     '.shift/letter': '## Where I am\nBRANCH A ONLY\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
     '.shift/board': '## Goal\ng\n## Current focus\nnone',
@@ -555,6 +559,7 @@ test.each(['wait'])('a sibling cannot consume a %s letter; the original branch r
   await pi.on('session_start')
   expect(await pi.call('shift', { review: 'no_changes_needed', after })).toContain('Shift accepted')
   await pi.on('agent_settled', { aborted: false })
+  expect(pi.sent).toHaveLength(after === 'continue' ? 1 : 0)
   const anchor = pi.saved.find(entry => (entry as { customType?: string }).customType === 'shift:delivery') as { data: string }
   const getWait = () => native.query(root, { action: 'waiting', session: JSON.stringify(['s1', anchor.data]) })
   expect(getWait()).toBe(id)
@@ -579,7 +584,7 @@ test.each(['wait'])('a sibling cannot consume a %s letter; the original branch r
   await resumed.on('session_start')
   const delivered = await ownerPrompt(resumed)
   expect(delivered).toContain('BRANCH A ONLY')
-  expect(delivered).toContain('You shifted and waited')
+  expect(delivered).toContain(after === 'wait' ? 'You shifted and waited' : 'Resume the unfinished task')
   expect(getWait()).toBe(id)
   resumed.saved.push({ type: 'custom_message', customType: 'shift', content: 'Another message' })
   await resumed.on('agent_settled', { aborted: false })
@@ -1269,7 +1274,7 @@ test('pi holds input through compaction and does not queue a competing shift or 
   expect(pi.sent).toHaveLength(1)
 })
 
-test.each(['wait'])('a late %s result cannot change the new pi branch', async after => {
+test.each(['wait', 'continue'])('a late %s result cannot change the new pi branch', async after => {
   const root = await project({
     '.shift/letter': '## Where I am\nBRANCH LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
     '.shift/board': '## Goal\ng\n## Current focus\nnow',
@@ -1335,7 +1340,8 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
   await upgrade.on('session_start')
   const nextBlock = (await prepare(upgrade)).systemPromptOptions.sections
   expect(nextBlock).toMatchObject({ shift: expect.stringContaining('Shift Full + Exp.') })
-  expect(JSON.stringify(nextBlock)).not.toContain('continue"')
+  expect(JSON.stringify(nextBlock)).not.toContain('At the final hint shift now')
+  expect(nextBlock).toMatchObject({ shift: expect.stringContaining('after="continue"') })
   const legacy = structuredClone(pi.saved)
   const snapshot = legacy.find(row => (row as { customType: string }).customType === 'shift:map-file') as {
     data: { map?: { name?: string }; others: { name?: string }[] }

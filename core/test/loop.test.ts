@@ -25,7 +25,7 @@ import { BOARD, LETTER, R, ROOT } from './fixtures'
 import { memoryProject } from './memory'
 
 // A loop over a variable that keeps its rows, and a project with one shift accepted and held.
-async function setUp(after: 'wait' = 'wait') {
+async function setUp(after: 'wait' | 'continue' = 'wait') {
   const project = await memoryProject(
     {
       [`${R}/letter`]: LETTER,
@@ -34,6 +34,7 @@ async function setUp(after: 'wait' = 'wait') {
     },
     ROOT,
   )
+  if (after === 'continue') project.actor = 's'
   const rows: [string, string][] = []
   const kept: { state: LoopState } = { state: { ...FRESH_LOOP } }
   const loop: Loop = {
@@ -51,7 +52,7 @@ async function setUp(after: 'wait' = 'wait') {
   if ('deny' in accepted) throw new Error(accepted.deny)
   await holdShift(loop, accepted.shift)
 
-  expect(accepted.result).toContain('complete final answer to the user now')
+  expect(accepted.result).toContain(after === 'wait' ? 'complete final answer to the user now' : 'one-line final answer')
   expect(accepted.result).toContain('No progress messages, tool calls or further work this turn')
   return { project, loop, kept, rows, dir: accepted.shift.dir }
 }
@@ -136,6 +137,81 @@ test('a failure after the let-go is told and written as let go but not settled',
   // The agent lost its history and got nothing back: it is sent to its records.
   expect(broken.kept.state.note?.context).toContain('shift_history')
   expect(frontmatter((await readSaved(broken.project, broken.dir)).about).get('result')).toBe('let go, not settled: Error: disk')
+})
+
+test('one confirmed continuation resumes without a reminder, including after duplicate turn ends', async () => {
+  const { project, loop, dir } = await setUp('continue')
+  const sent: string[] = []
+  let calls = 0
+  const host = harness(async instructions => {
+    calls++
+    expect(instructions).toContain('HOLD-THIS')
+    expect(instructions).not.toContain('wait for the next user message')
+    return completed(instructions)
+  }, sent)
+  await Promise.all([afterTurn(project, loop, host, false, dir), afterTurn(project, loop, host, false, dir)])
+  expect(calls).toBe(1)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]?.split(`<letter shift="${dir}">`)).toHaveLength(2)
+  expect(sent[0]).toContain('HOLD-THIS')
+  expect(await waitingNote(loop, project)).toBeNull()
+})
+
+test.each(['abort', 'refused', 'unknown', 'unsettled', 'lost contact'])('continue never wakes on %s', async failure => {
+  const { project, loop, dir } = await setUp('continue')
+  const sent: string[] = []
+  const host = harness(async instructions => {
+    if (failure === 'lost contact') throw Error('connection closed')
+    if (failure === 'unknown' || failure === 'refused') return { outcome: failure, reason: 'failed' }
+    return completed(instructions)
+  }, sent)
+  if (failure === 'unsettled')
+    host.afterLetGo = async () => {
+      throw Error('lost checkpoint')
+    }
+  expect(await afterTurn(project, loop, host, failure === 'abort')).toBeUndefined()
+  expect(sent).toEqual([])
+  expect((await readSaved(project, dir)).files.letter).toContain('HOLD-THIS')
+})
+
+test('input during the final delivery check still joins the continuation, including its image', async () => {
+  const { project, loop } = await setUp('continue')
+  const sent: string[] = []
+  await afterTurn(
+    project,
+    loop,
+    {
+      ...harness(completed),
+      canDeliver: async () => holdOwner(loop, { text: 'Change direction', attachments: ['IMAGE'] }),
+      deliverInput: async (text, images) => {
+        sent.push(text)
+        expect(images).toEqual(['IMAGE'])
+      },
+    },
+    false,
+  )
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('HOLD-THIS')
+  expect(sent[0]).toEndWith('Change direction')
+})
+
+test('a failed automatic submission leaves one recoverable letter and never retries on another end', async () => {
+  const { project, loop, dir } = await setUp('continue')
+  let starts = 0
+  const host = {
+    ...harness(completed),
+    deliverInput: async () => {
+      starts++
+      throw Error('no admission')
+    },
+  }
+  await afterTurn(project, loop, host, false)
+  await afterTurn(project, loop, host, false)
+  expect(starts).toBe(1)
+  const note = await waitingNote(loop, project)
+  expect(note?.context).toContain(`<letter shift="${dir}">`)
+  await note?.delivered()
+  expect(await waitingNote(loop, project)).toBeNull()
 })
 
 test('an explicit wait never starts a new turn', async () => {
@@ -261,7 +337,7 @@ test("the user's message held during a shift goes after the letter in one prompt
   expect(await holdOwner(idle.loop, { text: 'hi' })).toBe(false)
   expect(idle.kept.state.letting).toBeUndefined()
 
-  for (const after of ['wait'] as const) {
+  for (const after of ['wait', 'continue'] as const) {
     const { project, loop, kept } = await setUp(after)
     const sent: { prompt: string; attachments?: readonly unknown[] }[] = []
     // One message while the turn is still to end, one while the history is let go.
@@ -321,7 +397,7 @@ test("the user's held message is never lost: a turn that does not start keeps it
 })
 
 test("the user's message kept in a harness's hook until the shift is over takes the shift's message as a note", async () => {
-  for (const after of ['wait'] as const) {
+  for (const after of ['wait', 'continue'] as const) {
     const { project, loop, kept } = await setUp(after)
     const prompts: string[] = []
     // The hook waits while the history is let go; its sleep lets the let-go run.
@@ -558,6 +634,33 @@ test('the ongoing send owns the archive wait until the host admits the prompt', 
   )
   expect(sent).toBe(1)
   expect(await waitingNote(loop, project)).toBeNull()
+})
+
+test.each(['edit user text', 'remove shift context'])('a downstream rewrite never replays admitted input or files (%s)', async change => {
+  const { project, loop } = await setUp('continue')
+  await holdOwner(loop, { text: 'New instruction', attachments: ['picture'] })
+  await afterTurn(
+    project,
+    loop,
+    {
+      ...harness(completed),
+      deliverInput: async (text, files) => {
+        expect(text).toEndWith('New instruction')
+        expect(files).toEqual(['picture'])
+        return { acceptedText: change === 'edit user text' ? text.replace('New instruction', 'Reworded instruction') : 'New instruction' }
+      },
+    },
+    false,
+  )
+  const next = await waitingNote(loop, project)
+  if (change === 'edit user text') expect(next).toBeNull()
+  else {
+    expect(next?.context).toContain(LETTER.trim())
+    expect(next?.context).not.toContain('New instruction')
+    expect(next?.attachments).toBeUndefined()
+    await next?.delivered()
+    expect(await waitingNote(loop, project)).toBeNull()
+  }
 })
 
 test('a queued prompt survives until confirmed, including held input and attachments', async () => {

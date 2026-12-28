@@ -9,10 +9,9 @@ import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from '.
 import { backupNotice } from '../project/backup'
 import type { Project } from '../project/load'
 import type { DecisionTotals } from '../records/decision-budget'
-import { handBack } from '../shift/flows'
-import { type Loop, loopHint, loopOffer, waitingNote } from '../shift/loop'
+import { archivedWait, type Loop, loopHint, loopOffer, waitingNote } from '../shift/loop'
 import { nativeContext } from '../shift/native'
-import { NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, UNASSISTED_HINT, waitContext } from '../texts/prompts'
+import { NOTE_KINDS, type NoteKind, retiredLetter, UNASSISTED_HINT } from '../texts/prompts'
 import { TOLD } from '../texts/rows'
 import type { SupportLevel } from '../types'
 import type { NavigationReceipt } from './changes'
@@ -413,7 +412,6 @@ export async function promptRecords(
   const issue = running === 0 ? await backupNotice(project).catch(() => undefined) : undefined
   if (issue && issue !== backupIssue) notes.push({ kind: 'records', body: `${issue} Run shift_setup(section="backup").` })
   if (issue === '' && backupIssue) await courier.updateLooks(current => ({ ...current, backupIssue: '' }))
-  const session = project.actor
   const status = running === 0 && parkedWait ? await deliveryStatus(project, cached) : undefined
   const durableWait = status?.id || (status?.notice ? noticeId(status.notice.id) : '')
   let waiting = parkedWait && durableWait !== alreadyDelivered ? durableWait : ''
@@ -423,7 +421,7 @@ export async function promptRecords(
   else if (waiting) {
     const saved = status?.saved ?? (await readSaved(project, waiting, NAMES.letter, 'delivery'))
     initial = saved.initial
-    recovery = sinceLetter(waitContext(saved.files[NAMES.letter] ?? '', await handBack(project, waiting, session)), saved.newer)
+    recovery = await archivedWait(project, waiting, saved)
   }
   const outside = running === 0 ? await look(courier, 'other') : null
   if (outside?.body === null) await remember(courier, outside)

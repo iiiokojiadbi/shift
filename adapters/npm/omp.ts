@@ -7,12 +7,14 @@ import {
   afterTool,
   atPrompt,
   beforeTool,
+  canContinue,
   checkpointChanged,
   type Courier,
   FRESH_GAUGE,
   FRESH_LOOKS,
   type Gauge,
   gaugeStatus,
+  hostTools,
   initialSession,
   isSaved,
   letGoGauge,
@@ -63,7 +65,6 @@ import {
   TASKS_DESCRIPTION,
   tasksView,
   TOOL,
-  TOOLS,
   type WorkerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
@@ -82,7 +83,8 @@ const workerEntry = 'shift:worker-memory'
 const suggestionEntry = 'shift:document-receipts'
 const note = (content: string) => (content ? { message: { customType: 'shift', content, display: false } } : {})
 
-const ours = new Set(TOOLS.map(tool => tool.name))
+const catalog = hostTools('omp')
+const ours = new Set(catalog.map(tool => tool.name))
 const marker = 'shift:worker'
 const identity = (ctx: Context) => 'omp:' + ctx.sessionManager.getSessionId()
 const child = (ctx: Context) => ctx.agent.kind === 'sub'
@@ -324,7 +326,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
         })
         if (seen) looks = { ...looks, ownerStarted: true }
       }
-      const state = await startSession(project, true, true, level)
+      const state = await startSession(project, true, true, level, 'omp')
       if (!current(ctx, token)) return
       for (const row of state.rows) ctx.ui.notify(row.text, row.level)
     }
@@ -453,7 +455,7 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
     }
   }
 
-  for (const tool of TOOLS) {
+  for (const tool of catalog) {
     omp.registerTool({
       name: tool.name,
       label: tool.label,
@@ -474,7 +476,8 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           const adapter = modules(ctx, project, signal)
           if (!(await adapter.tools()).some(t => t.name === tool.name) || !current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
-          if (tool.name === TOOL && args.action !== 'prepare') await branch?.beforeShift(project, ctx, todoSettings)
+          if (tool.name === TOOL && args.action === undefined && args.after === 'wait')
+            await branch?.beforeShift(project, ctx, todoSettings)
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           signal?.throwIfAborted()
           const done = await adapter.run(tool, normalizeReadInput(tool.name, args))
@@ -623,13 +626,18 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
         version: SESSION_FILES_VERSION,
         root,
         level,
-        doctrine: sessionDoctrine(project.settings, level).doctrine,
+        doctrine: sessionDoctrine(project.settings, level, canContinue('omp')).doctrine,
         files: renderSessionFiles(files, counts),
       }
       looks = { ...looks, map, mapNotes: [] }
     }
     if (fresh || block.version !== SESSION_FILES_VERSION) {
-      if (!fresh) block = { ...block, version: SESSION_FILES_VERSION, doctrine: sessionDoctrine(project.settings, level).doctrine }
+      if (!fresh)
+        block = {
+          ...block,
+          version: SESSION_FILES_VERSION,
+          doctrine: sessionDoctrine(project.settings, level, canContinue('omp')).doctrine,
+        }
       omp.appendEntry(blockEntry, block)
       omp.appendEntry(checkpointEntry, { root, checkpoint: mapCheckpoint(looks) })
     }

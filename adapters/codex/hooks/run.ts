@@ -21,6 +21,7 @@ import {
   observeStart,
   OWNER_NOT_STARTED,
   PROGRESS_PREFIX,
+  readAbout,
   registerSub,
   RESUME_COMMAND,
   resumeShift,
@@ -44,7 +45,7 @@ import {
 import { projectAt } from '../../npm/store'
 import { bindRole, checkpoint, checkpointRole, forkRole, saveCheckpoint, sessionState } from '../checkpoint'
 import { freshSample, sample } from '../gauge'
-import { readHandover, readyHandover, replacedSince } from '../handover'
+import { queuedShift, readHandover, readyHandover, replacedSince } from '../handover'
 import { checkpointHash } from '../map'
 import { stateFile } from '../profile'
 import { type Fields, fields } from '../protocol'
@@ -116,6 +117,8 @@ export async function runHook(
     role = await bindRole(dir, file, root, proposal)
   }
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
+  const queued = event === 'UserPromptSubmit' && queuedShift(prompt)
+  if (queued && role !== 'main') return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
   const token = prompt.split(/\s/, 1)[0] ?? ''
   const command = pickerCommands.get(token) ?? /^\/\/?([^/\s]+)$/.exec(token)?.[1]
   if (role !== 'main') {
@@ -230,6 +233,8 @@ export async function runHook(
     undefined,
     opening ? 'start' : undefined,
   )
+  const staleWake = { continue: false, stopReason: 'The queued shift belongs to a different project or an earlier shift.' }
+  if (queued && (!project.started || !project.settings.enabled || !queued.matches(project.root))) return staleWake
   // A project that has not started Shift: no context, no observation, no write in it — only the root kept outside.
   if (!project.started) {
     if ([SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command))
@@ -278,7 +283,7 @@ export async function runHook(
     db.exec('BEGIN IMMEDIATE')
     db.exec('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
     let state = checkpoint(db)
-    if (state && checkpointRole(state) !== 'main') return {}
+    if (state && checkpointRole(state) !== 'main') return queued ? staleWake : {}
     if (!state || state.root !== project.root || !project.settings.enabled)
       state = { root: project.root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
     state.role = 'main'
@@ -300,6 +305,9 @@ export async function runHook(
     }
     const submit = input.hook_event_name === 'UserPromptSubmit'
     const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined
+    // A real submission can claim the letter between queue/add and admission. A
+    // queued continuation must never reopen an offer that belongs to that input.
+    if (queued && (row?.dir !== queued.dir || row.phase !== 'ready')) return staleWake
     const offer = state.offered
     const retry =
       (input.hook_event_name === 'SessionStart' && input.source === 'resume') ||
@@ -323,6 +331,7 @@ export async function runHook(
     let ready: Awaited<ReturnType<typeof deliveryStatus>>['saved']
     if (handover && project.settings.enabled) {
       const status = await deliveryStatus(project, handover.dir, project.actor, 'cache')
+      if (queued && status.id !== handover.dir) return staleWake
       ready = status.saved
       if (status.removed || (status.id && status.id !== handover.dir)) {
         db.query('DELETE FROM handover WHERE root = ? AND dir = ?').run(project.root, handover.dir)
@@ -330,6 +339,7 @@ export async function runHook(
         handover = null
       }
     }
+    if (queued && (!handover || !ready || ready.state !== 'complete' || readAbout(ready.about).after !== 'continue')) return staleWake
     const firstSubmit = submit && (!state.map || state.mapOnly)
     const delivery = project.settings.enabled
       ? await contextFor(

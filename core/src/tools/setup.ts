@@ -18,7 +18,7 @@ import type { SupportLevel } from '../types'
 // How the mod is set up in this project: every setting with its value here and the version it came in, the files of
 // the session's block and whether the block the session holds is older than them, the record layout.
 // `loaded` is the block as this session read it; null when the harness does not keep one.
-export async function setupReport(project: Project, loaded: string | null, level?: SupportLevel): Promise<string> {
+export async function setupReport(project: Project, loaded: string | null, level?: SupportLevel, canContinue = true): Promise<string> {
   const { settings } = project
   const state =
     project.problem !== null
@@ -35,7 +35,7 @@ export async function setupReport(project: Project, loaded: string | null, level
 
   // Read as they are: a report writes nothing, not even the docs' tocs and map.
   const { files, shadow } = await sessionSnapshot(project, { refresh: false })
-  const doctrineChars = sessionDoctrine(settings, level).doctrine.length
+  const doctrineChars = sessionDoctrine(settings, level, canContinue).doctrine.length
   // The files the block held, each tag where a block starts — after the block's opening or a file's end — so a
   // record's own example of a tag is no file.
   const held = [...(loaded ?? '').matchAll(/(?:^<[^\n]*>|<\/(?:file|shift-record)>)\n+<(?:file path|shift-record name)="([^"]+)">\n/g)].map(

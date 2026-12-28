@@ -13,12 +13,11 @@ import { workerContext, workerProfile } from './instructions'
 import { deliveredMap } from './map-reads'
 
 // Rebuild a cached main block when its instructions no longer match the tool contract.
-export const SESSION_FILES_VERSION = 10
+export const SESSION_FILES_VERSION = 11
 
-// Version 10 changed instructions only. Keep the original files and the
-// reader's checkpoint together when refreshing a version 9 session.
+// The last two instruction updates preserve files and their observation checkpoint.
 export function reusableSessionFiles(version?: number) {
-  return version === 9 || version === SESSION_FILES_VERSION
+  return version === 9 || version === 10 || version === SESSION_FILES_VERSION
 }
 
 // Only files go to the host. Keep the complete index and budget decision

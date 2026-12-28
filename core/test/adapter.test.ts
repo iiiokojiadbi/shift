@@ -149,11 +149,12 @@ test('module prefixes gate the same tool independently of shared discovery', asy
   expect(await two.run(tool('shift_status'), {})).toEqual({ result: 'Shift Full + Exp.\nmeasured' })
   const input = { after: 'continue', review: 'no_changes_needed' }
   expect(await one.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('Full'))
-  expect(await two.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('wait'))
-  const extended = registerShift({ knowledge, memory, shift: () => ({ ...shift(), level: 3 as const }) })
-  expect(await extended.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('wait'))
+  const omp = registerShift({ knowledge: { ...knowledge, host: 'omp' }, memory, shift: () => ({ ...shift(), level: 3 as const }) })
+  expect((await omp.tools()).find(t => t.name === 'shift')?.schema).toMatchObject({ properties: { after: { enum: ['wait'] } } })
+  expect(await omp.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('wait'))
   expect(state.pending).toBeNull()
-  expect(await two.run(tool('shift'), { ...input, after: 'wait' })).toHaveProperty('result')
+  expect(await two.run(tool('shift'), input)).toHaveProperty('result')
+  expect(state.pending).toMatchObject({ after: 'continue' })
 })
 
 test('client ceilings default to auto and never promote a worker or hide a lookup failure', async () => {

@@ -18,8 +18,8 @@ import { type Project } from '../project/load'
 import { keepRecordsOut, staleLayout } from '../project/privacy'
 import { readRecords, recentShifts } from '../project/store'
 import { checkLetter, checkWork } from '../records/validation'
-import { ACCEPTED, deliveredFiles, EXCLUDED, resumePrompt, retiredLetter, sinceLetter, waitContext } from '../texts/prompts'
-import { NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from '../texts/rows'
+import { ACCEPTED, continuePrompt, deliveredFiles, EXCLUDED, resumePrompt, retiredLetter, sinceLetter, waitContext } from '../texts/prompts'
+import { CONTINUING, NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from '../texts/rows'
 import { BOARD_FORMAT } from '../texts/terms'
 import { type HandedBack, type PendingShift, type Settled, type ShiftInput, type WaitNote } from '../types'
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
@@ -86,7 +86,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   if (!shift.dir) return { deny: 'Nothing changed in the records since the last shift. Record progress before shifting.' }
   const earlier = entries.find(e => e.id === shift.dir)
   if (earlier) shift.at = Date.parse(frontmatter(earlier.about).get('at') ?? '')
-  const accepted = ACCEPTED(shift.dir)
+  const accepted = ACCEPTED(shift.dir, input.after)
 
   return { shift, result: kept.excluded === null ? accepted : `${EXCLUDED(kept.excluded)}\n\n${accepted}` }
 }
@@ -203,7 +203,7 @@ export type LetGo = {
   after: number | undefined
 }
 
-// An explicit shift waits for the next owner message.
+// Both explicit actions keep a recoverable letter until the host confirms delivery.
 export async function settleShift(project: Project, letGo: LetGo): Promise<Settled> {
   const { shift, before, after } = letGo
   const shrank = `${before === undefined ? '?' : formatK(before)} → ${after === undefined ? '?' : formatK(after)}`
@@ -223,12 +223,14 @@ export async function settleShift(project: Project, letGo: LetGo): Promise<Settl
   const name = basename(shift.dir)
 
   const files = deliveredFiles(handed.work)
-  const note = { context: waitContext(shift.letter, handed), dir: shift.dir, files }
+  const resume = shift.after === 'continue'
+  const render = resume ? continuePrompt : waitContext
+  const note = { context: render(shift.letter, handed), dir: shift.dir, files }
   // Publish the waiting outcome only once a harness with durable thread history has parked the letter.
   await letGo.parkWait?.(note)
-  await outcome(OUTCOME.waiting(shrank, 'waiting for the user'))
+  await outcome(OUTCOME.waiting(shrank, resume ? 'ready to continue' : 'waiting for the user'))
 
-  return { after: 'wait', note, row: WAITING(name, shrank) }
+  return { after: shift.after, note, row: resume ? CONTINUING(name, shrank) : WAITING(name, shrank) }
 }
 
 // The fill the stretch started from, if the last shift that let the history go was this session's: a fresh process

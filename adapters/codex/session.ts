@@ -15,6 +15,7 @@ import {
   type Courier,
   docStamps,
   dropWaiting,
+  expectedLetter,
   FAILURE_NOTE,
   FRESH_GAUGE,
   FRESH_LOOKS,
@@ -36,6 +37,7 @@ import {
   mayUseShiftTool,
   nativeContext,
   nativeShift,
+  NOT_CONTINUED,
   NOT_STARTED,
   type Note,
   observeContext,
@@ -71,11 +73,11 @@ import { projectAt } from '../npm/store'
 import { hookMapRead, hookStarted, hookWrite, requireMainBinding } from './checkpoint'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
-import { prepareHandover, readHandover, readyHandover, withSessionDb } from './handover'
+import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
 import type { LauncherContext } from './launcher/context'
 import { contextItems } from './launcher/parts'
 import { checkpointHash, mapAtTool, observeMap } from './map'
-import { deferred, type Fields, fields, type Request, shiftContext } from './protocol'
+import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 
 export const namespace = 'shift'
 
@@ -124,7 +126,7 @@ export class Session {
   private replay: Promise<unknown> = Promise.resolve()
   private toolsDone: Promise<unknown> = Promise.resolve()
   private acceptingTurn?: string
-  private barrier?: ReturnType<typeof deferred<void>>
+  private barrier?: ReturnType<typeof deferred<void>> & { owner?: boolean }
   private transition?: { report: ReportReplacement; turn?: string; completedItem: boolean }
   private readonly loop: Loop
   private readonly courier: Courier
@@ -171,6 +173,7 @@ export class Session {
     if (this.hookFile) {
       const letter = owner ? await waitingNote(this.loop) : null
       return {
+        waiting: letter?.dir,
         text: letter?.context ?? '',
         delivered: letter?.delivered ?? (async () => {}),
       }
@@ -219,6 +222,7 @@ export class Session {
     await observeStart(project, 'codex', this.id, start, first ? { doctrine, files: block } : undefined)
     return {
       text,
+      waiting: notes.waiting,
       stage: () => {
         const looks = mapCheckpoint(this.looks)
         if (owner) looks.ownerStarted = true
@@ -245,6 +249,7 @@ export class Session {
       this.replay = start.catch(() => {})
       return start
     }
+    barrier.owner = true
     const replay = this.replay.then(async () => {
       await barrier.promise
       if (method === 'turn/steer' && this.activeTurn) {
@@ -303,7 +308,12 @@ export class Session {
     return role === 'main' ? this.startMain(start, args, prepared) : this.request(start, args)
   }
 
-  private async startMain(method: 'turn/start' | 'thread/queue/start', params: Fields, prepared: Awaited<ReturnType<Session['prompt']>>) {
+  private async startMain(
+    method: 'turn/start' | 'thread/queue/start',
+    params: Fields,
+    prepared: Awaited<ReturnType<Session['prompt']>>,
+    automatic = false,
+  ) {
     this.requireRole('main')
     const { text, delivered } = prepared
     const items = !this.hookFile && text && contextItems(text)
@@ -316,6 +326,8 @@ export class Session {
       // The thread now owns these items, independently of turn admission.
       await delivered()
       this.requireRole('main')
+      // Input may have arrived while the server was accepting the letter.
+      if (automatic && (this.barrier?.owner || this.activeTurn)) return {}
       return this.request(method, params)
     }
     const args = text
@@ -599,7 +611,7 @@ export class Session {
         : undefined
     try {
       await this.observation
-      await afterTurn(
+      const completed = await afterTurn(
         await projectAt(this.root, this.id),
         this.loop,
         {
@@ -651,6 +663,34 @@ export class Session {
         },
         aborted,
       )
+      // A real input queued behind the barrier will pick up the same letter.
+      // The installed hook makes the final decision when the server admits the wake.
+      if (completed?.after === 'continue' && !barrier?.owner && !this.activeTurn) {
+        try {
+          const id = completed.note.dir
+          this.requireRole('main')
+          if (file) {
+            if (phase() === 'ready')
+              await this.request('thread/queue/add', {
+                threadId: this.id,
+                clientUserMessageId: crypto.randomUUID(),
+                input: [textInput(wakeInput(id, this.root))],
+              })
+          } else {
+            const prepared = await this.prompt(true)
+            if (!barrier?.owner && !this.activeTurn && prepared.waiting === id) {
+              await this.startMain(
+                'turn/start',
+                { threadId: this.id, input: [textInput(shiftContext(expectedLetter(id)))] },
+                prepared,
+                true,
+              )
+            }
+          }
+        } catch (error) {
+          this.tell(NOT_CONTINUED(String(error)))
+        }
+      }
       // The launcher reads the archived wait alongside the next real input.
       // With hooks, a separate process can already have offered it.
       const note = this.loopState.note

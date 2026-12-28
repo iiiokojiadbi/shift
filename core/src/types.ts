@@ -106,5 +106,5 @@ export type WaitNote = {
   held?: readonly { text: string; attachments?: readonly unknown[] }[]
 }
 
-// Only explicit waits use the handover loop.
-export type Settled = { after: 'wait'; note: WaitNote; row: string }
+// A successful replacement leaves one letter pending until the host accepts it.
+export type Settled = { after: ShiftAfter; note: WaitNote; row: string }

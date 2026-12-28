@@ -6,6 +6,8 @@ export const TOLD = (body: string) => `to the agent — ${body.split('\n').join(
 
 export const NOT_MADE = (name: string, why: string) => `shift ${name} not made — ${why}`
 
+export const CONTINUING = (name: string, shrank: string) => `shift ${name} done (${shrank}) — ready to resume from the letter`
+
 export const WAITING = (name: string, shrank: string) =>
   `shift ${name} done (${shrank}) — waiting for you, the letter goes with your next message`
 
@@ -18,6 +20,8 @@ export const UNSETTLED = (name: string, why: string) =>
 export const DELIVERED = (files: readonly string[], dir: string) => `went with your message: ${files.join(', ')} — shift_history ${dir}`
 
 export const HELD = 'your message waits for the shift: it goes to the agent after its letter, once the history is let go'
+
+export const RETRY_CONTEXT = 'The host accepted the message without the full shift context. Your next message will carry that context.'
 
 export const NOT_CONTINUED = (why: string, carried = 'the letter') =>
   `the next turn did not start after the shift — ${why}; send any message to go on, ${carried} goes with it`

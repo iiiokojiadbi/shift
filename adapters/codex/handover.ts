@@ -1,9 +1,11 @@
 // A stock client can submit directly to the app server as soon as replacement
 // history is installed. Its prompt hook and the MCP process share this receipt.
 import { Database } from 'bun:sqlite'
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { type DeliveryPhase, isSaved } from '../../core/src'
+import { type DeliveryPhase, expectedLetter, isSaved } from '../../core/src'
+import { contextBody, shiftContext } from './protocol'
 
 export type Handover = { root: string; dir: string; offset: number | null; phase: DeliveryPhase }
 
@@ -32,6 +34,20 @@ export function prepareHandover(file: string, root: string, dir: string, offset?
 
 export function readyHandover(db: Database, row: Pick<Handover, 'root' | 'dir'>) {
   db.query("UPDATE handover SET phase = 'ready' WHERE root = ? AND dir = ? AND phase = 'prepared'").run(row.root, row.dir)
+}
+
+const wake = expectedLetter('the shift ID below')
+export function wakeInput(dir: string, root: string) {
+  return shiftContext(`${wake}\n${dir}\n${createHash('sha256').update(root).digest('hex')}`)
+}
+
+export function queuedShift(prompt: string) {
+  const body = contextBody(prompt)
+  if (body === prompt) return null
+  const [, dir] = body.split('\n')
+  // An obsolete or damaged envelope can never select a waiting letter.
+  if (!dir || !isSaved(dir)) return null
+  return { dir, matches: (root: string) => prompt === wakeInput(dir, root) }
 }
 
 // A client may restart after replacing history but before the MCP process

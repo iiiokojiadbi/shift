@@ -21,13 +21,15 @@ function optional(raw: Record<string, unknown>, key: string): string | null {
   return text(raw, key) === '' ? null : text(raw, key)
 }
 
-export function parseShiftInput(raw: Record<string, unknown>): ShiftInput | string {
+export function parseShiftInput(raw: Record<string, unknown>, canContinue = true): ShiftInput | string {
   const { after, review } = raw
   if (raw.letter !== undefined || raw.about !== undefined)
     return 'Remove letter and about. Shift uses the working letter and its opening paragraph. Restart a client with outdated tools.'
   if (!isShiftReview(review)) return SHIFT_REVIEW_REQUIRED
+  if (!canContinue && after !== 'wait')
+    return 'This session supports only after="wait" on user request. Keep working after saving your letter.'
   if (!isOneOf(AFTER, after))
-    return `after must be ${quote(AFTER, ' or ')} for a user-requested shift. For a routine reminder, update the board and letter and keep working without calling shift.`
+    return `after must be ${quote(AFTER, ' or ')}. For a routine reminder, update the board and letter and keep working without calling shift.`
   return { after, review }
 }
 

@@ -80,6 +80,8 @@ export {
   type ToolDone,
   type Tool,
   TOOLS,
+  canContinue,
+  hostTools,
   shownTools,
   type SessionStart,
   startSession,

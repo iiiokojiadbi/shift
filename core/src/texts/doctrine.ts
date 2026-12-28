@@ -10,9 +10,9 @@ import {
   MAIN_SHIFT,
   MECHANISM_FORMAT,
   MEMORY_ONLY,
+  shiftChoice,
   shiftCycle,
   shiftTerms,
-  WAIT_ONLY,
 } from './terms'
 import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
@@ -134,8 +134,8 @@ export const LETTER_FORMAT = `Use four ## headings. Write "none" for empty secti
 
 If needed, get the revision with ${RECORD_TOOL}(action="list", name="letter"). Save with ${RECORD_TOOL}(action="replace", name="letter", revision=…, lines="all", replacement=…). Use revision="new" for a missing internal letter. On conflict reread and reconcile.`
 
-function continueWork(level: SupportLevel) {
-  const instructions = `${shiftCycle(level)}${
+function continueWork(level: SupportLevel, canContinue: boolean) {
+  const instructions = `${shiftCycle(level, canContinue)}${
     level === 1
       ? ''
       : `
@@ -159,7 +159,7 @@ ${instructions}
 On return, check Next against the board, the latest user request and the actual result of the previous step. Example: if the letter calls for an action that may already have succeeded, verify the outcome before doing it again. Use shift_history to list saved shifts. Open ${GUIDE_TOOL}(section="flow") for a missed restore or before searching, comparing, exporting or deleting saved shifts.`
 }
 
-export function doctrineBody(shadow: boolean, knowledge: Placement = 'local', level: SupportLevel = 2): string {
+export function doctrineBody(shadow: boolean, knowledge: Placement = 'local', level: SupportLevel = 2, canContinue = true): string {
   const docs = shadow ? `${MAPPED_START}\n\n${SHADOW_START}` : NO_SOURCES
   return `# Shift
 
@@ -185,7 +185,7 @@ ${SAVE_KNOWLEDGE}
 
 ${TRACK_WORK}
 
-${continueWork(level)}`
+${continueWork(level, canContinue)}`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
@@ -209,27 +209,32 @@ Copy the r- revision of a named record exactly as shown. For a draft use checkou
 
 Use about to distinguish nearby records. Put the task or symptom in the ## title or summary so readers can find it without seeing ### entries. In experience name the clue that distinguishes this cause. Put stop conditions before the relevant runbook step. For a mechanism, test a condition that changes the outcome.`
 }
-export function preparedLetter() {
+export function preparedLetter(canContinue = true) {
   return `${LETTER_FORMAT}
 
-Shift uses this working letter. Call shift alone with after="wait" and review. ${REVIEW_DESCRIPTION} ${WAIT_ONLY} After acceptance send your complete answer immediately, without further tools.`
+${shiftChoice(canContinue)} Shift uses this working letter. Call shift alone with after and review. ${REVIEW_DESCRIPTION} After acceptance follow the tool result and end the turn without further tools.`
 }
-function flow(level: SupportLevel) {
+function flow(level: SupportLevel, canContinue: boolean) {
   return `## Recovery and saved shifts
 
 The host controls routine history replacement. Keep working after updating your letter. Shift can save a snapshot on a confirmed replacement. If the letter is unavailable or has changed, use ${READ_TOOL}(name="board") and ${READ_TOOL}(name="letter"). Verify Next against actual progress. A snapshot alone never starts a turn.
 
-${level === 1 ? `${MEMORY_ONLY}\n\n` : ''}For a missed restore use shift_history(action="take", id=…) once with the offered ID. The original chat keeps its wait. Check the restored letter against the current board and the latest request. When it names a case, check sft case show ID --json. Use only the requested letter. If it is missing, report that and stop automatic work.
+${level === 1 ? `${MEMORY_ONLY}\n\n` : `${shiftChoice(canContinue)}\n\n`}For a missed restore use shift_history(action="take", id=…) once with the offered ID. The original chat keeps its wait. Check the restored letter against the current board and the latest request. When it names a case, check sft case show ID --json. Use only the requested letter. If it is missing, report that and stop automatic work.
 
 List saved shifts with shift_history. Pass the oldest listed ID as before for an older page. Use action="search" with query to search records locally. Use action="read" with id for a retained letter or add name for another record. Compare with action="compare", id and other. Use action="export" or action="delete" with id for a completed shift.
 
 The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. An explicit wait expires after a full window of later completions. Pending shifts remain protected.`
 }
 
-export function guideFor(section: (typeof GUIDE_SECTIONS)[number], mappedDocs: boolean, level: SupportLevel = 2): string {
+export function guideFor(
+  section: (typeof GUIDE_SECTIONS)[number],
+  mappedDocs: boolean,
+  level: SupportLevel = 2,
+  canContinue = true,
+): string {
   if (section === 'migration') return UPGRADE_GUIDE
 
-  if (section === 'flow') return flow(level)
+  if (section === 'flow') return flow(level, canContinue)
   if (section === 'editing') return editingRules(!!mappedDocs)
   return (mappedDocs ? SHADOW_DOCS : NO_SOURCES) + '\n\n' + SHARED_MARKS
 }

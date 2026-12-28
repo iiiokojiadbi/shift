@@ -1,7 +1,7 @@
 import { type Receipt } from '../context/delivery'
 import { guideText, sessionDoctrine } from '../context/instructions'
 import { initialMap, type MapPrints } from '../context/map-observer'
-import { observeContext, observeUsage } from '../context/observations'
+import { type ContextHost, observeContext, observeUsage } from '../context/observations'
 import { sessionSnapshot } from '../context/session'
 import { sizeReport } from '../context/sizes'
 import { taskCounts } from '../context/tasks'
@@ -49,7 +49,7 @@ import {
   STARTED,
   supportLabel,
 } from '../texts/prompts'
-import { GUIDE_SECTIONS, guideHint, recordHelp, TOOL_TEXTS, type ToolText } from '../texts/tools'
+import { GUIDE_SECTIONS, guideHint, recordHelp, TOOL_TEXTS, type ToolText, WAIT_TOOL } from '../texts/tools'
 import { type Reading, type SupportLevel } from '../types'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import { migrationReport, setupReport } from './setup'
@@ -106,6 +106,11 @@ type Row = { name: string; writes?: boolean; docs?: boolean; needsShift?: Tool['
   | { knowledge?: false; run: (raw: Record<string, unknown>, call: ToolCall) => Promise<ToolDone> }
 )
 
+// The host controls the actions available in Full + Exp. Never infer them from a model argument.
+export function canContinue(host?: ContextHost) {
+  return host !== 'omp'
+}
+
 const ROWS: readonly Row[] = [
   {
     name: START_TOOL,
@@ -134,7 +139,7 @@ const ROWS: readonly Row[] = [
       const section = GUIDE_SECTIONS.find(candidate => candidate === requested)
       if (requested !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
-      return { result: guideText(project.settings, section, call.level) }
+      return { result: guideText(project.settings, section, call.level, canContinue(call.host)) }
     },
   },
   {
@@ -146,16 +151,16 @@ const ROWS: readonly Row[] = [
       if (raw.action === 'prepare') {
         if (raw.after !== undefined || raw.review !== undefined || raw.letter !== undefined || raw.about !== undefined)
           return { deny: 'Use shift(action="prepare") alone. No shift requested.' }
-        return { result: await prepareShift(await call.project(), call.reading, call.updateMap) }
+        return { result: await prepareShift(await call.project(), call.reading, call.updateMap, canContinue(call.host)) }
       }
       if (raw.action !== undefined) return { deny: 'Use prepare alone or omit action and pass after and review.' }
       if (!call.loop) return { deny: MEMORY_ONLY }
-      const input = parseShiftInput(raw)
+      const input = parseShiftInput(raw, canContinue(call.host))
       if (typeof input === 'string') return { deny: input }
       const { pending, letting } = await call.loop.read()
       if (pending !== null || letting != null) return { deny: 'The shift is already accepted: end the turn as its result said.' }
       const cannot = await call.cannotLetGo?.()
-      if (cannot != null) return { deny: SHIFT_TOO_EARLY(cannot) }
+      if (cannot != null) return { deny: SHIFT_TOO_EARLY(cannot, input.after) }
       const accepted = await acceptShift(await call.project(), { input, at: await call.now(), sessionId: await call.sessionId() })
       if ('deny' in accepted) return accepted
       await holdShift(call.loop, accepted.shift)
@@ -215,7 +220,14 @@ const ROWS: readonly Row[] = [
     name: SIZES_TOOL,
     run: async (raw, call) => {
       if (raw.role !== undefined && raw.role !== 'main' && raw.role !== 'worker') return { deny: 'Choose main or worker.' }
-      return { result: await sizeReport(await call.project(), { level: call.level, role: raw.role, details: raw.details === true }) }
+      return {
+        result: await sizeReport(await call.project(), {
+          level: call.level,
+          canContinue: canContinue(call.host),
+          role: raw.role,
+          details: raw.details === true,
+        }),
+      }
     },
   },
   {
@@ -223,7 +235,7 @@ const ROWS: readonly Row[] = [
     writes: true,
     run: async (raw, call) => {
       const project = await call.project()
-      if (raw.section === undefined) return { result: await setupReport(project, await call.loaded(), call.level) }
+      if (raw.section === undefined) return { result: await setupReport(project, await call.loaded(), call.level, canContinue(call.host)) }
       if (raw.section === 'backup') return { result: await backupReport(project) }
       if (raw.section === 'migration') return { result: await migrationReport(project) }
       return { deny: 'Expected section backup or migration.' }
@@ -353,6 +365,11 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
   return { ...text, writes: false, docs: false, ...row, run: guarded }
 })
 
+const waitTools = TOOLS.map(tool => (tool.name === TOOL ? { ...tool, ...WAIT_TOOL } : tool))
+export function hostTools(host?: ContextHost) {
+  return canContinue(host) ? TOOLS : waitTools
+}
+
 // The tools a project shows: the one that starts Shift where it has not started, none where the mod is off, no docs
 // tools where it keeps no docs.
 export function shownTools(
@@ -361,11 +378,12 @@ export function shownTools(
   role: ShiftRole = 'main',
   level: SupportLevel = 2,
   editShared = false,
+  host?: ContextHost,
 ): Tool[] {
   if (!started) return role === 'main' ? TOOLS.filter(tool => tool.name === START_TOOL) : []
   if (!settings.enabled) return []
 
-  const available = TOOLS.filter(
+  const available = hostTools(host).filter(
     tool =>
       mayUseShiftTool(tool.name, role, editShared) &&
       (!tool.docs || docRoots(settings.docs).length > 0) &&
@@ -379,7 +397,7 @@ export function shownTools(
 async function sessionBlock(project: Project, word: string, { host, level = 2, mapHash }: ToolCall) {
   const loaded = await sessionSnapshot(project, { refresh: 'observe' })
   const files = renderSessionFiles(loaded.files, await taskCounts(project))
-  const doctrine = sessionDoctrine(project.settings, level).doctrineBody
+  const doctrine = sessionDoctrine(project.settings, level, canContinue(host)).doctrineBody
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
   const result = [word, doctrine, files, level === 1 && host === 'codex' ? SERVER_HINT : ''].filter(Boolean).join('\n\n')
   if (project.settings.docs.sources.length && host && host !== 'claude-code') {
@@ -403,7 +421,13 @@ export type SessionStart = {
 // A broken settings file disables Shift and reports the problem; records in an older layout are named; records the project's
 // git would take in are kept out before the first shift too. `settle` false brings a session up to date with a
 // project that runs — the tools, the commands, the doctrine — without what a session's start does to the project.
-export async function startSession(project: Project, settle = true, openWorkspace = true, level: SupportLevel = 2): Promise<SessionStart> {
+export async function startSession(
+  project: Project,
+  settle = true,
+  openWorkspace = true,
+  level: SupportLevel = 2,
+  host?: ContextHost,
+): Promise<SessionStart> {
   const { settings, problem } = project
   const rows: SessionStart['rows'] = []
   if (problem !== null) rows.push({ text: `${MOD}: ${problem} The mod stays ${settings.enabled ? 'on' : 'off'}.`, level: 'warning' })
@@ -411,8 +435,8 @@ export async function startSession(project: Project, settle = true, openWorkspac
     enabled: settings.enabled,
     started: project.started,
     rows,
-    tools: shownTools(settings, project.started, 'main', level),
-    ...sessionDoctrine(settings, level),
+    tools: shownTools(settings, project.started, 'main', level, false, host),
+    ...sessionDoctrine(settings, level, canContinue(host)),
   })
   // Nothing is checked, written or told in a project that has not started Shift.
   if (!project.started) return { ...result(), doctrine: '', doctrineBody: '' }

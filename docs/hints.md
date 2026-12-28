@@ -52,7 +52,7 @@ Once the host confirms an automatic replacement, the agent can receive the recov
 
 A hint goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — or between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history, so the reminder stays available across later turns. A host can show reminders to the user. Private recovery text stays in the agent context. In [opencode](adapter-opencode.md#opencode) the terminal shows the prepared prompt or a notification for a tool result. Other hosts can display a separate row. No hint while a shift is pending.
 
-Only an explicit request for a new history calls for `shift(action="prepare")` in Full + Exp. The response includes the review checklist, letter format and wait instructions. Preparation leaves the history intact. Save the letter before submitting `after="wait"` and `review`.
+In Full + Exp, use `shift(action="prepare")` for a requested wait or for an optional [shift between stages](concept.md#the-loop). The agent can decide before or after the reminder. The response includes the review checklist, letter format and wait instructions. Preparation leaves the history intact. Save the letter before submitting `after` and `review`. Use `wait` on user request or `continue` for autonomous work where available.
 
 Preparation reports the estimated tokens left before automatic compaction only when the host supplies both usage and a valid automatic threshold. The window alone is not a deadline. Below 20,000 remaining tokens, prioritize critical checks and the letter. Carry unfinished checks in **Unverified**. With more room, take time to check the evidence. The estimate can change while you work.
 

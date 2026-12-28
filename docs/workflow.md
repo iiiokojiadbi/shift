@@ -18,6 +18,8 @@ Give the agent a task as usual. It checks the map for relevant work, verifies wh
 
 At either [support level](../README.md#support-levels) the host controls automatic replacement. After a reminder the main agent updates the board and its private letter and keeps working. The host can keep the current turn running. Shift never starts another turn just because the history changed.
 
+When a major stage ends, main can decide whether the next step needs a fresh history. With [continuation support](adapters.md#slots), it can save the evidence, write a concrete Next and choose `after="continue"` without waiting for a reminder or a new user message. Keep the current history when the next step relies on details still under investigation. If a decision is missing, ask the user. The commands below still request a wait.
+
 The shift command requires Full + Exp. In Full you can still ask to restore saved work or view tasks. In OMP, use `/shift` and `/unshift` with an idle terminal and command support. OMP retains queued input, images and unsent drafts.
 
 | Action | Codex | Other hosts |
@@ -34,7 +36,7 @@ You can append a request to a shift or restore action. In the original chat a wa
 
 ### Client profiles
 
-Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for [Managed or Shadow Docs](shadow-docs.md#documentation-sources) when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, user decisions, letters and shifts. Only main receives shift reminders and can request an explicit wait. The host controls automatic compaction.
+Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for [Managed or Shadow Docs](shadow-docs.md#documentation-sources) when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, user decisions, letters and shifts. Only main receives shift reminders and can initiate a shift. The host controls automatic compaction.
 
 All roles learn how to choose a topic, check a procedure's prerequisites, distinguish similar symptoms and verify the sources of a mechanism or shared annotation. Readers with tools also learn how to use short addresses and request missing map entries. Only writers receive instructions for saving records.
 

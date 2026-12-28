@@ -1,5 +1,5 @@
 // The contract must be self-contained: ShiftAfter, Gauge, PendingShift, Looks, WaitNote and LoopState mirror the core's types of the same name.
-export type ShiftAfter = 'wait'
+export type ShiftAfter = 'wait' | 'continue'
 export type ShiftReview = 'updated' | 'no_changes_needed'
 export type Gauge = {
   base: number | null
