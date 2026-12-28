@@ -33,7 +33,10 @@ export async function historyRuntime() {
   }
   const moduleURL = pathToFileURL(join(plugin, 'archive/archive.mjs')).href
   async function run(root: string, input: string): Promise<string> {
-    if (tarball) return cli(root, input)
+    if (tarball) {
+      const { runArchive }: typeof import('../store') = await import(pathToFileURL(join(plugin, 'store.ts')).href)
+      return runArchive('bun', join(plugin, 'archive/cli.mjs'), plugin, root, input)
+    }
     // Load the staged module on first use. Each call still crosses the JSON port and opens the project's SQLite store.
     const { archiveCall } = await import(moduleURL)
     const result = await archiveCall(join(root, '.shift/history.db'), JSON.parse(input))

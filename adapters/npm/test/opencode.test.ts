@@ -816,7 +816,7 @@ test.skipIf(process.platform === 'win32')(
     }
     await compactQueuedDocuments(root, 'editor', serverArgv)
   },
-  15000,
+  process.env.SHIFT_TEST_TARBALL ? 45000 : 15000,
 )
 
 test('session hooks keep per-chat map changes across plugin reload and refresh the block on compaction', async () => {
