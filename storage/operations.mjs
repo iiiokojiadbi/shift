@@ -1,6 +1,6 @@
 import { annotationIndex } from './annotations.mjs'
 import { contentID, currentRecords, fixedView, recordKey, workingOperation } from './records.mjs'
-import { sourceIndex } from './sources.mjs'
+import { bindings, sourceIndex } from './sources.mjs'
 
 // History transactions only. An absent database is distinct from an existing
 // one without saved shifts. Document and source readers can also run over null.
@@ -42,7 +42,7 @@ const access = {
   'working-list': { ...read, empty: () => ({}) },
   'working-write': initialize,
   page: { ...read, empty: () => ({ entries: [], total: 0 }) },
-  list: emptyList,
+  list: { ...read, empty: () => ({ entries: [] }) },
   search: emptyList,
   'history-places': emptyList,
   read,
@@ -291,7 +291,7 @@ function receipt(store, r) {
   const current = store.waiting.get(r.session)
   const retired = store.proof?.(retiredKey(r.session))
   const discardSeen = () => `meta:discard-seen:${contentID(JSON.stringify([r.session, r.id]))}`
-  if (r.action === 'waiting' && r.key === 'delivery') {
+  if (r.action === 'waiting') {
     const cached = r.id && store.shifts.get(r.id)
     const removed = /^s-[a-f0-9]{16}$/.test(r.id) && !cached
     const discarded = removed && store.proof?.(`meta:discard:${r.id}`)
@@ -486,7 +486,7 @@ function list(store, r) {
   }
   if (latest) entries[latest.index].files ??= letter(latest.entry)
   entries.reverse()
-  if (!r.letterSession || !r.before) return entries
+  if (!r.letterSession || !r.before) return { entries }
   // Compare with the accepted snapshot, even while its receipt is pending.
   // Neither another branch nor a shared fallback establishes a change.
   const source = store.shifts.get(r.before)?.letterSource
@@ -559,13 +559,15 @@ export function transact(store, r) {
   if (r.action === 'discard') return discard(store, r)
   if (r.action === 'letter-state') return letterState(store, r)
   if (r.action === 'working-list' && r.key) {
-    if (r.key === 'records')
+    if (r.key === 'records') {
+      const claims = bindings(store)
       return {
         records: fixedView(store, r.session),
         ...(store.proof('meta:map-entries')?.length ? { hasEntries: true } : {}),
-        annotations: annotationIndex(store),
-        sources: sourceIndex(store),
+        annotations: annotationIndex(store, undefined, undefined, claims),
+        sources: sourceIndex(store, claims),
       }
+    }
     if (r.key === 'migration') {
       return {
         format: 'SQLite',

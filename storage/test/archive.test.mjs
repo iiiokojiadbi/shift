@@ -39,7 +39,7 @@ test('history reads and incomplete writes never initialize a missing archive', a
   for (const [action, empty] of [
     ['working-list', {}],
     ['page', { entries: [], total: 0 }],
-    ['list', []],
+    ['list', { entries: [] }],
     ['annotation-index', []],
     ['search', []],
     ['letter-state', 'missing'],
@@ -65,7 +65,7 @@ test('a failed first transaction leaves empty history usable by the next writer'
   await assert.rejects(call(write('board', 'stale', 'invalid')), /changed/)
   assert.equal(existsSync(path), true)
   assert.deepEqual(await call({ action: 'working-list' }), {})
-  assert.deepEqual(await call({ action: 'list' }), [])
+  assert.deepEqual(await call({ action: 'list' }), { entries: [] })
   await assert.rejects(call({ action: 'link-add' }), /unknown archive operation/)
   const id = await call(begin('valid'))
   assert.equal((await call({ action: 'read', id })).id, id)
@@ -122,7 +122,7 @@ test('removed digest fields cannot create or settle a different snapshot', async
   const done = outcome(id, { session: 'writer', wait: true })
   assert.equal(await call(done), id)
   assert.equal(await call(done), id)
-  assert.equal(await call({ action: 'waiting', session: 'writer' }), id)
+  assert.equal((await call({ action: 'waiting', session: 'writer' })).id, id)
   assert.deepEqual((await call({ action: 'read', id })).files, pending.files)
 })
 
@@ -134,13 +134,13 @@ test('completion order, retention preview, history search and receipt protection
   const pending = await call(begin('pending'))
   await call(outcome(held, { session: 'reader', wait: true }))
   await call(outcome(first))
-  assert.equal(await call({ action: 'waiting', session: 'reader' }), held)
+  assert.equal((await call({ action: 'waiting', session: 'reader' })).id, held)
   assert.deepEqual(
-    (await call({ action: 'list', limit: 1, upcoming: true, session: 'writer' })).map(entry => entry.id),
+    (await call({ action: 'list', limit: 1, upcoming: true, session: 'writer' })).entries.map(entry => entry.id),
     [held, pending],
   )
   assert.deepEqual(
-    (await call({ action: 'list', letters: 1, completedOnly: true })).map(entry => entry.files),
+    (await call({ action: 'list', letters: 1, completedOnly: true })).entries.map(entry => entry.files),
     [null, { letter: 'letter held' }],
   )
 
@@ -154,7 +154,7 @@ test('completion order, retention preview, history search and receipt protection
   await assert.rejects(call(outcome(pending, { state: 'failed' })), /unsettled letter/)
   assert.equal(await call({ action: 'received', session: 'reader', id: first, limit: 1 }), held)
   await call({ action: 'received', session: 'reader', id: held, limit: 1 })
-  assert.equal(await call({ action: 'waiting', session: 'reader' }), '')
+  assert.equal((await call({ action: 'waiting', session: 'reader' })).id, '')
   assert.deepEqual(
     (await call({ action: 'page', limit: 1, before: pending })).entries.map(entry => entry.id),
     [first],
@@ -177,17 +177,17 @@ test('a receipt is recorded only when acknowledging the current waiting letter',
   assert.equal((await read(second)).receipt, undefined)
 
   await assert.rejects(receive(second, 0), /missing retention limit/)
-  assert.equal(await call({ action: 'waiting', session: 'reader' }), second)
+  assert.equal((await call({ action: 'waiting', session: 'reader' })).id, second)
   assert.equal((await read(second)).receipt, undefined)
 
   assert.equal(await receive(second), second)
-  assert.equal(await call({ action: 'waiting', session: 'reader' }), '')
+  assert.equal((await call({ action: 'waiting', session: 'reader' })).id, '')
   const delivered = (await read(second)).receipt
   assert.equal(delivered.session, 'reader')
   assert.equal(new Date(delivered.at).toISOString(), delivered.at)
   assert.equal(await receive(second), '')
   assert.deepEqual((await read(second)).receipt, delivered)
-  assert.equal((await call({ action: 'list' })).find(entry => entry.id === second).receipt, undefined)
+  assert.equal((await call({ action: 'list' })).entries.find(entry => entry.id === second).receipt, undefined)
 })
 
 test('concurrent CLI operations deduplicate acceptance and serialize revision checks', async () => {
@@ -221,7 +221,7 @@ test('long session IDs and literal snapshot keys are preserved', async () => {
   request.files = { ...request.files, ['__proto__']: 'name from the request' }
   const id = await archiveCall(path, request)
   await archiveCall(path, outcome(id, { session, wait: true }))
-  assert.equal(await archiveCall(path, { action: 'waiting', session }), id)
+  assert.equal((await archiveCall(path, { action: 'waiting', session })).id, id)
   const entry = await archiveCall(path, { action: 'read', id })
   assert.equal(Object.getOwnPropertyDescriptor(entry.files, '__proto__').value, 'name from the request')
 })
@@ -546,7 +546,7 @@ test('wait expiry counts only completed shifts and grants existing waits a whole
   const failed = await call(begin('failed'))
   await call(outcome(failed, { state: 'failed', expireWait: true }))
   const first = await save('one', 'wait', true)
-  const status = (session, id) => call({ action: 'waiting', key: 'delivery', session, id })
+  const status = (session, id) => call({ action: 'waiting', session, id })
   assert.equal((await status('original', old)).id, old)
   assert.equal((await call({ action: 'read', id: old, key: 'delivery', file: 'letter' })).newer, true)
   await call({ action: 'received', session: 'one', id: old, limit: 2 })
@@ -595,7 +595,7 @@ test('owner cleanup is conditional on the exact interrupted operation and never 
   await call(outcome(kept, { session: 'reader', wait: true, about: modeAbout('wait') }))
   assert.equal(await cleanup(kept), undefined)
   await assert.rejects(call({ action: 'discard', id: kept, revision: token }), /Revision conflict/)
-  assert.equal(await call({ action: 'waiting', session: 'reader' }), kept)
+  assert.equal((await call({ action: 'waiting', session: 'reader' })).id, kept)
 })
 
 test('a startup check can report an unfinished wait without offering its letter or changing delivery', async () => {
@@ -647,7 +647,7 @@ test('take reads just the latest waiting completion once per receiving chat acro
   assert.equal(await missed('reader'), '')
   assert.equal(await take('branch', newer, 'reader'), '')
   assert.equal(await take('third', newer), 'letter second')
-  assert.equal(await call({ action: 'waiting', session: 'second' }), newer)
+  assert.equal((await call({ action: 'waiting', session: 'second' })).id, newer)
   const entry = await call({ action: 'read', id: newer })
   assert.equal(entry.receipt, undefined)
   assert.equal(entry.taken, undefined)
@@ -665,7 +665,7 @@ test('take reads just the latest waiting completion once per receiving chat acro
 test('acknowledging one discard notice cannot acknowledge any other notice', async () => {
   const path = temporary()
   const call = r => archiveCall(path, r)
-  const status = id => call({ action: 'waiting', key: 'delivery', session: 'a', id })
+  const status = id => call({ action: 'waiting', session: 'a', id })
   const ids = []
   for (const key of ['first', 'second']) {
     const id = await call(begin(key))
@@ -690,11 +690,11 @@ test('receipts apply the same wait expiry as the preview after a window change',
   const b = await complete('b', 2)
   const options = { session: 'b', id: b, expireWait: true, limit: 1 }
   assert.deepEqual(
-    (await call({ action: 'list', ...options })).map(e => e.id),
+    (await call({ action: 'list', ...options })).entries.map(e => e.id),
     [b],
   )
   await call({ action: 'received', ...options })
-  assert.equal((await call({ action: 'waiting', key: 'delivery', session: 'a' })).notice.id, a)
+  assert.equal((await call({ action: 'waiting', session: 'a' })).notice.id, a)
 })
 
 for (const [mode, options] of Object.entries({
@@ -715,12 +715,12 @@ for (const [mode, options] of Object.entries({
     const b = await complete('b')
     const fresh = await complete('fresh', options)
     await call({ action: 'received', session: 'b', id: b, ...policy })
-    const waiting = () => call({ action: 'waiting', session: 'fresh' })
+    const waiting = async () => (await call({ action: 'waiting', session: 'fresh' })).id
     assert.equal(await waiting(), fresh)
     await complete('next')
     assert.equal(await waiting(), fresh)
     await complete('last')
-    assert.equal((await call({ action: 'waiting', session: 'fresh', key: 'delivery' })).notice.id, fresh)
+    assert.equal((await call({ action: 'waiting', session: 'fresh' })).notice.id, fresh)
   })
 }
 
@@ -736,10 +736,10 @@ test('deleting newer snapshots does not extend the wait deadline', async () => {
   const next = await complete('b')
   await call({ action: 'received', session: 'b', id: next, limit: 2, expireWait: true })
   await call({ action: 'delete', id: next })
-  assert.equal(await call({ action: 'waiting', session: 'a' }), id)
-  assert.deepEqual(await call({ action: 'list', session: 'c', upcoming: true, limit: 2, expireWait: true }), [])
+  assert.equal((await call({ action: 'waiting', session: 'a' })).id, id)
+  assert.deepEqual(await call({ action: 'list', session: 'c', upcoming: true, limit: 2, expireWait: true }), { entries: [] })
   await complete('c')
-  assert.equal((await call({ action: 'waiting', session: 'a', key: 'delivery' })).notice.id, id)
+  assert.equal((await call({ action: 'waiting', session: 'a' })).notice.id, id)
 })
 
 test('the size report counts locally without creating storage and reads the last completion alongside recent letters', async () => {
@@ -754,11 +754,11 @@ test('the size report counts locally without creating storage and reads the last
   await call(outcome(second, { limit: 10 }))
   await call(outcome(first, { limit: 10 }))
   for (const key of ['A', 'B', 'C', 'D']) await call(begin(key))
-  const entries = await call({ action: 'list', key: 'sizes', letters: 3 })
+  const { entries } = await call({ action: 'list', key: 'sizes', letters: 3 })
   assert.ok(entries[0].completion > entries[1].completion)
   assert.deepEqual(
     entries.filter(e => e.files).map(e => e.files['letter']),
     ['letter first', 'letter B', 'letter C', 'letter D'],
   )
-  assert.equal((await call({ action: 'list', letters: 3 }))[0].files, null)
+  assert.equal((await call({ action: 'list', letters: 3 })).entries[0].files, null)
 })

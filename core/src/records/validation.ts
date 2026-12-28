@@ -15,7 +15,10 @@ export function checkLetter(text: string): string | null {
 }
 
 // The records against the previous shift's snapshot; a refusal names the files at the places the settings give.
-export function checkWork(work: Work, project: Pick<Project, 'settings' | 'problem'>): string | null {
+export function checkWork(
+  work: Pick<Work, 'board' | 'glossary' | 'decisions'>,
+  project: Pick<Project, 'settings' | 'problem'>,
+): string | null {
   const settingsProblem = checkSettings(project)
   if (settingsProblem !== null) return settingsProblem
   const boardProblem = checkBoard(work.board)

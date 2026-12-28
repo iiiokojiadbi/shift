@@ -9,7 +9,7 @@ import { type Doc, MAP_END, MAP_START, mapBounds, mapHeading, mapParts, renderMa
 import { documentGroups, mapSupplement, orderMap } from './map-layout'
 import { emptyShadowScope, type ShadowIndex, shadowInventory } from './scan'
 import { shadowSections } from './shadow'
-import { fitDocuments, type MapItem, type StartupMap } from './startup-map'
+import { fitDocuments, fittingList, type MapItem, type StartupMap, utf8Bytes } from './startup-map'
 
 function shadowDocs(snapshot: ShadowIndex) {
   const docs: Doc[] = []
@@ -72,7 +72,7 @@ async function startupDocuments(
       }
       return rendered.view
     } catch {
-      // Read-only projects and older archive runtimes keep path navigation.
+      // Keep path navigation when the address registry cannot be updated.
     }
   }
   return projectDocuments(project, source, snapshot, entries, sources, new Map(), projection)
@@ -145,21 +145,8 @@ async function projectDocuments(
     pending,
     contextOnly,
   }
-  let plan = await archiveCall<StartupMap>(project, { action: 'startup-map', budget }).catch(() => null)
-  if (!plan || typeof plan.text !== 'string') {
-    // Byte fallback is an upper bound even for non-Latin text.
-    plan = {
-      ...fitDocuments(budget, text => {
-        let bytes = 0
-        for (const char of text) {
-          const code = char.codePointAt(0)!
-          bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4
-        }
-        return bytes
-      }),
-      estimated: true,
-    }
-  }
+  let plan = fittingList(budget) ?? (await archiveCall<StartupMap>(project, { action: 'startup-map', budget }).catch(() => null))
+  if (!plan || typeof plan.text !== 'string') plan = { ...fitDocuments(budget, utf8Bytes), estimated: true }
   return { text: joined(plan.text), presentation: { source, full, plan } }
 }
 
@@ -189,7 +176,7 @@ export async function presentedMap(
   if (!snapshot) ({ snapshot, assets } = await shadowInventory(project))
   const docs = shadowDocs(snapshot)
   const scope = docs.length ? undefined : await emptyShadowScope(project)
-  raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], scope))
+  raw = withMap(raw || null, renderMap(docs, project.settings.docs, scope))
   const extra =
     session || agent || inventory
       ? await mapSupplement(project, assets ?? [], session, contextOnly).catch((error: unknown) => {
@@ -225,7 +212,7 @@ export async function presentedMap(
   if (!worker && project.settings.files.always.length) {
     const files = extras ? [...extras.keys()].filter(path => alwaysPath(project, path)) : [...(await alwaysFiles(project)).keys()]
     if (files.length) {
-      if (mapBounds(result.split('\n')).end < 0) result = withMap(result || null, renderMap([], project.settings.docs, []))
+      if (mapBounds(result.split('\n')).end < 0) result = withMap(result || null, renderMap([], project.settings.docs))
       const lines = result.split('\n')
       const { start } = mapBounds(lines)
       lines.splice(start + 1, 0, '', '## Always', '', ...files.map(file => '* `' + file + '`'))

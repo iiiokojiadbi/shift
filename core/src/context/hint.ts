@@ -179,7 +179,7 @@ export function addGrowth(gauge: Gauge, source: string, chars: number): Gauge {
 }
 
 // The sources of at least 5% of the growth, largest first, three at most.
-export function growthShares(growth: Record<string, number>): { source: string; share: number }[] {
+function growthShares(growth: Record<string, number>): { source: string; share: number }[] {
   const total = Object.values(growth).reduce((sum, chars) => sum + chars, 0)
   if (total === 0) return []
   return Object.entries(growth)

@@ -132,17 +132,22 @@ export function openStore(path, readOnly = false, { create = true, recover = tru
     const get = db.query('SELECT value FROM entries WHERE key=?')
     const scalar = sql => db.query(sql).get().n
     let dirty = false
-    function* range({ start, end, reverse = false } = {}) {
+    function* range({ start, end, reverse = false, owner } = {}) {
       const bounds = start === undefined ? '' : reverse ? 'WHERE key <= ? AND key > ?' : 'WHERE key >= ? AND key < ?'
-      const statement = db.query(`SELECT key, value FROM entries ${bounds} ORDER BY key ${reverse ? 'DESC' : 'ASC'}`)
-      for (const row of statement.all(...(bounds ? [start, end] : []))) yield { key: row.key, value: decode(row.value) }
+      const args = bounds ? [start, end] : []
+      const ownerFilter = owner === undefined ? '' : " AND json_extract(value, '$.path') = ?"
+      if (ownerFilter) args.push(owner)
+      const statement = db.query(`SELECT key, value FROM entries ${bounds}${ownerFilter} ORDER BY key ${reverse ? 'DESC' : 'ASC'}`)
+      for (const row of statement.all(...args)) yield { key: row.key, value: decode(row.value) }
     }
     const store = {
       get(key) {
         const row = get.get(key)
         return row ? decode(row.value) : undefined
       },
-      doesExist: key => !!get.get(key),
+      doesExist: key => !!db.query('SELECT 1 FROM entries WHERE key=?').get(key),
+      // Keep article bodies in SQLite when the caller only checks the working revision.
+      recordRevision: key => db.query("SELECT json_extract(value, '$.revision') AS revision FROM entries WHERE key=?").get(key)?.revision,
       getRange: range,
       *getKeys({ start, end } = {}) {
         if (start === undefined) {

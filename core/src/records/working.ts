@@ -201,8 +201,15 @@ export class WorkingRecords {
     if (!names.length) return
     const view = await this.snapshot()
     const selected = names.flatMap(name => (name && view.marks.has(name) ? [view.marks.get(name)!] : []))
-    this.loadBodies(view, selected)
-    await Promise.all(selected.map(row => view.bodies.get(row.id)!))
+    const missing = selected.filter(row => !view.bodies.has(row.id))
+    this.loadBodies(view, missing)
+    try {
+      await Promise.all(selected.map(row => view.bodies.get(row.id)!))
+    } catch (error) {
+      // A rejected batch must not poison independent reads of other items.
+      for (const row of missing) view.bodies.delete(row.id)
+      throw error
+    }
   }
 
   async all(): Promise<Current> {

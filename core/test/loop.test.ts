@@ -734,7 +734,8 @@ test('a slow owner lookup cannot steal a letter from a newer admission', async (
   const reading = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   project.store.archive = async (root, input) => {
-    if (JSON.parse(input).key === 'delivery' && !JSON.parse(input).id) {
+    const request = JSON.parse(input)
+    if (request.action === 'waiting' && !request.key && !request.id) {
       reading.resolve()
       await release.promise
     }

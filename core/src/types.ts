@@ -42,11 +42,10 @@ export type Work = {
   map: string | null
 }
 
-// What a shift hands back beside the letter: the records as they are now, where new knowledge goes, the last shifts,
-// the saved shift ID and the documents with remarks.
+// Recovery reads the current board. Only snapshot creation needs the full set of records.
 export type HandedBack = {
   activeCases?: string
-  work: Work | null
+  board: string | null
   knowledge: Placement | null
   recent: Recent
   dir: string

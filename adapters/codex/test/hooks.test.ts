@@ -757,7 +757,7 @@ for (const prompt of ['Continue working', '$shift:unshift', '$shift:shift', '$sh
       return id
     }
     const id = save('scope')
-    const waiting = () => archive.query(root, { action: 'waiting', session: 'scope' })
+    const waiting = () => archive.query<{ id: string }>(root, { action: 'waiting', session: 'scope' }).id
     expect(await hook('SessionStart', { source: 'resume' })).not.toContain(LETTER.trim())
     const first = await rawHook('UserPromptSubmit', { prompt, turn_id: 'one' })
     if (prompt === '$shift:tasks' || prompt === '$shift:shift')
@@ -946,7 +946,7 @@ test.each([
     expect([...(restored.match(/Full detail \d+\./g) ?? [])]).toEqual(
       Array.from({ length: full }, (_, i) => `Full detail ${brief + 2 + i}.`),
     )
-    expect(archive.query<{ id: string }[]>(root, { action: 'list' }).map(e => e.id)).toEqual(ids.slice(1))
+    expect(archive.query<{ entries: { id: string }[] }>(root, { action: 'list' }).entries.map(e => e.id)).toEqual(ids.slice(1))
     for (const [i, id] of ids.slice(1).entries()) {
       expect(archive.query<{ files: Record<string, string> }>(root, { action: 'read', id, file: 'letter' }).files['letter']).toContain(
         `Full detail ${i + 2}.`,
@@ -1421,7 +1421,7 @@ test('a new main gets one missed-letter hint, can take it once and leaves the or
   expect(responses.join('')).toContain(BOARD.trim())
   expect(responses.join('')).not.toContain('stale board')
   expect(responses.join('')).toContain('no longer available')
-  expect(archive.query(root, { action: 'waiting', session: 'other' })).toBe(id)
+  expect(archive.query<{ id: string }>(root, { action: 'waiting', session: 'other' }).id).toBe(id)
 }, 20000)
 
 test('without a shared server, memory persists through compact with no shift instructions', async () => {

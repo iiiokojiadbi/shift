@@ -10,6 +10,7 @@ import {
   type WorkerWatch,
 } from '../../../core/src/index'
 import { projectAt } from '../store'
+import type { Admission, Reservation } from './admission'
 import { type sessionStore } from './sessions'
 
 type WorkerPatch = {
@@ -23,7 +24,7 @@ export type WorkerOffer = {
   messageID: string
   notice: string
   patch: WorkerPatch
-  reservedUntil?: number
+  reservation?: Reservation
   added?: string[]
   edited?: string[]
 }
@@ -127,7 +128,7 @@ function applyWorkerPatch(watch: WorkerWatch, patch: WorkerPatch) {
 
 export function workerView(state: WorkerState) {
   let watch = state.watch
-  for (const offer of state.offers ?? []) if (watch && offer.reservedUntil !== undefined) watch = applyWorkerPatch(watch, offer.patch)
+  for (const offer of state.offers ?? []) if (watch && offer.reservation) watch = applyWorkerPatch(watch, offer.patch)
   if (watch?.suggested && !state.watch?.suggested) watch.introPending = true
   return watch
 }
@@ -155,6 +156,7 @@ export const workerKey = (id: string) => `worker-block:${id}`
 type Client = Parameters<Plugin.Plugin['setup']>[0]
 export function workerSessions(
   ctx: Pick<Client, 'session' | 'storage' | 'location'>,
+  admission: Admission,
   canEdit: (id: string) => Promise<boolean>,
   keep: ReturnType<typeof sessionStore>['keep'],
 ) {
@@ -172,7 +174,10 @@ export function workerSessions(
   }
 
   // Enqueued inputs are still cancellable. Only advance the watch when the notice appears in history.
-  async function workerState(sessionID: string): Promise<WorkerState | undefined> {
+  async function workerState(
+    sessionID: string,
+    { arriving, compacting }: { arriving?: string; compacting?: boolean } = {},
+  ): Promise<WorkerState | undefined> {
     let state = (await ctx.storage.get(workerKey(sessionID))) as WorkerState | undefined
     if (state && state.version !== SESSION_FILES_VERSION) return
     if (!state) {
@@ -191,8 +196,10 @@ export function workerSessions(
     if (!messages) return state
     const remaining = state.offers.filter(offer => {
       const message = messages.find(m => m.type === 'user' && m.id === offer.messageID)
-      if (!message && (!offer.reservedUntil || Date.now() < offer.reservedUntil)) return true
-      if (message?.type === 'user' && message.text.includes(offer.notice)) commitWorkerPatch(state, offer.patch, offer)
+      if (!message && offer.messageID === arriving) return true
+      const result = admission.notice(offer.reservation, message?.type === 'user' ? message.text : undefined, offer.notice, compacting)
+      if (result === 'waiting') return true
+      if (result === 'accepted') commitWorkerPatch(state, offer.patch, offer)
       else retryWorkerChanges(state, offer)
       return false
     })

@@ -7,7 +7,7 @@ import type { Project } from '../project/load'
 import { migrationChecks, migrationInventory } from '../project/migration'
 import { staleLayout } from '../project/privacy'
 import { DEFAULT_SETTINGS, SETTING_KEYS, settingValue } from '../project/settings'
-import { readRecords } from '../project/store'
+import { fixedRecords } from '../project/store'
 import { decisionBudget, DECISIONS_HIGH, DECISIONS_REVIEW } from '../records/decision-budget'
 import { checkWork } from '../records/validation'
 import { GRAPH_LAYOUT } from '../texts/doctrine'
@@ -118,7 +118,7 @@ async function recordsState(project: Project): Promise<string> {
   if (!project.settings.enabled) return 'Off: `enabled = false`, the mod keeps no records here.'
   const stale = await staleLayout(project)
   if (stale !== null) return stale
-  const work = await readRecords(project)
+  const work = await fixedRecords(project)
   if (work === null) return `No board yet: create the board before the first shift. ${BOARD_FORMAT}`
   const problem = checkWork(work, project)
   return problem === null

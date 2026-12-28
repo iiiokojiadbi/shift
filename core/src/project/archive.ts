@@ -43,11 +43,18 @@ export async function archiveCall<T>(p: Project, request: Record<string, unknown
     request = { ...request, skills: p.skills.skills }
   return JSON.parse(await p.store.archive(p.root, JSON.stringify(request)))
 }
-export async function savedEntries(p: Project): Promise<SavedEntry[]> {
-  return (await hasArchive(p)) ? archiveCall(p, { action: 'list' }) : []
+export async function savedEntries(p: Project, options: { key?: 'sizes'; letters?: number } = {}): Promise<SavedEntry[]> {
+  return (await listHistory(p, options)).entries
 }
 
 type Earlier = { entries: SavedEntry[]; letterChanged?: boolean }
+
+async function listHistory(p: Project, options: Record<string, unknown>): Promise<Earlier> {
+  if (!(await hasArchive(p))) return { entries: [] }
+  const result = await archiveCall<Earlier>(p, { action: 'list', ...options })
+  if (!Array.isArray(result?.entries)) throw Error('Reload the matching archive runtime before reading history.')
+  return result
+}
 
 export async function savedBefore(
   p: Project,
@@ -56,10 +63,8 @@ export async function savedBefore(
   preview: boolean,
   letters: number,
 ): Promise<Earlier> {
-  if (!(await hasArchive(p))) return { entries: [] }
   const before = current === NEXT_SAVED ? undefined : current
-  const result = await archiveCall<Earlier | SavedEntry[]>(p, {
-    action: 'list',
+  return listHistory(p, {
     before,
     letters,
     completedOnly: true,
@@ -67,8 +72,6 @@ export async function savedBefore(
     letterSession: before && p.working?.key(LETTER) === NAMES.letter ? p.working.session : undefined,
     ...(preview && current ? { id: before, upcoming: current === NEXT_SAVED, session, ...retention(p) } : {}),
   })
-  // Older runtimes only return the list.
-  return Array.isArray(result) ? { entries: result } : result
 }
 // Delivery may finish while an edited or newer settings file is unreadable.
 export function retention(project: Project) {
@@ -207,14 +210,13 @@ export async function deliveryStatus(
   selection: 'cache' | 'resume' | '' = '',
 ): Promise<Delivery> {
   if (!project?.store.archive || !actor || !(await hasArchive(project))) return { id: '' }
-  const status = await archiveCall<Delivery | string>(project, {
+  const status = await archiveCall<Delivery>(project, {
     action: 'waiting',
     session: project.deliveryKey ?? actor,
-    key: 'delivery',
     id: cached && isNotice(cached) ? cached.slice(7) : cached,
     file: NAMES.letter,
     compare: selection,
   })
-  // Previously bundled archive runtimes return only the waiting ID.
-  return typeof status === 'string' ? { id: status } : status
+  if (typeof status?.id !== 'string') throw Error('Reload the matching archive runtime before checking delivery.')
+  return status
 }

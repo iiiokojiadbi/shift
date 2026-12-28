@@ -50,7 +50,7 @@ export async function nativeContext(project: Project, snapshot?: NativeSnapshot)
   const current = await project.working.get(NAMES.letter)
   if (!current || current.revision !== snapshot.revision) return
   const back = await handBack(project, snapshot.id, project.actor, false)
-  if (!back.work) return
+  if (back.board === null) return
   // The project view may predate a concurrent edit. Fence it at the last
   // read, without downloading all the knowledge in the saved snapshot.
   const valid = await archiveCall<boolean>(project, {
@@ -59,7 +59,7 @@ export async function nativeContext(project: Project, snapshot?: NativeSnapshot)
     session: snapshot.session,
     delivery: snapshot.delivery,
     revision: current.revision,
-    board: back.work.board,
+    board: back.board,
   })
   return valid ? nativePrompt(current.text, back) : undefined
 }

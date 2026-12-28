@@ -47,7 +47,7 @@ function documentHeader(doc: Doc) {
 }
 
 // Each active entry keeps its sections regardless of the size of its siblings.
-export function renderMap(docs: readonly Doc[], settings: DocsSettings, _missing: readonly string[], scope?: string): string {
+export function renderMap(docs: readonly Doc[], settings: DocsSettings, scope?: string): string {
   const start = MAP_START
   const end = ['', MAP_END]
   if (!settings.sources.length) return [start, ...end].join('\n')
@@ -184,7 +184,7 @@ function pinRows(pins: readonly Pin[]): string[] {
 }
 
 // The note when the pinned blocks together pass `[docs] max_pinned`; null within it. Never a refusal: they all show.
-export function pinnedOver(docs: readonly Doc[], settings: DocsSettings): string | null {
+function pinnedOver(docs: readonly Doc[], settings: DocsSettings): string | null {
   const size = docs.reduce((sum, doc) => sum + doc.pins.reduce((each, pin) => each + pin.text.length, 0), 0)
 
   return size <= settings.maxPinned

@@ -62,7 +62,7 @@ export async function fixedRecords(project: Project) {
 }
 
 // The last `count` shifts' about, oldest first, and how many shifts the project has in all.
-export async function lastShifts(
+async function lastShifts(
   project: Project,
   count: number,
   current?: string,

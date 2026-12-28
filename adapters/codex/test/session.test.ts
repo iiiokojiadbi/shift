@@ -306,7 +306,7 @@ test.each(['wait', 'continue'])('a late RPC error cannot turn a completed %s rep
   expect(calls).toContain('thread/compact/start')
   expect(calls).not.toContain('turn/start')
   const list = await nodeStore.archive?.(root, JSON.stringify({ action: 'list' }))
-  expect(JSON.parse(list ?? '[]')[0]?.state).toBe('unsettled')
+  expect(JSON.parse(list!).entries[0]?.state).toBe('unsettled')
 })
 
 test('a queued tool must still have the same caller role when it starts', async () => {

@@ -4,7 +4,7 @@ import { checkBoard, checkDecisions } from '../records/validation'
 import { workingCall } from '../records/working'
 import { hasArchive } from './archive'
 import type { Project } from './load'
-import { readRecords } from './store'
+import { fixedRecords } from './store'
 
 // Report status without quoting private record contents.
 export async function migrationInventory(project: Project) {
@@ -22,7 +22,7 @@ export async function migrationInventory(project: Project) {
 
 // Format errors may quote a line or a heading. Keep those out of the inventory.
 export async function migrationChecks(project: Project, rows: string[]) {
-  const work = await readRecords(project)
+  const work = await fixedRecords(project)
   if (!work) return 'Missing board. Recover current goals and focus before shifting.'
 
   if (checkBoard(work.board)) return 'Review the board format in the shift_guide() introduction.'

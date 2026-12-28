@@ -229,6 +229,27 @@ function boardCases(dir, references) {
   })
 }
 
+// Prepare against a read snapshot. Publish only after rechecking the same
+// directory on both sides of acquiring the writer, including retries.
+function publishClaims(path, raw, preview, prepare) {
+  return withAnnotations(path, [], async (_, sameDirectory) => {
+    const plan = await onArchive(path, { action: preview }, store => prepare(path, store, raw)).catch(error => {
+      // No write transaction has begun. Keep definitive rejections distinct
+      // from losing the response after a successful creation.
+      if (raw.action === 'annotation-save' && error.code !== 'ANNOTATION_CONFLICT')
+        throw Object.assign(Error(error.message, { cause: error }), { code: 'ANNOTATION_REJECTED' })
+      throw error
+    })
+    if (raw.action === preview) return plan.preview
+    sameDirectory()
+    if (plan.receipt) return plan.receipt
+    return onArchive(path, raw, store => {
+      sameDirectory()
+      return plan.publish(store)
+    })
+  })
+}
+
 export async function archiveCall(path, raw) {
   if (raw?.action === 'skill-view') return skillView(raw.skills, archiveCall)
   if (raw?.action === 'skill-report') return skillReport(raw, archiveCall)
@@ -289,37 +310,11 @@ export async function archiveCall(path, raw) {
     return onArchive(path, raw, store => mapEntries(path, store, raw))
   if (raw?.action === 'annotation-index') return onArchive(path, raw, store => annotationIndex(store, raw.graph, raw.filter))
   if (raw?.action === 'annotation-report') return onArchive(path, raw, store => annotationReport(path, store, raw))
-  if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save') {
-    return withAnnotations(path, [], async (_, sameDirectory) => {
-      const plan = await onArchive(path, { action: 'annotation-preview' }, store => prepareAnnotation(path, store, raw)).catch(error => {
-        // No write transaction has begun. A lost or ambiguous place can fail
-        // here before the prepared revision can even be recomputed.
-        if (raw.action === 'annotation-save' && error.code !== 'ANNOTATION_CONFLICT')
-          throw Object.assign(Error(error.message, { cause: error }), { code: 'ANNOTATION_REJECTED' })
-        throw error
-      })
-      if (raw.action === 'annotation-preview') return plan.preview
-      sameDirectory()
-      if (plan.receipt) return plan.receipt
-      return onArchive(path, raw, store => {
-        sameDirectory()
-        return plan.publish(store)
-      })
-    })
-  }
-  if (raw?.action === 'source-index') return onArchive(path, raw, sourceIndex)
+  if (raw?.action === 'source-index') return onArchive(path, raw, store => sourceIndex(store))
   if (raw?.action === 'source-report') return onArchive(path, raw, store => sourceReport(path, store, raw))
-  if (raw?.action === 'source-preview' || raw?.action === 'source-save') {
-    return withAnnotations(path, [], async (_, sameDirectory) => {
-      const plan = await onArchive(path, { action: 'source-preview' }, store => prepareSource(path, store, raw))
-      if (raw.action === 'source-preview') return plan.preview
-      sameDirectory()
-      return onArchive(path, raw, store => {
-        sameDirectory()
-        return plan.publish(store)
-      })
-    })
-  }
+  if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save')
+    return publishClaims(path, raw, 'annotation-preview', prepareAnnotation)
+  if (raw?.action === 'source-preview' || raw?.action === 'source-save') return publishClaims(path, raw, 'source-preview', prepareSource)
   const r = request(raw)
   if (r.action === 'search' && Array.isArray(raw.visible)) r.visible = raw.visible
   if (r.action === 'shadow-retire') {

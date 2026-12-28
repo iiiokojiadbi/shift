@@ -358,13 +358,6 @@ export function frontmatter(text: string): Map<string, string> {
   return found
 }
 
-export function bullets(body: string | undefined): string[] {
-  return (body ?? '')
-    .split('\n')
-    .filter(line => line.startsWith('- '))
-    .map(line => line.slice(2))
-}
-
 // FNV-1a over the text: whether a file restamped really changed, without keeping its text.
 export function textFingerprint(text: string): number {
   let hash = 0x811c9dc5

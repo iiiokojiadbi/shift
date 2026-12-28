@@ -46,7 +46,7 @@ function switchedMode(previous: MapPrints, mode: MapMode) {
   return previous.mode !== undefined && previous.mode !== mode
 }
 
-export function sameDocumentStamps(project: Project, previous: MapPrints, stamps: Record<string, string>) {
+function sameDocumentStamps(project: Project, previous: MapPrints, stamps: Record<string, string>) {
   const documents = previous.documents
   if (!documents || switchedMode(previous, mapMode(project))) return false
   return (

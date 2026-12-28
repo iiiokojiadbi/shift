@@ -43,7 +43,7 @@ export {
   trimDir,
 } from './documents/access'
 export { outline, brokenLinks, shadowChecks } from './documents/checks'
-export { workerMap, MAP_START, MAP_END, type Doc, renderMap, withMap, mapBounds, mapParts, pinnedOver } from './documents/map-format'
+export { workerMap, MAP_START, MAP_END, type Doc, renderMap, withMap, mapBounds, mapParts } from './documents/map-format'
 export { followWrite, settleDocs, docsReport } from './documents/upkeep'
 export { docOutline, mappedSource, readMapped, docsMentioning, exactHeadingRange, addressedReads } from './documents/read'
 export { shadowIndex, shadowMapIndex, type ShadowIndex, docStamps } from './documents/scan'

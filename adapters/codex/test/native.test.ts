@@ -199,7 +199,7 @@ trust_level = "trusted"
             .poll(
               async () => {
                 if (requests.length < expected) return false
-                waiting = JSON.parse(await archive.run(root, JSON.stringify({ action: 'waiting', session: threadId })))
+                waiting = JSON.parse(await archive.run(root, JSON.stringify({ action: 'waiting', session: threadId }))).id
                 return !!waiting && waiting !== previous
               },
               { interval: 25, timeout: 8000 },

@@ -94,14 +94,14 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
       const preceding = state.entries.filter(
         entry => (!query.before || entry.id < query.before) && (!query.completedOnly || entry.state === 'complete'),
       )
-      return JSON.stringify(
-        preceding.map(({ id, about, state, files }, index) => ({
+      return JSON.stringify({
+        entries: preceding.map(({ id, about, state, files }, index) => ({
           id,
           about,
           state,
           ...(index >= preceding.length - (query.letters ?? 0) ? { files: { letter: files['letter'] } } : {}),
         })),
-      )
+      })
     }
     case 'read':
       if (!entry) throw new Error('Unknown saved shift')
@@ -111,7 +111,9 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
         files: query.file ? { [query.file]: entry.files[query.file] } : entry.files,
       })
     case 'waiting':
-      return JSON.stringify(state.waiting[query.session] ?? '')
+      if (query.key === 'discarded') return 'false'
+      if (query.key === 'missed') return '""'
+      return JSON.stringify({ id: state.waiting[query.session] ?? '' })
     case 'received': {
       const id = state.waiting[query.session] ?? ''
       if (id === query.id) delete state.waiting[query.session]

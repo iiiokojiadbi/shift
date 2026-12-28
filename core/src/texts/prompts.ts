@@ -18,7 +18,7 @@ import {
 } from '../layout'
 import type { Placement } from '../project/settings'
 import { readAbout } from '../shift/about'
-import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, Work } from '../types'
+import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter } from '../types'
 import { CASE_READING, MAP_READING, MAPPED_READING, OPEN_RECORDS, SHADOW_READING } from './reading'
 import { ANNOTATION_GUIDANCE, BOARD_FORMAT, EVIDENCE_GUIDANCE, GLOSSARY_FORMAT, MAIN_SHIFT, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
@@ -70,8 +70,8 @@ export function unassistedInstructions(): string {
 }
 // The board and the knowledge map follow a shift. Session files are delivered separately.
 // Keep record names distinct from paths even when the text contains its own headers or code fences.
-export function renderWork(work: Work | null, knowledge: Placement | null, cases = ''): string {
-  const board = work === null ? 'There is no board yet.' : `**Board**\n\n${fileBlock(BOARD, work.board, 'board')}`
+export function renderWork(text: string | null, knowledge: Placement | null, cases = ''): string {
+  const board = text === null ? 'There is no board yet.' : `**Board**\n\n${fileBlock(BOARD, text, 'board')}`
   return [board, cases, knowledgePlacement(knowledge)].filter(Boolean).join('\n\n---\n\n')
 }
 
@@ -81,8 +81,8 @@ export function knowledgePlacement(knowledge: Placement | null): string {
   return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
-export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path) returns the file description and h- revision. Keep useful search terms. Save with action="annotate", path, revision and a one-line replacement.`
-export const NAVIGATION_ADVICE =
+const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path) returns the file description and h- revision. Keep useful search terms. Save with action="annotate", path, revision and a one-line replacement.`
+const NAVIGATION_ADVICE =
   'Use the path alone for a description. Add full=true or sections to prepare a named range. Include section and lines for a passage. Use action="pin" only for rules needed on every task.'
 
 export function renderWorkerContext(records: readonly SessionFile[], mappedDocs: boolean = true, tools = true, editShared = false) {
@@ -176,8 +176,8 @@ export function fileBlock(path: string, text: string, name?: string): string {
 }
 
 // What a shift hands back, as paths inside the records folder: the owner's row names them.
-export function deliveredFiles(work: Work | null): string[] {
-  if (work === null) return [NAMES.letter]
+export function deliveredFiles(board: string | null): string[] {
+  if (board === null) return [NAMES.letter]
   return [NAMES.letter, NAMES.board]
 }
 
@@ -222,7 +222,7 @@ function checkNext(changed = false) {
 // Ordered by how a context is read: the records first as reference, the recent shifts in the middle, the letter last,
 // right before the turn, so its "Next" is what the agent sees closest to acting.
 function shiftMessage(opening: string, letter: string, back: HandedBack, closing: string[] = []): string {
-  const { work, recent, dir, remarks } = back
+  const { board, recent, dir, remarks } = back
 
   return [
     `<${MOD} id="${dir}">`,
@@ -230,7 +230,7 @@ function shiftMessage(opening: string, letter: string, back: HandedBack, closing
     '',
     'The board and project records below reflect the state when Shift prepared this message.',
     '',
-    renderWork(work, back.knowledge, back.activeCases),
+    renderWork(board, back.knowledge, back.activeCases),
     '',
     renderRecent(recent),
     '',

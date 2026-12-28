@@ -1,4 +1,4 @@
-import { alwaysPath } from '../documents/access'
+import { alwaysPath, readScope, workerAccess } from '../documents/access'
 import { shadowChecks } from '../documents/checks'
 import { mapBounds, mapParts, startupPins } from '../documents/map-format'
 import { type ShadowPresentation } from '../documents/map-render'
@@ -7,7 +7,7 @@ import { type ShadowIndex } from '../documents/scan'
 import { characterCount, type DocumentSizes, type TextSize } from '../documents/shadow'
 import { PATH_RESERVE } from '../documents/startup-map'
 import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, LETTER, MAP, NAMES } from '../layout'
-import { archiveCall, hasArchive, NEXT_SAVED, type SavedEntry } from '../project/archive'
+import { NEXT_SAVED, savedEntries } from '../project/archive'
 import type { Project } from '../project/load'
 import { decisionGroups, textCounts } from '../records/decision-budget'
 import { recordLabel, recordPath } from '../records/names'
@@ -132,6 +132,7 @@ async function measure(
   included: Source[],
   outside: Source[],
   documents?: DocumentsReport,
+  presentation?: ShadowPresentation,
 ): Promise<SizeTree> {
   const texts: string[] = []
   function collect(row: Source) {
@@ -140,7 +141,16 @@ async function measure(
   }
   included.forEach(collect)
   outside.forEach(collect)
+  // The startup path can prove a short list fits without counting tokens.
+  // Measure both projections with the rest of the report in one call.
+  const measureMap = documents?.estimated && presentation && !presentation.plan.folded.length && !presentation.plan.overflow.length
+  if (measureMap) texts.push(presentation.plan.text, presentation.full)
   const { counts, estimated } = await textCounts(project, texts)
+  if (measureMap && !estimated) {
+    documents.estimated = false
+    documents.startup.tokens = counts.at(-2)!
+    documents.full.tokens = counts.at(-1)!
+  }
   const totalOf = (rows: SizeRow[]) => rows.reduce((n, row) => n + row.tokens, 0)
   let next = 0
   function render({ kind, path, text, children, target, remainder, size }: Source): SizeRow {
@@ -168,6 +178,7 @@ export async function contextSizes(
   project: Project,
   { level = 1, canContinue = true, role = 'main', workerProfile = 'read', details = true }: Options = {},
 ): Promise<SizeTree> {
+  project = readScope(project)
   const { files, shadow, presentation } = await sessionSnapshot(project, {
     refresh: false,
     role,
@@ -222,6 +233,12 @@ export async function contextSizes(
       const entry = entries.get(pin.path)
       entries.set(pin.path, entry ? entry + '\n' + pin.text : pin.text)
     }
+    const allowed = role === 'worker' ? workerAccess(project) : undefined
+    const articles = new Set<string>()
+    for (const path of entries.keys()) {
+      if (path.startsWith(KNOWLEDGE + '/') && (!allowed || (await allowed(path)))) articles.add(path)
+    }
+    await project.working?.preload([...articles]).catch(() => {})
     for (const [name, entry] of entries) {
       const hint: Source = { kind: 'file', path: name, text: entry }
       hints.push(hint)
@@ -234,7 +251,12 @@ export async function contextSizes(
         if (shadow[name]?.shape) hint.target = 'document'
         continue
       }
-      const body = await readMapped(project, name, undefined, role).catch(() => null)
+      // Size previews do not issue or retire short addresses.
+      const body = name.startsWith(KNOWLEDGE + '/')
+        ? articles.has(name)
+          ? await project.store.read(project.root + '/' + name).catch(() => null)
+          : null
+        : await readMapped(project, name, undefined, role).catch(() => null)
       if (body === null) available.push({ kind: 'unavailable', path: name })
       else {
         hint.target = 'document'
@@ -249,9 +271,7 @@ export async function contextSizes(
   }
   if (role === 'main') {
     // Read letters in the same snapshot as their IDs. Rotation may run between calls.
-    const retained = (await hasArchive(project))
-      ? (await archiveCall<SavedEntry[]>(project, { action: 'list', key: 'sizes', letters: 3 })).reverse()
-      : []
+    const retained = (await savedEntries(project, { key: 'sizes', letters: 3 })).reverse()
     const latest = retained.filter(e => e.state === 'complete').sort((a, b) => (b.completion ?? 0) - (a.completion ?? 0))[0]
     const saved: Source[] = []
     for (const e of retained.slice(0, 3)) {
@@ -263,7 +283,7 @@ export async function contextSizes(
     const back = await handBack(project, NEXT_SAVED, project.actor)
     const letter = draft ?? latest?.files?.[NAMES.letter] ?? ''
     const children: Source[] = []
-    if (back.work) children.push({ kind: 'file', path: BOARD, text: back.work.board, target: 'record' })
+    if (back.board !== null) children.push({ kind: 'file', path: BOARD, text: back.board, target: 'record' })
     if (back.activeCases) children.push({ kind: 'activeCases', text: back.activeCases })
     const recent: Source = { kind: 'recent', text: renderRecent(back.recent) }
     if (details && back.recent.entries.length) {
@@ -286,7 +306,7 @@ export async function contextSizes(
       remainder: 'framing',
     })
   }
-  return measure(project, role, included, outside, documents)
+  return measure(project, role, included, outside, documents, presentation)
 }
 
 export async function sizeReport(project: Project, options: Options = {}): Promise<string> {

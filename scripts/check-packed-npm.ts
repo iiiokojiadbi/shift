@@ -53,6 +53,7 @@ try {
     'pi/branch.ts',
     'reminders.ts',
     'opencode/limits.ts',
+    'opencode/admission.ts',
     'archive/documents/anchors.mjs',
     'archive/backup/publish.mjs',
     'archive/backup/restore.mjs',

@@ -29,6 +29,7 @@ import {
   type WaitNote,
 } from '../../../core/src/index'
 import { projectAt } from '../store'
+import type { Reservation } from './admission'
 
 export type WaitOffer = {
   start?: ShiftStart
@@ -57,7 +58,7 @@ function pendingKey(sessionID: string): string {
 
 type PendingNotes = { id: string; text: string; confirm: () => Promise<void> }
 
-type PendingHint = PendingNotes & { hint: NonNullable<Awaited<ReturnType<typeof atPrompt>>['hint']>; expires?: number }
+type PendingHint = PendingNotes & Reservation & { hint: NonNullable<Awaited<ReturnType<typeof atPrompt>>['hint']> }
 
 // What the plugin keeps of one session; the plugin is one per project, shared by its sessions.
 export type Session = {
@@ -77,10 +78,10 @@ export type Session = {
   admitted: WaitOffer | null
   starting?: ShiftStart | undefined
   pendingNotes?: PendingNotes
-  startupOffer?: { id: string; text: string; expires: number; enqueued?: boolean }
-  queuedMaps: (MapReceipt & { id: string; expires?: number })[]
+  startupOffer?: Reservation & { id: string; text: string }
+  queuedMaps: (MapReceipt & Reservation & { id: string })[]
   queuedHint?: PendingHint
-  nativeOffer?: Pick<WaitOffer, 'messageID' | 'prefix' | 'length' | 'digest'> & { expires?: number }
+  nativeOffer?: Pick<WaitOffer, 'messageID' | 'prefix' | 'length' | 'digest'> & Reservation
   receiving: Promise<void>
   gauge: Gauge
   looks: Looks
@@ -173,7 +174,7 @@ export function sessionStore(
       receiving: Promise.resolve(),
       // A live queue can outlast the admission deadline. After reload the
       // host may have cancelled that input while the plugin was offline.
-      ...(saved?.startupOffer && { startupOffer: { ...saved.startupOffer, enqueued: false } }),
+      startupOffer: saved?.startupOffer,
       ...(saved?.native && saved.nativeOffer && { nativeOffer: saved.nativeOffer }),
       gauge: saved?.native ? letGoGauge(true, saved.native) : FRESH_GAUGE,
       ...(saved?.lastEnd && { lastEnd: saved.lastEnd }),

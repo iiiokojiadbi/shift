@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { type Plugin } from '@opencode/plugin'
 import { acceptMapReceipt, confirmDelivery, containsOffer, mergeClaims, type Project, type WaitNote } from '../../../core/src/index'
 import { hasArchive } from '../../../core/src/project/archive'
+import type { Admission } from './admission'
 import { type Session, type sessionStore, type WaitOffer, waitOfferKey } from './sessions'
 
 export function promptDigest(text: string): string {
@@ -23,6 +24,7 @@ export function matchesWaitOffer(
 type Client = Parameters<Plugin.Plugin['setup']>[0]
 export function deliveryOffers(
   ctx: Pick<Client, 'session'>,
+  admission: Admission,
   { keep, loopOf, saveContext }: Pick<ReturnType<typeof sessionStore>, 'keep' | 'loopOf' | 'saveContext'>,
 ) {
   // Admission events and prompt preparation share the same receipts. Neither waits for the let-go here.
@@ -78,14 +80,14 @@ export function deliveryOffers(
     } else session.looks = accepted ? acceptMapReceipt(looks, map) : { ...looks, mapNotes: map.pending.concat(looks.mapNotes ?? []) }
   }
 
-  async function confirmNotes(sessionID: string, session: Session) {
+  async function confirmNotes(sessionID: string, session: Session, compacting = false) {
     if (!session.startupOffer && !session.pendingNotes && !session.queuedHint && !session.nativeOffer && !session.queuedMaps.length) return
     const messages = await ctx.session.context({ sessionID }).catch(() => undefined)
     if (!messages) return
     const startup = session.startupOffer
     if (startup) {
       const message = messages.find(m => m.type === 'user' && m.id === startup.id)
-      if (message?.type === 'user' || (!startup.enqueued && Date.now() >= startup.expires)) {
+      if (message?.type === 'user' || admission.expired(startup)) {
         if (message?.type === 'user' && message.text.includes(startup.text)) session.looks = { ...session.looks, ownerStarted: true }
         session.startupOffer = undefined
         await saveContext(sessionID, session)
@@ -94,8 +96,8 @@ export function deliveryOffers(
     const queuedMaps = session.queuedMaps
     for (const map of queuedMaps) {
       const message = messages.find(m => m.type === 'user' && m.id === map.id)
-      if (message?.type === 'user') finishMap(session, map, message.text.includes(map.text))
-      else if (map.expires !== undefined && Date.now() >= map.expires) finishMap(session, map, false)
+      const result = admission.notice(map, message?.type === 'user' ? message.text : undefined, map.text, compacting)
+      if (result !== 'waiting') finishMap(session, map, result === 'accepted')
     }
     if (queuedMaps !== session.queuedMaps) await saveContext(sessionID, session)
     // Only the fingerprint survives a reload. Enqueue alone is reversible.
@@ -103,7 +105,7 @@ export function deliveryOffers(
     const queued = session.queuedHint
     if (native && !queued) {
       const promoted = messages.find(m => m.type === 'user' && m.id === native.messageID)
-      if (promoted?.type === 'user' || (native.expires !== undefined && Date.now() >= native.expires)) {
+      if (promoted?.type === 'user' || admission.expired(native)) {
         if (promoted?.type === 'user' && matchesWaitOffer(native, promoted.id, promoted.text)) {
           session.gauge = { ...session.gauge, unassisted: false }
         } else if (!promoted) {
@@ -125,7 +127,7 @@ export function deliveryOffers(
         else if (message.text.includes(queued.hint.text)) await queued.hint.confirm()
         else await queued.hint.cancel()
         if (native) await saveContext(sessionID, session)
-      } else if (queued.expires !== undefined && Date.now() >= queued.expires) {
+      } else if (admission.expired(queued)) {
         // Preparation can fail without an inbox event. Only an admitted message can wait indefinitely.
         session.queuedHint = undefined
         session.nativeOffer = undefined

@@ -1,10 +1,10 @@
 import { addressRows, type MapUpdate, readMap } from '../context/map-reads'
 import { type ContextHost, observeContext } from '../context/observations'
 import { activeCases, readCases } from '../context/tasks'
-import { readingPath, workerAccess } from '../documents/access'
-import { addressTargets, knowledgePath, observeAddressSource, unavailableID } from '../documents/addresses'
+import { readingPath, readScope, workerAccess } from '../documents/access'
+import { addressTargets, knowledgePath, observeAddresses, observeAddressSource, unavailableID } from '../documents/addresses'
 import { documentVersion } from '../documents/edits'
-import { addressedReads, mappedSource } from '../documents/read'
+import { addressedReads, mappedSource, type ReadBatch, readSources } from '../documents/read'
 import { GLOSSARY } from '../layout'
 import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '../markdown'
 import { type Project } from '../project/load'
@@ -12,7 +12,7 @@ import type { ShiftRole } from '../project/role'
 import { annotationPage, formatAnnotationPage, readAnnotations } from '../records/annotations'
 import { annotationGraph } from '../records/graph'
 import { knowledgeFile, recordLabel, recordPath } from '../records/names'
-import { readNotice, type ReadReports } from '../records/read-notice'
+import { type Passage, readNotices } from '../records/read-notice'
 import { recordLines } from '../records/replacement'
 import { agentRevision } from '../records/revisions'
 import { readSourceMap } from '../records/source-map'
@@ -22,8 +22,6 @@ import { resultHeader } from '../texts/tools'
 import { field, parsePath } from './input'
 
 export type ReadAccess = {
-  single?: boolean
-  reports?: ReadReports
   role: ShiftRole
   host?: ContextHost
   checkRead?: (path: string) => Promise<void>
@@ -116,19 +114,14 @@ type ReadBlock = {
   path: string
   text: string
   prefix?: string
-  notice?: Awaited<ReturnType<typeof readNotice>>
+  passage?: Passage
   heading?: string
   label?: string
 }
 
-async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAccess) {
+async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAccess, name: string, path: string, batch?: ReadBatch) {
   const worker = call.role === 'worker' || !!call.subagent
-  const name = field(raw, 'name')
-  const path = recordPath(name)
-  const knowledge = name !== 'decisions' && name !== 'glossary' && knowledgePath(path)
-  if (worker && (name === 'board' || name === 'letter' || !(await workerAccess(p)(path, knowledge))))
-    throw Error('Workers can read the shared map, decisions, glossary and knowledge only.')
-  if (call.checkRead) await call.checkRead(path)
+  const knowledge = knowledgePath(path)
   if (worker && name === 'decisions') {
     const text = await p.store.read(`${p.root}/${path}`)
     if (text === null) throw Error('Record missing.')
@@ -160,7 +153,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
   const current = key ? await p.working!.get(key) : undefined
   const revision = editable ? current?.revision : undefined
   const text = current?.text ?? (await p.store.read(`${p.root}/${path}`))
-  if (knowledge) await observeAddressSource(p, path, text)
+  if (knowledge) await observeAddressSource(p, path, text, undefined, undefined, batch?.addresses)
   if (text === null) {
     if (!editable) throw Error('Record missing.')
     if (key && !p.working?.session) return { path, text: 'Record missing. A session identity is required to edit records.' }
@@ -174,57 +167,86 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
     const cases = await activeCases(p, call.checkRead)
     return { path, prefix, text: cases ? selection.body + '\n\n---\n\n' + cases : selection.body }
   }
-  const notice =
-    !raw.numbered && (knowledge || name === 'glossary')
-      ? await readNotice(p, path, text, selection.ranges, worker, call.reports, call.single)
-      : undefined
-  return { path, prefix, notice, text: selection.body }
+  const passage = !raw.numbered && (knowledge || name === 'glossary') ? { path, text, range: selection.ranges } : undefined
+  return { path, prefix, passage, text: selection.body }
 }
 
-async function readOne(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
+type PreparedRead = { source?: string; read(batch?: ReadBatch): Promise<ReadBlock> }
+
+async function prepareRead(project: Project, call: ReadAccess, raw: Record<string, unknown>): Promise<PreparedRead> {
   if (raw.id !== undefined) throw Error('Use ids for short addresses, or id inside reads.')
   if (raw.numbered !== undefined && typeof raw.numbered !== 'boolean') throw Error('Use a boolean for numbered.')
   if (raw.name !== undefined) {
     if (raw.path !== undefined) throw Error('Use name or path, not both.')
-    const result = await readNamed(project, raw, call)
-    const heading = typeof raw.section === 'string' ? raw.section : undefined
-    return { ...result, ...(heading ? { heading } : {}) }
+    const name = field(raw, 'name')
+    const path = recordPath(name)
+    const knowledge = knowledgePath(path)
+    if (
+      (call.role === 'worker' || call.subagent) &&
+      (name === 'board' || name === 'letter' || !(await workerAccess(project)(path, knowledge)))
+    )
+      throw Error('Workers can read the shared map, decisions, glossary and knowledge only.')
+    await call.checkRead?.(path)
+    return {
+      source: knowledge ? path : undefined,
+      async read(batch) {
+        const result = await readNamed(project, raw, call, name, path, batch)
+        const heading = typeof raw.section === 'string' ? raw.section : undefined
+        return { ...result, ...(heading ? { heading } : {}) }
+      },
+    }
   }
   if (raw.sections !== undefined) throw Error('Use sections with a named record.')
   const path = parsePath(raw, 'path')
   if (!path) throw Error('Provide a Shift name or a document path from the map.')
   if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
 
-  let result: string
-  let notice: ReadBlock['notice']
   const requested = path.replace(/^\.\//, '')
   const extra = project.settings.files.always.includes(requested)
   const resolved = extra ? requested : readingPath(path)
   const label = recordLabel(resolved)
   if (label !== resolved && resolved.startsWith('.shift/')) throw Error(`Use shift_read(name="${label}") for this record.`)
-  if (call.checkRead) await call.checkRead(resolved)
+  await call.checkRead?.(resolved)
+  return {
+    source: !raw.numbered && !extra ? resolved : undefined,
+    read: batch => readFile(project, call, raw, path, resolved, extra, batch),
+  }
+}
+
+async function readFile(
+  project: Project,
+  call: ReadAccess,
+  raw: Record<string, unknown>,
+  path: string,
+  resolved: string,
+  extra: boolean,
+  batch?: ReadBatch,
+) {
+  const section = typeof raw.section === 'string' ? raw.section : undefined
+  let result: string
+  let passage: Passage | undefined
   if (raw.numbered === true && !call.subagent && call.role === 'main' && extra) {
     const source = await mappedSource(project, path, 'main')
-    result = numberedText(source.text, raw.section, source.shadow)
+    result = numberedText(source.text, section, source.shadow)
   } else if (raw.numbered === true) {
     const shadow = !!project.settings.docs.sources.length && !resolved.startsWith('.shift/')
     const editable =
       !call.subagent && (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !knowledgePath(path)))
     if (!editable) {
       const source = await mappedSource(project, path, 'worker')
-      result = numberedText(source.text, raw.section, source.shadow, source.hints)
+      result = numberedText(source.text, section, source.shadow, source.hints)
     } else {
-      const saved = await documentVersion(project, path, undefined, shadow && !!raw.section)
-      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow && shadowMode(path), saved.hints)}`
+      const saved = await documentVersion(project, path, undefined, shadow && !!section)
+      result = `${saved.revision}\n${numberedText(saved.text, section, shadow && shadowMode(path), saved.hints)}`
     }
   } else {
-    const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker')
-    const range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
+    const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker', { batch })
+    const range = section === undefined ? undefined : sectionRange(source.text, section, source.shadow, source.hints)
     const body = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
-    notice = await readNotice(project, resolved, source.text, range, call.role !== 'main' || !!call.subagent, call.reports)
+    passage = { path: resolved, text: source.text, range }
     result = body
   }
-  return { path: resolved, notice, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
+  return { path: resolved, passage, text: result, ...(section === undefined ? {} : { heading: section }) }
 }
 
 async function readAddresses(project: Project, ids: string[], partial: boolean, call: ReadAccess) {
@@ -233,15 +255,14 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
   const rows = await addressedReads(project, targets, { role, partial, checkRead: call.checkRead })
   const blocks = new Map<string, ReadBlock>()
   for (const { id, label, fullText, range, ...block } of rows) {
-    const notice = await readNotice(project, block.path, fullText, range, role === 'worker', call.reports)
-    blocks.set(id, { label, ...block, notice })
+    blocks.set(id, { label, ...block, passage: { path: block.path, text: fullText, range } })
   }
   return blocks
 }
 
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
+  project = readScope(project)
   if (raw.sources !== undefined || raw.query !== undefined) return readSourceMap(project, raw, call.checkRead)
-  call = { ...call, reports: new Map() }
   if (raw.link !== undefined) throw Error('Unknown read selector.')
   if (raw.annotation === 'graph') {
     if (Object.keys(raw).some(k => raw[k] !== undefined && !['annotation', 'path', 'name', 'source'].includes(k)))
@@ -307,7 +328,6 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
       throw Error('Use full or missing only with name="map" alone.')
   }
   const batch = readBatch(raw)
-  call.single = !batch
   const ids = batch?.flatMap(row => (typeof row.id === 'string' ? [row.id] : [])) ?? []
   const partial = raw.partial === true
   const addressed = ids.length
@@ -316,28 +336,49 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
         return new Map<string, ReadBlock>()
       })
     : new Map<string, ReadBlock>()
-  const rows: (ReadBlock | string)[] = []
+  const prepared: (PreparedRead | ReadBlock | string)[] = []
   for (const row of batch ?? [raw]) {
     try {
       if (typeof row.id === 'string' && batch) {
         const block = addressed.get(row.id)
         if (!block) throw Error(unavailableID)
-        rows.push(block)
-      } else rows.push(await readOne(project, batch ? { ...call, updateMap: undefined } : call, row))
+        prepared.push(block)
+      } else prepared.push(await prepareRead(project, batch ? { ...call, updateMap: undefined } : call, row))
     } catch (error) {
       if (!partial) throw error
-      rows.push(String(error))
+      prepared.push(String(error))
     }
   }
-  const notices = renderSources(rows.map(row => (typeof row === 'string' ? undefined : row.notice?.sources)))
+  const paths = prepared.flatMap(row => (typeof row !== 'string' && 'source' in row && row.source ? [row.source] : []))
+  const sources = paths.length > 1 ? await readSources(project, paths) : undefined
+  const rows: (ReadBlock | string)[] = []
+  try {
+    for (const row of prepared) {
+      try {
+        rows.push(typeof row !== 'string' && 'read' in row ? await row.read(sources) : row)
+      } catch (error) {
+        if (!partial) throw error
+        rows.push(String(error))
+      }
+    }
+  } finally {
+    if (sources) await observeAddresses(project, sources.addresses)
+  }
+  const checks = await readNotices(
+    project,
+    rows.map(row => (typeof row === 'string' ? undefined : row.passage)),
+    !batch && raw.name !== undefined,
+  )
+  const notices = renderSources(checks.map(check => check?.sources))
   const results = []
   for (const [i, row] of rows.entries()) {
     if (typeof row === 'string') {
       results.push(rows.length > 1 ? `${resultHeader('ERROR', i, rows.length)}\n${row}` : `ERROR [1] ${row}`)
       continue
     }
-    const { label, prefix = '', notice, ...block } = row
-    block.text = prefix + (notice ? notice.marks + notices[i] + notice.advice : '') + block.text + (notice?.route ?? '')
+    const { label, prefix = '', passage: _passage, ...block } = row
+    const notice = checks[i]
+    block.text = prefix + (notice ? notice.marks + notices[i] : '') + block.text + (notice?.route ?? '')
     if (call.host)
       await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
         kind: 'read',

@@ -1,6 +1,6 @@
 import { activeCases } from '../context/tasks'
 import { docsReport } from '../documents/upkeep'
-import { ABOUT_MAX, HOLD, LETTER, LETTER_SECTIONS, NAMES } from '../layout'
+import { ABOUT_MAX, BOARD, HOLD, LETTER, LETTER_SECTIONS, NAMES } from '../layout'
 import { formatK, frontmatter, openingParagraph, sections } from '../markdown'
 import { basename, resolvePath } from '../paths'
 import {
@@ -139,7 +139,7 @@ export async function resumeShift(
 // Prepare the current records, previous shifts and document notes for recovery.
 export async function handBack(project: Project, dir: string, actor?: string, preview = true): Promise<HandedBack> {
   return {
-    work: await readRecords(project),
+    board: await project.store.read(resolvePath(project.root, BOARD)),
     activeCases: await activeCases(project),
     knowledge: project.settings.knowledge,
     recent: await recentShifts(project, dir, project.deliveryKey ?? actor, preview),
@@ -222,7 +222,7 @@ export async function settleShift(project: Project, letGo: LetGo): Promise<Settl
   const handed = await handBack(project, shift.dir, shift.sessionId)
   const name = basename(shift.dir)
 
-  const files = deliveredFiles(handed.work)
+  const files = deliveredFiles(handed.board)
   const resume = shift.after === 'continue'
   const render = resume ? continuePrompt : waitContext
   const note = { context: render(shift.letter, handed), dir: shift.dir, files }

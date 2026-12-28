@@ -72,12 +72,32 @@ export function excludedDoc(settings: Settings, path: string, directory = false)
   )
 }
 
+// Share filesystem lookups only within one read. Every fresh request gets
+// fresh targets, even if the caller reuses a project for several operations.
+// The role, exclusions and active skill catalog are checked separately.
+export function readScope(project: Project): Project {
+  const resolve = project.store.realPath
+  if (!resolve) return project
+  const paths = new Map<string, Promise<string | null>>()
+  const realPath = (path: string) => {
+    const result = paths.get(path) ?? resolve(path)
+    paths.set(path, result)
+    return result
+  }
+  return {
+    ...project,
+    get skills() {
+      return project.skills
+    },
+    store: { ...project.store, realPath },
+  }
+}
+
 // A mapped directory can overlap private files. Check both the configured
 // name and, where available, the target of a filesystem alias.
 export function projectFileAccess({ settings, store, root }: Project) {
   const { files, docs } = settings
   const resolved = store.realPath
-  const physicalRoot = resolved?.(root)
   // A private setting can itself point through a link to a mapped file.
   // Resolve both sides once per observation, keeping the configured shared name usable.
   const privatePaths = new Set([
@@ -85,16 +105,18 @@ export function projectFileAccess({ settings, store, root }: Project) {
     ...files.always,
     ...(docs.sources.length ? docs.exclude.filter(rule => !rule.includes('*')) : []),
   ])
-  const targets = resolved && Promise.all([...privatePaths].map(async path => ({ path: path, target: await resolved(`${root}/${path}`) })))
+  let targets: Promise<{ path: string; target: string | null }[]> | undefined
+  let physicalRoot: Promise<string | null> | undefined
   return async (path: string, mode: 'shadow' | 'mapped' | 'source') => {
     if (!resolved) return true
-    const base = await physicalRoot
     const target = await resolved(`${root}/${path}`)
     if (!target) return true // Logical records can live entirely in the archive.
-    if ((await targets)?.some(entry => entry.target === target && entry.path !== path)) return false
+    targets ??= Promise.all([...privatePaths].map(async path => ({ path, target: await resolved(`${root}/${path}`) })))
+    if ((await targets).some(entry => entry.target === target && entry.path !== path)) return false
     // The archive never follows source links. Keep their original name
     // available for an unavailable result unless a private alias hides it.
     if (mode === 'source') return true
+    const base = await (physicalRoot ??= resolved(root))
     if (!base || !target.startsWith(`${base}/`)) return false
     const actual = target.slice(base.length + 1)
     if (actual !== path && (mode === 'shadow' || excludedDoc(settings, actual))) return false
@@ -143,11 +165,6 @@ export function trimDir(dir: string): string {
 
 export function isFile(entry: string): boolean {
   return entry.endsWith('.md')
-}
-
-// An entry as the mod names it to the agent: a folder with its slash, a document as it is.
-export function entryName(entry: string): string {
-  return isFile(entry) ? `\`${entry}\`` : `\`${entry}/\``
 }
 
 export function mainKnowledge(project: Project, path: string) {

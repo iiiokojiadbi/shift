@@ -27,7 +27,7 @@ test.each(['cancel', 'admit'])('worker source receipts stay independent when a r
   const offer = {
     messageID: 'first',
     notice: 'A needs review',
-    reservedUntil: Date.now() + 1000,
+    reservation: { expires: Date.now() + 1000 },
     patch: workerPatch(state, watch, offered),
   }
   state.offers = [offer]
@@ -75,7 +75,7 @@ test.each(['cancel', 'admit'])('worker keeps the remaining lost route when a res
   const offer = {
     messageID: 'first',
     notice: queued.notice,
-    reservedUntil: Date.now() + 1000,
+    reservation: { expires: Date.now() + 1000 },
     patch: workerPatch(state, watch, queued.watch),
   }
   state.offers = [offer]
@@ -647,19 +647,25 @@ async function compactQueuedDocuments(root: string, sessionID: string, serverArg
   let host = await open()
   try {
     await host.context(sessionID)
-    for (const cancel of [false, true]) {
-      const messageID = cancel ? 'cancel' : 'accept'
+    for (const messageID of ['accept', 'cancel', 'offline', 'late']) {
+      const cancel = messageID !== 'accept'
       const filePath = `docs/compact-${messageID}.md`
       await writeFixture(join(root, filePath), '# New')
       const prompt = { text: 'go' }
       await host.send('prompt', { sessionID, messageID, prompt })
       expect(prompt.text).toContain('New: ' + filePath)
       await host.enqueue(sessionID, messageID, prompt.text)
-      await host.notify('session.compaction.ended', sessionID)
+      const early = messageID === 'late' || messageID === 'offline'
+      if (!early) await host.notify('session.compaction.ended', sessionID)
       await host.close()
       host = await open()
-      if (cancel) await host.notify('session.inbox.cancelled', sessionID, { inboxID: messageID })
-      else history.set(sessionID, [ownerMessage(messageID, prompt.text)])
+      if (early) {
+        onTestFinished(() => setSystemTime())
+        setSystemTime(Date.now() + 60_000)
+        await host.notify('session.compaction.ended', sessionID)
+      }
+      if (!cancel) history.set(sessionID, [ownerMessage(messageID, prompt.text)])
+      else if (messageID !== 'offline') await host.notify('session.inbox.cancelled', sessionID, { inboxID: messageID })
       await host.context(sessionID)
       const retry = await host.prompt(sessionID)
       expect(retry.includes('New: ' + filePath)).toBe(cancel)
@@ -690,9 +696,10 @@ async function compactQueuedDocuments(root: string, sessionID: string, serverArg
     await host.send('prompt', { sessionID, messageID: 'review', prompt })
     expect(prompt.text).toContain('needs review')
     await host.enqueue(sessionID, 'review', prompt.text)
-    await host.notify('session.compaction.ended', sessionID)
     await host.close()
     host = await open()
+    setSystemTime(Date.now() + 60_000)
+    await host.notify('session.compaction.ended', sessionID)
     await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'review' })
     await host.context(sessionID)
     const retry = await host.prompt(sessionID)
@@ -708,7 +715,7 @@ async function compactQueuedDocuments(root: string, sessionID: string, serverArg
   }
 }
 
-test.each(['accept', 'cancel'])('a queued document reminder survives reload before admission: %s', async outcome => {
+test.each(['accept', 'cancel', 'missed cancellation'])('a queued document reminder survives reload before admission: %s', async outcome => {
   const root = await scratch('queued-reload')
   await mkdir(join(root, 'docs'))
   const history = new Map<string, OwnerMessage[]>()
@@ -723,14 +730,17 @@ test.each(['accept', 'cancel'])('a queued document reminder survives reload befo
     await host.send('prompt', { sessionID, messageID: 'one', prompt })
     expect(prompt.text).toContain('New: docs/new.md')
     await host.enqueue(sessionID, 'one', prompt.text)
+    onTestFinished(() => setSystemTime())
+    setSystemTime(Date.now() + 60_000)
+    expect(await host.prompt(sessionID)).not.toContain('New: docs/new.md')
     await host.close()
     host = await setup(root, storage, 0, { history })
     if (outcome === 'cancel') await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'one' })
-    else history.set(sessionID, [ownerMessage('one', prompt.text)])
+    else if (outcome === 'accept') history.set(sessionID, [ownerMessage('one', prompt.text)])
     await host.context(sessionID)
     const next = await host.prompt(sessionID)
-    expect(next.includes('New: docs/new.md')).toBe(outcome === 'cancel')
-    expect(next.includes('not necessarily this conversation')).toBe(outcome === 'cancel')
+    expect(next.includes('New: docs/new.md')).toBe(outcome !== 'accept')
+    expect(next.includes('not necessarily this conversation')).toBe(outcome !== 'accept')
     expect(await host.prompt(sessionID)).not.toContain('New: docs/new.md')
   } finally {
     await host.close()
@@ -1433,7 +1443,7 @@ test.each(['event', 'history', 'restart', 'receipt retry', 'restart after enqueu
       native.query(root, { action: 'finish', id, state: 'complete', about, limit: 30, session: sessionID, wait: true })
       return id
     }
-    const waiting = () => native.query(root, { action: 'waiting', session: sessionID })
+    const waiting = () => native.query<{ id: string }>(root, { action: 'waiting', session: sessionID }).id
     const submit = async (messageID: string, text: string) => {
       const input = { text, files: [{ uri: 'file:///current.png' }], skills: [{ id: 'skill' }], agents: [{ id: 'agent' }] }
       await server.send('prompt', { sessionID, messageID, prompt: input })
@@ -2050,56 +2060,73 @@ test('a main reminder can enter history without its neighboring record notice', 
   expect(result).toContain('`decisions` changed')
   expect(await h.tool()).not.toContain('`decisions` changed')
 })
-test('a worker retries cancelled annotation notices and remembers accepted losses and returns', async () => {
-  const root = await scratch('worker-link')
-  const history = new Map<string, OwnerMessage[]>()
-  const host = await setup(root, new Map(), 0, { parentOf: id => (id === 'child' ? 'main' : null), history })
-  try {
-    await host.tools.get('shift_start')!.execute({}, { sessionID: 'main' })
-    const document = 'docs/guide.md'
-    await mkdir(join(root, 'docs'), { recursive: true })
-    await writeFixture(join(root, document), '# Guide')
-    const fields = {
-      id: 'new',
-      places: [{ path: document }],
-      detach: [],
-      replacement: EDIT_NOTE,
-      settings: await readFile(join(root, '.shift/settings.toml'), 'utf8'),
+test.each(['cancel', 'missed cancellation', 'promoted'])(
+  'a worker retries lost notices and remembers accepted changes: %s',
+  async outcome => {
+    const root = await scratch('worker-link')
+    const history = new Map<string, OwnerMessage[]>()
+    const storage = new Map<string, unknown>()
+    const open = () => setup(root, storage, 0, { parentOf: id => (id === 'child' ? 'main' : null), history })
+    let host = await open()
+    try {
+      await host.tools.get('shift_start')!.execute({}, { sessionID: 'main' })
+      const document = 'docs/guide.md'
+      await mkdir(join(root, 'docs'), { recursive: true })
+      await writeFixture(join(root, document), '# Guide')
+      const fields = {
+        id: 'new',
+        places: [{ path: document }],
+        detach: [],
+        replacement: EDIT_NOTE,
+        settings: await readFile(join(root, '.shift/settings.toml'), 'utf8'),
+      }
+      const { revision } = native.query<{ revision: string }>(root, { ...fields, action: 'annotation-preview' })
+      const { id } = native.query<{ id: string }>(root, { ...fields, action: 'annotation-save', revision })
+      await host.context('child')
+      const run = async (messageID: string) => {
+        const prompt = { text: 'go' }
+        await host.send('prompt', { sessionID: 'child', messageID, prompt })
+        return prompt.text
+      }
+      await rm(join(root, document))
+      const duringAdmission = async () => {
+        const call = { sessionID: 'child', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
+        await host.send('execute.after', call)
+        expect(JSON.stringify(call.result)).not.toContain('sources need review')
+      }
+      const first = await run('one')
+      expect(first).toContain(id + ' — sources need review')
+      await host.enqueue('child', 'one', first)
+      onTestFinished(() => setSystemTime())
+      setSystemTime(Date.now() + 60_000)
+      await duringAdmission()
+      if (outcome === 'cancel') await host.notify('session.inbox.cancelled', 'child', { inboxID: 'one' })
+      else {
+        await host.close()
+        if (outcome === 'promoted') history.set('child', [ownerMessage('one', first)])
+        host = await open()
+        await host.context('child')
+        if (outcome === 'promoted') {
+          expect(await run('two')).toBe('go')
+          return
+        }
+      }
+      const retry = await run('two')
+      expect(retry).toContain(id + ' — sources need review')
+      await host.enqueue('child', 'two', retry)
+      await duringAdmission()
+      history.set('child', [ownerMessage('two', retry)])
+      expect(await run('three')).toBe('go')
+      await writeFixture(join(root, document), '# Guide')
+      const restored = await run('four')
+      expect(restored).toContain('sources match again')
+      history.set('child', [ownerMessage('four', restored)])
+      expect(await run('five')).toBe('go')
+    } finally {
+      await host.close()
     }
-    const { revision } = native.query<{ revision: string }>(root, { ...fields, action: 'annotation-preview' })
-    const { id } = native.query<{ id: string }>(root, { ...fields, action: 'annotation-save', revision })
-    await host.context('child')
-    const run = async (messageID: string) => {
-      const prompt = { text: 'go' }
-      await host.send('prompt', { sessionID: 'child', messageID, prompt })
-      return prompt.text
-    }
-    await rm(join(root, document))
-    const duringAdmission = async () => {
-      const call = { sessionID: 'child', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
-      await host.send('execute.after', call)
-      expect(JSON.stringify(call.result)).not.toContain('sources need review')
-    }
-    const first = await run('one')
-    expect(first).toContain(id + ' — sources need review')
-    await host.enqueue('child', 'one', first)
-    await duringAdmission()
-    await host.notify('session.inbox.cancelled', 'child', { inboxID: 'one' })
-    const retry = await run('two')
-    expect(retry).toContain(id + ' — sources need review')
-    await host.enqueue('child', 'two', retry)
-    await duringAdmission()
-    history.set('child', [ownerMessage('two', retry)])
-    expect(await run('three')).toBe('go')
-    await writeFixture(join(root, document), '# Guide')
-    const restored = await run('four')
-    expect(restored).toContain('sources match again')
-    history.set('child', [ownerMessage('four', restored)])
-    expect(await run('five')).toBe('go')
-  } finally {
-    await host.close()
-  }
-})
+  },
+)
 
 test('a cancelled worker prompt leaves the notice for a retry or the active tool', async () => {
   const root = await scratch('worker-admit')

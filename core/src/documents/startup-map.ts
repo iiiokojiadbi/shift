@@ -46,14 +46,20 @@ ${paths.length} document paths did not fit. ${action}`
   return [list(paths.map(path => '- `' + path + '`')), list([...folders].map(([path, n]) => `- ${path}/ — ${n} documents`)), prompt]
 }
 
-// The workspace annotates generated links with their identities before
-// projecting them. An authored summary can repeat the same visible text.
-export function visibleMapText(text: string, tag: string, visit: (id: number) => void) {
-  return text.replace(/^( +[↳←] )(↳+)(\d+):/gm, (match, prefix, stamp, id) => {
-    if (stamp !== tag) return match
-    visit(Number(id))
-    return prefix
-  })
+// Each token covers at least one UTF-8 byte. A bound can accept the
+// complete list, but must never decide which descriptions or pins to drop.
+export function utf8Bytes(text: string) {
+  let bytes = 0
+  for (const char of text) {
+    const code = char.codePointAt(0)!
+    bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4
+  }
+  return bytes
+}
+
+export function fittingList(budget: MapBudget): StartupMap | undefined {
+  const plan = fitDocuments({ ...budget, limit: Infinity }, utf8Bytes)
+  if (plan.tokens <= budget.limit) return { ...plan, estimated: true }
 }
 
 // The startup list answers which file to open. Keep headings in the full

@@ -4,7 +4,7 @@ import { archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { readKnowledge } from '../project/store'
-import { annotationRows, annotationSelection, globalRows, placeReader } from './annotation-reader'
+import { annotationRows, annotationSelection, placeReader, summaries } from './annotation-reader'
 import { knowledgeFile, recordLabel } from './names'
 import { annotationCaption, expansion, overlaps, relatedText } from './places'
 import { agentRevision, storedRevision } from './revisions'
@@ -49,15 +49,9 @@ function placeLabel(p: Project, path: string) {
 }
 
 async function article(p: Project, id: string) {
-  const read = id.startsWith('G#') ? globalRows : annotationRows
-  const rows = await read(p, { projection: 'full', filter: { annotation: id } })
+  const rows = await annotationRows(p, { projection: 'full', filter: { annotation: id } })
   if (rows.length !== 1 || rows[0]?.id !== id) throw Error(unavailable)
   return rows[0]!
-}
-
-async function summaries(p: Project, path?: string, match?: string) {
-  const query = { projection: 'summary', match, filter: path ? { path } : undefined } as const
-  return [...(await annotationRows(p, query)), ...(await globalRows(p, query))]
 }
 
 function place(p: Project, raw: unknown): Place {
@@ -99,9 +93,12 @@ function label(p: Project, row: DisplayPlace) {
     path + (location ? ' → ' + location : '') + (row.currentLines ? ' L' + row.currentLines : row.lines ? ' (was L' + row.lines + ')' : '')
   )
 }
-export async function annotationNotice(p: Project, path: string, range?: import('./sources').ReadRange | import('./sources').ReadRange[]) {
+export function annotationNotice(
+  rows: AnnotationSummary[] | null,
+  path: string,
+  range?: import('./sources').ReadRange | import('./sources').ReadRange[],
+) {
   const selected = range ? (Array.isArray(range) ? range : [range]) : []
-  const rows = await summaries(p, path).catch(() => null)
   if (!rows) return '[Annotation check unavailable.]\n\n'
   const ids = rows
     .filter(row =>
@@ -362,7 +359,7 @@ export async function annotationMap(p: Project) {
         .map(item => ({ id: '#' + item.name.slice(0, -3), text: item.text, revision: '', places: [] }))
   const locations = new Map(rows.map(row => [row.id, row.places.map(place => place.path)]))
   const marks = rows
-    .sort((a, b) => Number(b.places.some(pending)) - Number(a.places.some(pending)) || Number(a.id.slice(1)) - Number(b.id.slice(1)))
+    .sort((a, b) => Number(b.places.some(pending)) - Number(a.places.some(pending)) || compareNotes(a.id, b.id))
     .map(row => annotationLine(p, row))
   return { marks, locations }
 }

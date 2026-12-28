@@ -49,7 +49,7 @@ export async function historyRuntime() {
     return id
   }
   function latest(root: string) {
-    const rows = query<Entry[]>(root, { action: 'list' })
+    const { entries: rows } = query<{ entries: Entry[] }>(root, { action: 'list' })
     const id = rows.at(-1)?.id
     return id ? query<Entry>(root, { action: 'read', id }) : undefined
   }

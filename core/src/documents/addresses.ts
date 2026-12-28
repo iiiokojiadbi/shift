@@ -225,10 +225,30 @@ export async function withAddresses<T>(
 
 // A path read can observe a deletion or an ambiguous heading before any
 // observer runs. Never allocate a code or turn path fallback into a failure.
-export async function observeAddressSource(project: Project, path: string, text: string | null, hints?: ShadowHints, stamp?: string) {
+export type AddressBatch = Map<string, AddressSource | null>
+export async function observeAddressSource(
+  project: Project,
+  path: string,
+  text: string | null,
+  hints?: ShadowHints,
+  stamp?: string,
+  batch?: AddressBatch,
+) {
   if (!hasAddresses(project)) return
+  if (batch?.has(path)) return
   const source = text === null ? null : { ...addressSource(path, text, hints), stamp }
-  await withAddresses(project, new Map([[path, source]]), () => {}).catch(() => {})
+  if (batch) batch.set(path, source)
+  else await observeAddresses(project, new Map([[path, source]]))
+}
+
+export async function observeAddresses(project: Project, sources: AddressBatch) {
+  if (!sources.size) return
+  try {
+    await withAddresses(project, sources, () => {})
+  } catch (error) {
+    if (error instanceof StaleAddressSource && sources.size > 1)
+      for (const entry of sources) await observeAddresses(project, new Map([entry]))
+  }
 }
 
 export function validAddress(id: unknown): id is string {

@@ -562,7 +562,7 @@ test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the origi
   await pi.on('agent_settled', { aborted: false })
   expect(pi.sent).toHaveLength(after === 'continue' ? 1 : 0)
   const anchor = pi.saved.find(entry => (entry as { customType?: string }).customType === 'shift:delivery') as { data: string }
-  const getWait = () => native.query(root, { action: 'waiting', session: JSON.stringify(['s1', anchor.data]) })
+  const getWait = () => native.query<{ id: string }>(root, { action: 'waiting', session: JSON.stringify(['s1', anchor.data]) }).id
   expect(getWait()).toBe(id)
 
   // A process can die between settlement and the branch-local wait entry. The earlier shift anchor survives.
@@ -633,7 +633,7 @@ test('a queued shift command keeps its waiting letter until pi records the match
     files: { letter: 'KEEP THIS LETTER', board: 'Current work.' },
   })
   native.query(root, { action: 'finish', id, state: 'complete', about, limit: 30, session, wait: true })
-  const waiting = () => native.query(root, { action: 'waiting', session })
+  const waiting = () => native.query<{ id: string }>(root, { action: 'waiting', session }).id
   await writeFixture(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const { initial } = native.query<{ initial: string }>(root, { action: 'read', id })
   const snapshot = () => native.query<{ continuation: string } | null>(root, { action: 'context-start', shift: id, initial })
@@ -1052,7 +1052,7 @@ test('manual restore after expiry keeps queued text and images until their branc
   }
   const old = save('OLD BODY')
   save('CURRENT BODY')
-  const status = () => native.query<{ notice?: { id: string } }>(root, { action: 'waiting', key: 'delivery', session, id: old })
+  const status = () => native.query<{ notice?: { id: string } }>(root, { action: 'waiting', session, id: old })
   const image = { type: 'image', data: 'AA==', mimeType: 'image/png' }
   const entries: unknown[] = [
     ...branch(200_000),
@@ -1095,7 +1095,8 @@ test('a queued warning with held input never acknowledges a letter that was not 
   const original = nodeStore.archive
   let fail = true
   nodeStore.archive = async (path, input) => {
-    if (fail && JSON.parse(input).key === 'delivery') {
+    const request = JSON.parse(input)
+    if (fail && request.action === 'waiting' && !request.key) {
       fail = false
       throw Error('transient')
     }
@@ -1111,8 +1112,8 @@ test('a queued warning with held input never acknowledges a letter that was not 
   expect(content).not.toContain('RETRY LETTER')
   pi.saved.push({ type: 'custom_message', customType: 'shift', content })
   await pi.on('agent_settled', { aborted: false })
-  const id = native.latest(root)?.id
-  expect(native.query(root, { action: 'waiting', session: JSON.stringify(['s1', id]) })).toBe(id)
+  const id = native.latest(root)!.id
+  expect(native.query<{ id: string }>(root, { action: 'waiting', session: JSON.stringify(['s1', id]) }).id).toBe(id)
   await pi.on('input', { text: 'Retry', source: 'interactive' })
   const retry = await pi.on('before_agent_start', { messageType: 'user', systemPromptOptions: { sections: {}, contextFiles: [] } })
   expect(JSON.stringify(retry)).toContain('RETRY LETTER')
@@ -1184,8 +1185,8 @@ test.each(['receipt', 'held', 'late error', 'command'])('pi restores branch evid
     expect(native.latest(root)?.state).toBe('unsettled')
     return
   }
-  const id = native.latest(root)?.id
-  const waiting = () => native.query(root, { action: 'waiting', session: JSON.stringify(['s1', id]) })
+  const id = native.latest(root)!.id
+  const waiting = () => native.query<{ id: string }>(root, { action: 'waiting', session: JSON.stringify(['s1', id]) }).id
   if (scenario === 'held') {
     const image = { type: 'image', mimeType: 'image/png', data: 'AA==' }
     expect(await pi.on('input', { text: 'Captured words', source: 'interactive', images: [image] })).toEqual({ action: 'handled' })

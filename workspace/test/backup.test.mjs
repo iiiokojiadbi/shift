@@ -197,7 +197,7 @@ test('native history restores an opted-in letter without making it a wait', asyn
   await restore(info(dir).repository, target)
   const saved = await call(target)({ action: 'read', id })
   assert.equal(saved.files.letter, letter)
-  assert.equal(await call(target)({ action: 'waiting', session }), '')
+  assert.equal((await call(target)({ action: 'waiting', session })).id, '')
   assert.equal(await call(target)({ action: 'letter-state', session }), 'unknown')
 })
 
@@ -212,7 +212,7 @@ test('saved shifts and private letters require individual opt-ins and restore ne
   const target = join(parent, 'recovered')
   await restore(repository, target)
   assert.equal((await call(target)({ action: 'read', id })).files['board'], board)
-  assert.equal(await call(target)({ action: 'waiting', session: 'one' }), '')
+  assert.equal((await call(target)({ action: 'waiting', session: 'one' })).id, '')
   const base = configuration(dir).base
   writeFileSync(join(base, 'scheduled'), '')
   await request(write('x'.repeat(8 * 1024 * 1024), 'r-0000000000000001'))

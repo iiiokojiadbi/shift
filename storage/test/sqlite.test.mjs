@@ -35,7 +35,7 @@ test('SQLite archives reopen in either layout with the same revisions and delive
     if (directory) mkdirSync(target)
     copyFileSync(dataPath(path), dataPath(target))
     assert.deepEqual(await archiveCall(target, read), records)
-    assert.equal(await archiveCall(target, { action: 'waiting', session: 'reader' }), id)
+    assert.equal((await archiveCall(target, { action: 'waiting', session: 'reader' })).id, id)
     const revision = records['board'].revision
     const next = await archiveCall(target, { action: 'working-write', changes: { board: { text: 'After', revision } } })
     assert.notEqual(next['board'].revision, revision)

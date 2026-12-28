@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { sessionFiles } from '../src/context/session'
-import { readSaved } from '../src/project/archive'
+import { deliveryStatus, readSaved, savedEntries } from '../src/project/archive'
 import { loadProject } from '../src/project/load'
 import { parseSettings } from '../src/project/settings'
 import type { Store } from '../src/project/store'
@@ -23,6 +23,14 @@ test('a mismatched archive runtime cannot silently drop link and source metadata
   await expect(project.working!.all()).rejects.toThrow('matching archive runtime')
   await expect(project.working!.index()).rejects.toThrow('matching archive runtime')
   await expect(project.working!.sources()).rejects.toThrow('matching archive runtime')
+})
+
+test('an incompatible history runtime cannot imply an empty history or an acknowledged delivery', async () => {
+  const store = memoryStore({ [`${R}/settings.toml`]: 'schema_version = 4', [`${R}/history.db`]: 'existing' })
+  store.archive = async (_root, input) => (JSON.parse(input).action === 'list' ? '[]' : '""')
+  const project = await loadProject(store, ROOT, 'reader')
+  await expect(savedEntries(project)).rejects.toThrow('matching archive runtime')
+  await expect(deliveryStatus(project)).rejects.toThrow('matching archive runtime')
 })
 
 test('the glossary: one article a word, Means present, an avoided word used nowhere', () => {

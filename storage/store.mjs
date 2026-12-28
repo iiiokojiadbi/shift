@@ -28,7 +28,7 @@ function table(db, name, transaction) {
       return value[1]
     },
     has(key) {
-      return key !== '' && db.get(physicalKey(key), { transaction }) !== undefined
+      return key !== '' && db.doesExist(physicalKey(key))
     },
     set(key, value) {
       const encoded = name === 'shifts' ? { ...value, files: Object.entries(value.files) } : value
@@ -37,9 +37,9 @@ function table(db, name, transaction) {
     delete(key) {
       if (key) db.removeSync(physicalKey(key))
     },
-    *entries(reverse = false) {
+    *entries(reverse = false, owner) {
       const bounds = reverse ? { start: range.end, end: range.start } : range
-      for (const { key, value } of db.getRange({ ...bounds, transaction, reverse })) {
+      for (const { key, value } of db.getRange({ ...bounds, transaction, reverse, owner })) {
         yield hashed ? value : [key.slice(prefix.length), decode(value)]
       }
     },
@@ -54,6 +54,7 @@ export function archiveStore(db, transaction) {
   const buckets = Object.fromEntries(bucketNames.map(name => [name, table(db, name, transaction)]))
   return {
     ...buckets,
+    recordRevision: name => db.recordRevision(`record:${name}`),
     addressFiles: () => db.getRange({ start: 'address-file:', end: 'address-file;', transaction }),
     shadowKeys: () => db.getKeys({ start: 'shadow:', end: 'shadow;', transaction }),
     dropAddress: number => db.removeSync('address-file:' + number),

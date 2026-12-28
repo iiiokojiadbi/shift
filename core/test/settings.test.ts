@@ -73,18 +73,11 @@ test('a shift snapshots the settings and is refused while they do not parse', as
 })
 
 test('the restored board defaults to local knowledge without asking for a choice', () => {
-  const work = {
-    board: BOARD,
-    decisions: null,
-    knowledge: [],
-    glossary: null,
-    map: null,
-  }
   expect(DEFAULT_SETTINGS.knowledge).toBe('local')
-  expect(renderWork(work, null)).toBe(renderWork(work, 'local'))
-  expect(renderWork(work, null)).not.toContain('ask')
-  expect(renderWork(work, 'project')).toContain('Knowledge placement: project.')
-  expect(renderWork(work, 'split')).toContain('decisions')
+  expect(renderWork(BOARD, null)).toBe(renderWork(BOARD, 'local'))
+  expect(renderWork(BOARD, null)).not.toContain('ask')
+  expect(renderWork(BOARD, 'project')).toContain('Knowledge placement: project.')
+  expect(renderWork(BOARD, 'split')).toContain('decisions')
 })
 test('decisions retain their name: in refusals, the doctrine, the guide and the summarizer', async () => {
   const seed = {

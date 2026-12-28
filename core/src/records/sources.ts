@@ -1,6 +1,6 @@
 // The private bindings are independent of map rendering and short addresses.
 // Only a selected, visible claim can trigger a source check.
-import { sourceAccess, workerAccess } from '../documents/access'
+import { readScope, sourceAccess, workerAccess } from '../documents/access'
 import { GLOSSARY, KNOWLEDGE } from '../layout'
 import { shadowBoundaries, shadowHeading, shadowMode, textFingerprint } from '../markdown'
 import { isInside, normalize } from '../paths'
@@ -51,11 +51,7 @@ export async function sourceIndex(p: Project): Promise<SourceEntry[]> {
   return archiveCall(p, { action: 'source-index' })
 }
 
-export async function hasSourceProof(p: Project, path: string) {
-  return (await sourceIndex(p)).some(entry => entry.path === path && !entry.section)
-}
-
-function navigationOwner(p: Project, path: string, section?: string) {
+function navigationOwner(path: string, section?: string) {
   return !path.startsWith('case:') && path !== GLOSSARY && (!!section || path.startsWith(KNOWLEDGE + '/'))
 }
 
@@ -63,12 +59,13 @@ export async function sourceReports(
   p: Project,
   path?: string | ReadonlySet<string>,
   cli = false,
-  expectedText?: string,
+  expectedText?: string | ReadonlyMap<string, string>,
   selection?:
     | { point?: string }
     | { claimSection: string; open?: number }
     | { review: true; source?: string; checkRead?: (path: string) => Promise<void> },
 ): Promise<SourceReport[]> {
+  p = readScope(p)
   const review = selection && 'review' in selection ? selection : undefined
   const navigation = selection && !('claimSection' in selection) && !('review' in selection) ? selection : undefined
   const entries = await sourceIndex(p)
@@ -77,11 +74,12 @@ export async function sourceReports(
   const allowed = sourceAccess(p)
   const paths = typeof path === 'string' ? new Set([path]) : path
   const selected = []
+  const expected = new Map<string, string>()
   const checked = new Set<string>()
   for (const entry of entries) {
     if (review?.source && !entry.sources.some(s => s.path === review.source)) continue
     if (selection && 'claimSection' in selection && (entry.path !== path || (entry.section ?? '') !== selection.claimSection)) continue
-    if (navigation && (!navigationOwner(p, entry.path, entry.section) || !entry.sources.some(s => s.focus))) continue
+    if (navigation && (!navigationOwner(entry.path, entry.section) || !entry.sources.some(s => s.focus))) continue
     if (paths?.size && !paths.has(entry.path) && !(cli && entry.sources.some(s => paths.has(s.path)))) continue
     if (entry.path.startsWith('case:') ? !cli || !!navigation : !(await visible(entry.path))) continue
     if (!(await allowed(entry.sources))) continue
@@ -92,13 +90,15 @@ export async function sourceReports(
         checked.add(file)
       }
     }
+    const text = typeof expectedText === 'string' ? expectedText : expectedText?.get(entry.path)
+    if (text !== undefined) expected.set(entry.path, text)
     selected.push({ id: entry.id, revision: entry.revision, internal: await recordKey(p, entry.path) })
   }
   return selected.length
     ? archiveCall(p, {
         action: 'source-report',
         selected,
-        expectedText,
+        expected: [...expected],
         point: navigation?.point,
         open: selection && 'open' in selection ? selection.open : undefined,
         settings: p.settingsText,
@@ -131,20 +131,22 @@ export async function existingBinding(p: Project, path: string, section = '', ex
 export async function saveSources(p: Project, binding: Binding, revision?: string, change?: { recheck: true } | { label: number }) {
   if (!p.store.nativeRecords || p.problem || !p.settings.enabled) throw Error('Select a configured Shift project.')
   const { path, section, sources } = binding
+  const visible = claimAccess(p)
+  const allowed = sourceAccess(p)
   if (
     Object.keys(binding).some(k => !['path', 'section', 'reason', 'sources'].includes(k)) ||
     !Array.isArray(sources) ||
-    !(await sourceAccess(p)(sources)) ||
-    (!/^case:[A-Z][A-Z0-9]*-[1-9]\d*$/.test(path) && !(await claimAccess(p)(path)))
+    !(await allowed(sources)) ||
+    (!/^case:[A-Z][A-Z0-9]*-[1-9]\d*$/.test(path) && !(await visible(path)))
   )
     throw Error('Choose a visible record and project sources.')
   const entries = await sourceIndex(p)
-  if (path.startsWith(KNOWLEDGE + '/') && !(await recordKey(p, path))) throw Error('Choose a visible annotation.')
-  const previous = entries.find(item => item.path === path && (item.section ?? '') === (section ?? ''))
-  if (previous && !(await sourceAccess(p)(previous.sources))) throw Error('Choose a visible record and project sources.')
-  if (sources.some(s => s.focus) && !navigationOwner(p, path, section))
-    throw Error('Choose an annotation or document section for code navigation.')
   const internal = await recordKey(p, path)
+  if (path.startsWith(KNOWLEDGE + '/') && !internal) throw Error('Choose a visible annotation.')
+  const previous = entries.find(item => item.path === path && (item.section ?? '') === (section ?? ''))
+  if (previous && !(await allowed(previous.sources))) throw Error('Choose a visible record and project sources.')
+  if (sources.some(s => s.focus) && !navigationOwner(path, section))
+    throw Error('Choose an annotation or document section for code navigation.')
   if (revision !== undefined) {
     if (!/^s-[0-9a-f]{64}$/.test(revision)) throw Error('Use the revision from a source preview.')
     const kept = await keepRecordsOut(p)
@@ -159,12 +161,10 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
     origin: p.actor ? 'Main' : 'CLI',
     ownerRevision: internal ? (await p.working?.headers())?.[internal]?.revision : undefined,
     settings: p.settingsText,
-    internal: await recordKey(p, path),
+    internal,
   })
   if (revision === undefined && !result.navigationOnly && sources.length > Math.max(5, previous?.sources.length ?? 0)) {
     const added = sources.filter(s => !previous?.sources.some(old => samePlace(old, s)))
-    const visible = claimAccess(p)
-    const allowed = sourceAccess(p)
     let count = 0
     for (const entry of entries) {
       if (entry.id === previous?.id || !added.some(s => entry.sources.some(t => overlaps(s, t)))) continue
@@ -179,11 +179,7 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
   return result
 }
 
-export function sourceLabel(row: SourceReport) {
-  return row.path + (row.section ? ' → ' + row.section : '')
-}
-
-function agentSourceLabel(p: Project, row: SourceReport) {
+function agentSourceLabel(row: SourceReport) {
   return recordLabel(row.path) + (row.section ? ' → ' + row.section : '')
 }
 
@@ -259,7 +255,7 @@ export type SourceNotice = {
 
 // Warnings apply to overlapping passages, including a parent of the selected
 // section. A starting point belongs only to a claim included in the answer.
-export function sourceNotice(p: Project, path: string, text: string, rows: SourceReport[], range?: ReadRange | ReadRange[]): SourceNotice {
+export function sourceNotice(path: string, text: string, rows: SourceReport[], range?: ReadRange | ReadRange[]): SourceNotice {
   const warnings: SourceIssue[] = []
   const routes = []
   const points: StartingPoint[] = []
@@ -297,7 +293,7 @@ export function sourceNotice(p: Project, path: string, text: string, rows: Sourc
         const selector = s.lines ? 'was L' + s.lines : (s.symbol ?? s.section ?? s.pointer)
         routes.push({ claim: row.id, label: s.path + (selector ? ' (' + selector + ')' : '') })
       }
-      if (row.state !== 'match') warnings.push(claimIssue(p, row, row.state))
+      if (row.state !== 'match') warnings.push(claimIssue(row, row.state))
     }
     if (path !== GLOSSARY && (ranges || path.startsWith(KNOWLEDGE + '/'))) {
       for (const { key, file, selection, lines, section, first, note, routeOnly, routeLines } of selectedPoints(rows, ranges)) {
@@ -381,8 +377,8 @@ export function lostRoutes(row: SourceReport) {
 
 // Multiple selectors in one file count once. Keep claims with several
 // affected files or an edited explanation individually identifiable.
-function claimIssue(p: Project, row: SourceReport, kind: SourceIssue['kind']): SourceIssue {
-  const label = agentSourceLabel(p, row)
+function claimIssue(row: SourceReport, kind: SourceIssue['kind']): SourceIssue {
+  const label = agentSourceLabel(row)
   if (kind === 'unverified' || (kind === 'review' && !['match', 'moved'].includes(row.owner.state))) return { label, kind }
   const affected = kind === 'route' ? lostRoutes(row) : row.sources.filter(s => !s.routeOnly && !['match', 'moved'].includes(s.state))
   const paths = new Set(affected.map(s => s.path))
@@ -424,12 +420,12 @@ export async function observeSources(
         next[targets] = JSON.stringify(missing.map(key))
       }
       if (!previous) continue
-      if (missing.length && !previous[route]) issues.push(claimIssue(p, row, 'route'))
+      if (missing.length && !previous[route]) issues.push(claimIssue(row, 'route'))
       const prior = previous[row.id]
       // A saved pending bit does not tell us which problem the reader saw.
       const before = prior === true && status !== 'match' ? status : prior || 'match'
       if (status !== 'match' && (status !== before || (next[evidence] && before === 'review' && next[evidence] !== previous[evidence])))
-        issues.push(claimIssue(p, row, status))
+        issues.push(claimIssue(row, status))
       // Each claim can recover its evidence and its routes independently.
       const matched = status === 'match' && before !== 'match'
       // Deleting a broken route while keeping a working sibling is not a recovery.
@@ -441,7 +437,7 @@ export async function observeSources(
         const priorRoutes = typeof lost === 'string' ? new Set<number>(JSON.parse(lost)) : undefined
         restored = row.sources.some(s => s.routeOnly && (priorRoutes?.has(key(s)) ?? previous[route + ':' + key(s)] === true))
       }
-      if (matched || restored) recovered.push({ label: agentSourceLabel(p, row), matched, restored, first: matched && before !== 'review' })
+      if (matched || restored) recovered.push({ label: agentSourceLabel(row), matched, restored, first: matched && before !== 'review' })
     }
     lines.push(...sourceIssues(issues, role))
     return { watch: next, recovery: sourceRecovery(recovered) }

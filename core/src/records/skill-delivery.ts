@@ -1,5 +1,5 @@
 import type { Project } from '../project/load'
-import { annotationRows, attachSkills, globalRows, placeReader } from './annotation-reader'
+import { annotationRows, attachSkills, placeReader } from './annotation-reader'
 import { type Annotation, annotationLine, type AnnotationSummary } from './annotations'
 import { type SkillFile, type SkillView, visibleSkill } from './skills'
 
@@ -100,17 +100,16 @@ export async function skillDelivery(project: Project, files: readonly SkillFile[
 }
 
 async function deliveryRows(p: Project): Promise<Note[]> {
-  if (!p.started) return globalRows(p, { projection: 'full' })
-  const query = { projection: 'summary', filter: { skills: true } } as const
-  return [...(await globalRows(p, query)), ...(await annotationRows(p, query))]
+  return annotationRows(p, { projection: p.started ? 'summary' : 'full', filter: { skills: true } })
 }
 
 // Some hosts disclose a path only when the skill is actually opened.
 export async function openedSkill(p: Project, entry: SkillFile) {
   await attachSkills(p, [entry])
   if (!p.skills) return ''
-  const notes = await globalRows(p, { projection: 'full' })
-  const local = await annotationRows(p, { projection: 'full', filter: { skills: true } })
+  const rows = await annotationRows(p, { projection: 'full', filter: { skills: true } })
+  const notes = rows.filter(row => row.id.startsWith('G#'))
+  const local = rows.filter(row => row.id.startsWith('#'))
   const shared = skillContext({ skills: p.skills.skills, notes })
   return [shared, ...local.map(row => annotationLine(p, row) + '\n' + row.text)].filter(Boolean).join('\n\n')
 }

@@ -13,10 +13,15 @@ import {
   TOOLS,
 } from '../../../core/src'
 import { workerChanges } from '../../../core/src/context/changes'
+import { sessionSnapshot } from '../../../core/src/context/session'
 import { readRecords } from '../../../core/src/project/store'
 import { annotationGraph } from '../../../core/src/records/graph'
 import { existingBinding, saveSources } from '../../../core/src/records/sources'
+import { acceptShift } from '../../../core/src/shift/flows'
+import { afterTurn, FRESH_LOOP, holdShift, type Loop } from '../../../core/src/shift/loop'
+import { nativeContext, nativeShift } from '../../../core/src/shift/native'
 import { readDocuments } from '../../../core/src/tools/shift-read'
+import { LETTER } from '../../../core/test/data'
 import { nodeStore } from '../store'
 import { cleanup, isolateWorkspace, scratch } from './scratch'
 
@@ -363,6 +368,129 @@ test('only exact adjacent edits carry authorship and a hidden place hides the wh
   }
 })
 
+async function documents(root: string, names: string[], limit = 12000) {
+  await mkdir(join(root, 'docs'), { recursive: true })
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\nstartup_tokens=' + limit + '\n')
+  for (const path of names) await writeFile(join(root, path), '# Guide\n## Selected\nRead ' + path + '\n## Other\nSkip')
+}
+
+test('archive reads scale with the batch, with no prefetch of denied files or records', async () => {
+  const calls: Record<string, unknown>[] = []
+  const { root, load, save } = await workspace(true, query => calls.push(query))
+  const files = Array.from({ length: 6 }, (_, i) => 'docs/part' + i + '.md')
+  await documents(root, files)
+  for (const path of files) await save({ annotation: 'new', replacement: 'Check ' + path, places: [{ path, section: 'Guide → Selected' }] })
+  const checked: string[] = []
+  const denied = new Set([files[2]!, '.shift/annotations/3.md'])
+  const checkRead = async (path: string) => {
+    checked.push(path)
+    if (denied.has(path)) throw Error('Blocked by host')
+  }
+  for (const role of ['main', 'worker'] as const) {
+    calls.length = 0
+    checked.length = 0
+    const project = await load()
+    const real = project.store.realPath!
+    const resolved = new Set<string>()
+    let lookups = 0
+    project.store.realPath = async path => {
+      lookups++
+      resolved.add(path)
+      return real(path)
+    }
+    const reads = files.flatMap((path, i) => [{ path, section: 'Selected' }, { path, section: 'Other' }, { name: '#' + (i + 1) }])
+    const result = await readDocuments(project, { role, checkRead }, { reads, partial: true })
+    expect(checked).toHaveLength(reads.length)
+    // One lookup per path for the read and at most one for the independent
+    // working snapshot. Role checks and section count do not multiply them.
+    expect(lookups).toBeLessThanOrEqual(2 * resolved.size)
+    expect(result.match(/Blocked by host/g)).toHaveLength(3)
+    expect(result.match(/Annotations:/g)).toHaveLength(5)
+    expect(result).toContain('Read docs/part0.md')
+    expect(result).not.toContain('Check docs/part2.md')
+    for (const action of ['shadow-list', 'address-view', 'source-report', 'annotation-index'])
+      expect(calls.filter(row => row.action === action)).toHaveLength(1)
+    const reports = calls.filter(row => row.action === 'annotation-report')
+    expect(reports.map(row => row.projection)).toEqual(['records', 'summary'])
+    expect(JSON.stringify(reports)).not.toContain('"#3"')
+    expect(calls.find(row => row.action === 'shadow-list')?.paths).toEqual(files.filter(path => !denied.has(path)))
+  }
+})
+
+test('a stale article in a preload leaves an independent member readable with partial results', async () => {
+  const { load, save, run } = await workspace()
+  const first = await save({ annotation: 'new', replacement: 'First' })
+  await save({ annotation: 'new', replacement: 'Second' })
+  const project = await load()
+  await project.working!.index()
+  await run({ action: 'replace', name: first.id, revision: first.revision, lines: 'all', replacement: 'Newer' })
+  const result = await readDocuments(project, { role: 'main' }, { reads: [{ name: '#1' }, { name: '#2' }], partial: true })
+  expect(result).toContain('ERROR')
+  expect(result).toContain('Second')
+  expect(result).not.toContain('Newer')
+})
+
+test('short startup maps skip tokenization while size reports and tight budgets stay exact', async () => {
+  const calls: unknown[] = []
+  const { root, load } = await workspace(true, query => calls.push(query.action))
+  const files = Array.from({ length: 12 }, (_, i) => 'docs/long-name-' + i + '.md')
+  await documents(root, files)
+  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+  for (const role of ['main', 'worker'] as const) {
+    calls.length = 0
+    const start = await sessionSnapshot(await load(), { role })
+    expect(calls).not.toContain('startup-map')
+    const { plan, full } = start.presentation!
+    expect(plan.text).toContain('long-name-11.md')
+    const report = await contextSizes(await load(), { role, details: false })
+    expect(report.documents?.estimated).toBe(false)
+    expect(report.documents?.startup.tokens).toBe(countTokens(plan.text))
+    expect(report.documents?.full.tokens).toBe(countTokens(full))
+  }
+  await documents(root, files, 64)
+  calls.length = 0
+  const tight = await sessionSnapshot(await load())
+  expect(calls).toContain('startup-map')
+  expect(tight.presentation!.plan.estimated).toBeFalsy()
+  expect(tight.presentation!.plan.folded.length).toBeGreaterThan(0)
+})
+
+test.skipIf(process.platform === 'win32')('batch warnings recheck every place after a private alias appears', async () => {
+  const { root, load, save } = await workspace()
+  await mkdir(join(root, 'docs'), { recursive: true })
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
+  const path = 'docs/a.md'
+  for (const name of [path, 'docs/c.md', 'b.txt']) await writeFile(join(root, name), 'Public')
+  const note = await save({ annotation: 'new', replacement: 'Protected', places: [{ path }, { path: 'b.txt' }] })
+  const project = await load()
+  const read = () => readDocuments(project, { role: 'worker' }, { reads: [{ path }, { path: 'docs/c.md' }] })
+  await project.working!.index()
+  expect(await read()).toContain(note.id)
+  await rm(join(root, 'b.txt'))
+  await symlink('.shift/settings.toml', join(root, 'b.txt'))
+  expect(await read()).not.toContain(note.id)
+  const next = await save({ annotation: 'new', replacement: 'Visible', places: [{ path }] })
+  expect(await read()).toContain(next.id)
+})
+
+test('a single document only gets source warnings, never the record navigation footer', async () => {
+  const { root, load } = await workspace()
+  const path = 'docs/guide.md'
+  await mkdir(join(root, 'docs'), { recursive: true })
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
+  await writeFile(join(root, path), '# Guide')
+  await writeFile(join(root, 'src.ts'), 'first')
+  const binding = { path, reason: 'Check behavior.', sources: [{ path: 'src.ts' }] }
+  const preview = await saveSources(await load(), binding)
+  await saveSources(await load(), binding, preview.revision)
+  const read = async () => readDocuments(await load(), { role: 'main' }, { path })
+  expect(await read()).toBe('# Guide')
+  await writeFile(join(root, 'src.ts'), 'second')
+  const warning = await read()
+  expect(warning).toContain('Recheck sources')
+  expect(warning).not.toContain('[Shadow Code]')
+})
+
 test('a cold ID read, the startup map and change detection leave unrelated articles in the archive', async () => {
   const calls: { action: unknown; projection: unknown; response: string }[] = []
   const { load, save, run, root } = await workspace(true, ({ action, projection }, response) =>
@@ -400,6 +528,61 @@ test('a cold ID read, the startup map and change detection leave unrelated artic
   const snapshot = await readRecords(await load())
   expect(snapshot?.knowledge.some(item => item.text === body)).toBe(true)
   expect(calls.filter(item => item.projection === 'records')).toHaveLength(1)
+})
+
+test.each(['native', 'wait', 'continue'] as const)('an unrelated edit after %s cannot prevent letter recovery', async after => {
+  const bodies: unknown[] = []
+  const { root, load, save } = await workspace(true, query => {
+    if (query.projection === 'records') bodies.push(query)
+  })
+  const note = await save({ annotation: 'new', replacement: 'Before the shift' })
+  const write = (changes: Record<string, unknown>) => request(root, { action: 'working-write', session: 'reader', changes })
+  await write({ letter: { text: LETTER, revision: '' } })
+  const project = await load()
+  const edit = async () => {
+    expect(bodies).toHaveLength(1)
+    const current = await load()
+    const headers = await current.working!.headers()
+    await write({ [note.id]: { text: 'Other session', revision: headers[note.id]!.revision } })
+    return current
+  }
+  if (after === 'native') {
+    const snapshot = await nativeShift(project, 'boundary')
+    const current = await edit()
+    expect(await nativeContext(current, snapshot)).toContain('HOLD-THIS')
+    const board = await current.working!.get('board')
+    await write({ board: { text: 'Changed', revision: board!.revision } })
+    expect(await nativeContext(current, snapshot)).toBeUndefined()
+  } else {
+    const result = await acceptShift(project, { at: Date.now(), sessionId: 'reader', input: { after, review: 'no_changes_needed' } })
+    if ('deny' in result) throw Error(result.deny)
+    let state = FRESH_LOOP
+    const loop: Loop = {
+      read: async () => state,
+      update: async change => {
+        state = change(state)
+      },
+      tell: () => {},
+    }
+    await holdShift(loop, result.shift)
+    const sent: string[] = []
+    const settled = await afterTurn(
+      await edit(),
+      loop,
+      {
+        fill: async () => 100000,
+        letGo: async () => ({ outcome: 'replaced', after: 20000 }),
+        deliverInput: async prompt => {
+          sent.push(prompt)
+        },
+      },
+      false,
+    )
+    expect(settled?.after).toBe(after)
+    expect(settled?.note.context).toContain('HOLD-THIS')
+    expect(sent).toHaveLength(after === 'continue' ? 1 : 0)
+  }
+  expect(bodies).toHaveLength(1)
 })
 
 test('changed notes reach each observer in one body batch while unchanged articles stay in the archive', async () => {

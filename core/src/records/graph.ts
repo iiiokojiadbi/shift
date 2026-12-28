@@ -1,5 +1,5 @@
 import type { Project } from '../project/load'
-import { annotationRows, globalRows } from './annotation-reader'
+import { annotationRows } from './annotation-reader'
 import type { Annotation } from './annotations'
 import { recordLabel } from './names'
 import { visibleSkill } from './skills'
@@ -8,7 +8,7 @@ export type Neighborhood = { annotation?: string; path?: string; place?: string 
 
 // The caller supplies the complete visible marks. No numbers or placeholder
 // nodes are allocated for unreadable places. The same edge serves both lookups.
-export function neighborhood(rows: Pick<Annotation, 'id' | 'places'>[], query: Neighborhood = {}, project?: Project) {
+function neighborhood(rows: Pick<Annotation, 'id' | 'places'>[], query: Neighborhood = {}, project?: Project) {
   const nodes = new Map<
     string,
     { id: string; kind: 'annotation' | 'place'; scope: 'global' | 'project'; path?: string; selector?: string; skill?: string }
@@ -52,6 +52,5 @@ export function neighborhood(rows: Pick<Annotation, 'id' | 'places'>[], query: N
 export async function annotationGraph(p: Project, query: Neighborhood = {}) {
   if (p.problem || (p.started && !p.settings.enabled)) return { nodes: [], edges: [] }
   const rows = await annotationRows(p, { projection: 'graph', graph: query })
-  rows.unshift(...(await globalRows(p, { projection: 'graph', graph: query })))
   return neighborhood(rows, query, p)
 }

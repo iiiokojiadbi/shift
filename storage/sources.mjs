@@ -10,7 +10,7 @@ import { compare, isCurrent, measurements, placeColumns, preparePlaces, selected
 import { contentID, writeMarkdown } from './records.mjs'
 import { openStore } from './store.mjs'
 
-export const bindings = store => (store ? Array.from(store.bindings.entries(), ([, row]) => row) : [])
+export const bindings = (store, owner) => (store ? Array.from(store.bindings.entries(false, owner), ([, row]) => row) : [])
 export const bindingKey = (path, section = '') => hash([path, section])
 export const noteFile = id => '.shift/annotations/' + id.slice(1) + '.md'
 export function noteId(path) {
@@ -38,8 +38,8 @@ function caseText(db, path, field) {
   }
 }
 
-export function sourceIndex(store) {
-  return bindings(store).map(({ id, path, section, sources, revision, reason }) => ({
+export function sourceIndex(store, rows = bindings(store)) {
+  return rows.map(({ id, path, section, sources, revision, reason }) => ({
     id,
     path,
     section,
@@ -63,7 +63,7 @@ function claim(path, section) {
   return !path.startsWith('case:') && section ? { path, section } : { path }
 }
 
-export function sourceReport(db, store, request) {
+export function sourceReport(db, store, request, { rows, records = new Map() } = {}) {
   const measure = measurements()
   const bodies = new Map()
   function read(path) {
@@ -76,7 +76,9 @@ export function sourceReport(db, store, request) {
     }
     return bodies.get(path)
   }
-  checkSettings(realpathSync(dirname(dirname(db))), request.settings, conflict)
+  const root = realpathSync(dirname(dirname(db)))
+  checkSettings(root, request.settings, conflict)
+  const localTree = contentID(root)
   function safeSelection(target) {
     try {
       const address = hash([target.path, !!(target.symbol || target.lines || target.section || target.pointer)])
@@ -86,20 +88,28 @@ export function sourceReport(db, store, request) {
       return null
     }
   }
+  const expected = new Map(request.expected)
   const selected = new Map(request.selected.map(item => [item.id, item]))
   const result = []
-  for (const item of bindings(store)) {
-    const input = selected.get(item.id)
-    if (!input) continue
+  // A standalone report already knows the exact binding keys. Annotation
+  // reports share the owner rows they just checked in this transaction.
+  const claims = rows ?? [...selected.keys()].map(id => store?.bindings.get(id))
+  for (const item of claims) {
+    const input = item && selected.get(item.id)
+    if (!input) throw Error(conflict)
     if (item.revision !== input.revision) throw Error(conflict)
     const { path, section, reason, sources, proof, at, tree } = item
     let subject
     try {
-      subject = record(store, db, path, section, input.internal, read)
+      subject = input.internal && records.get(input.internal)
+      if (!subject) {
+        subject = record(store, db, path, section, input.internal, read)
+        if (input.internal && subject) records.set(input.internal, subject)
+      }
     } catch {
       /* unavailable case */
     }
-    if (request.expectedText !== undefined && request.expectedText !== subject?.text) throw Error(conflict)
+    if (expected.has(path) && expected.get(path) !== subject?.text) throw Error(conflict)
     // Use the same bytes for comparison and display. Never persist an excerpt
     // or resolve a browser-supplied path or line range.
     let explanation, snippet
@@ -138,7 +148,7 @@ export function sourceReport(db, store, request) {
       }
       return { ...target, point, ...compare(measure, text, target, proof.targets[i], capture) }
     })
-    const local = tree === contentID(realpathSync(dirname(dirname(db))))
+    const local = tree === localTree
     const evidence = targets.filter(target => !target.routeOnly)
     const state =
       !local || !evidence.length || item.unverified ? 'unverified' : isCurrent(owner) && evidence.every(isCurrent) ? 'match' : 'review'
@@ -251,7 +261,7 @@ function touchNote(writer, path, request) {
   if (!name) return
   const current = writer.working.get(name)
   if (!current || current.revision !== request.ownerRevision) throw Error(conflict)
-  if (!current.text.trim() && !bindings(writer).some(item => item.path === path))
+  if (!current.text.trim() && !bindings(writer, path).length)
     throw Error('Keep at least one place for a bookmark or delete the annotation.')
   return writeMarkdown(writer, name, current.text, request.origin, current)
 }

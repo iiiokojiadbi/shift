@@ -1,4 +1,4 @@
-import { frontmatter, type Heading, headings, linkTargets, type MappedSection, unfenced } from '../markdown'
+import { frontmatter, type Heading, headings, linkTargets, unfenced } from '../markdown'
 import { dirname, normalize } from '../paths'
 import { type DocsSettings } from '../project/settings'
 import { type Store } from '../project/store'
@@ -72,13 +72,8 @@ export function shadowRemarks(index: ShadowIndex, docs: DocsSettings, overview =
   return shown
 }
 
-export function missingSummaryRows(path: string, sections: readonly MappedSection[]): string[] {
-  const missing = sections.filter(section => !section.summary).map(section => section.title)
-  return missing.length ? [`- \`${path}\` — ${missing.join(' · ')}`] : []
-}
-
 // How many documents the report after a shift names one by one.
-export const REPORT_DOCS = 10
+const REPORT_DOCS = 10
 
 export function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

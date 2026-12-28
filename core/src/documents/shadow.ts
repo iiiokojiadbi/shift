@@ -18,7 +18,7 @@ import { noticeHeading } from '../texts/suggestions'
 
 // Only an existing pair of standalone markers can be maintained in Shadow Docs.
 // Preserve the delimiters and use their line ending for generated rows.
-export function shadowToc(text: string, mode: HeadingMode = true) {
+function shadowToc(text: string, mode: HeadingMode = true) {
   if (mode === 'txt' || !text.includes('toc -->')) return
   const lines = text.split('\n')
   const { inside, code, unclosed } = codeBlocks(lines, mode)
@@ -85,17 +85,6 @@ export function shadowShape(text: string, managed = false, mode: HeadingMode = t
   }
 }
 export type ShadowShape = ReturnType<typeof shadowShape>
-
-export function shadowTarget(path: string, shape: ShadowShape) {
-  const addresses = new Map<string, string>()
-  const sections: string[] = []
-  for (const [name, , , alias] of shape.boundaries) {
-    if (alias === undefined) continue
-    if (alias) addresses.set(alias, name)
-    sections.push(name)
-  }
-  return { path, sections, addresses }
-}
 
 // A session remembers only fingerprints and section names, never a second copy
 // of a document. Small unsectioned files can also identify a changed span.

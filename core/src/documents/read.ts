@@ -8,6 +8,7 @@ import { decisionsForSession } from '../records/validation'
 import { alwaysFiles, alwaysPath, excludedDoc, isDoc, mainKnowledge, readingPath, SHADOW_PATH_ERROR, workerAccess } from './access'
 import { addressSources } from './address-map'
 import {
+  type AddressBatch,
   addressSource,
   type FileAddresses,
   hasAddresses,
@@ -22,7 +23,7 @@ import { description, escapeRegExp, outline } from './checks'
 import { folderSummary } from './entries'
 import { omitted } from './exclusions'
 import { presentedMap } from './map-render'
-import { shadowIndex, shadowInventory } from './scan'
+import { type ShadowIndex, shadowIndex, shadowInventory } from './scan'
 import { outlineRows } from './shadow'
 
 const OUTLINE_PAGE = 50
@@ -145,11 +146,24 @@ export async function docOutline(
   return [`${recordLabel(path)} — ${lineCount(text)} lines`, `  ${description(text) ?? 'no description'}`, ...rows].join('\n')
 }
 
+export type ReadBatch = { shadow?: ShadowIndex; addresses: AddressBatch }
+
+// Only prefetch paths that passed the host check. The shadow index also
+// applies project visibility. Independent reads can survive a stale sibling.
+export async function readSources(project: Project, paths: string[]): Promise<ReadBatch> {
+  const unique = [...new Set(paths)]
+  const docs = unique.filter(path => !knowledgePath(path))
+  const notes = unique.filter(knowledgePath)
+  if (notes.length > 1) await project.working?.preload(notes).catch(() => {})
+  const shadow = docs.length ? await shadowIndex(project, docs).catch(() => undefined) : undefined
+  return { shadow, addresses: new Map() }
+}
+
 export async function mappedSource(
   project: Project,
   input: string,
   role?: 'main' | 'worker',
-  { issued }: { issued?: (text: string) => Promise<string> } = {},
+  { issued, batch }: { issued?: (text: string) => Promise<string>; batch?: ReadBatch } = {},
 ) {
   const requested = input.replace(/^\.\//, '')
   if (role !== 'worker' && alwaysPath(project, requested)) {
@@ -176,10 +190,10 @@ export async function mappedSource(
     if (docs.sources.length) throw Error(SHADOW_PATH_ERROR)
     throw new Error(`Choose a Shift name or a document path from the project map.`)
   }
-  const shadow = doc && project.settings.docs.sources.length ? await shadowIndex(project, [path]) : undefined
+  const shadow = doc && project.settings.docs.sources.length ? (batch?.shadow ?? (await shadowIndex(project, [path]))) : undefined
   // A cursor can outlive the last manual path in a project without a stored map.
   const source = shadow ? (shadow[path]?.text ?? null) : ((await project.store.read(`${project.root}/${path}`)) ?? (map ? '' : null))
-  if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
+  if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp, batch?.addresses)
   if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path)}.`)
   const view = map ? await presentedMap(project, source, { allowed, agent: true, issued }) : undefined
   const text = view?.text ?? (role && path === DECISIONS ? decisionsForSession(source, role) : source)
@@ -231,7 +245,7 @@ export async function docsMentioning(project: Project, files: readonly string[],
   return found.join('\n') || 'No matches.'
 }
 
-async function liveAddressSource(project: Project, path: string, role: 'main' | 'worker') {
+async function liveAddressSource(project: Project, path: string, role: 'main' | 'worker', batch?: ReadBatch) {
   const knowledge = knowledgePath(path)
   const privateKnowledge = role === 'main' && mainKnowledge(project, path)
   if (!privateKnowledge && !(await workerAccess(project)(path))) throw Error(SHADOW_PATH_ERROR)
@@ -241,7 +255,7 @@ async function liveAddressSource(project: Project, path: string, role: 'main' | 
       : (await alwaysFiles(project, path, true)).get(path)
     if (text != null) return { ...addressSource(path, text), text, path }
   }
-  const entry = knowledge ? undefined : (await shadowIndex(project, [path]))[path]
+  const entry = knowledge ? undefined : (batch?.shadow ?? (await shadowIndex(project, [path])))[path]
   if (entry?.text === undefined) {
     if (!entry && hasAddresses(project)) await withAddresses(project, new Map([[path, null]]), () => {}).catch(() => {})
     throw Error(SHADOW_PATH_ERROR)
@@ -276,11 +290,21 @@ export async function addressedReads(
   targets: Target[],
   { role, partial, checkRead }: { role: 'main' | 'worker'; partial?: boolean; checkRead?: (path: string) => Promise<void> },
 ) {
-  const sources = new Map<string, LiveSource>()
+  const allowed = workerAccess(project)
+  const paths = []
   for (const path of new Set(targets.map(row => row.path))) {
     try {
       if (checkRead) await checkRead(path)
-      sources.set(path, await liveAddressSource(project, path, role))
+      if ((role === 'main' && mainKnowledge(project, path)) || (await allowed(path))) paths.push(path)
+    } catch {
+      // The host may deny individual targets in a partial request.
+    }
+  }
+  const batch = await readSources(project, paths)
+  const sources = new Map<string, LiveSource>()
+  for (const path of paths) {
+    try {
+      sources.set(path, await liveAddressSource(project, path, role, batch))
     } catch {
       // Report inaccessible paths just like missing or retired addresses.
     }

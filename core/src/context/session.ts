@@ -1,4 +1,4 @@
-import { alwaysFiles, workerAccess } from '../documents/access'
+import { alwaysFiles, readScope, workerAccess } from '../documents/access'
 import { withMap } from '../documents/map-format'
 import { presentedMap, type ShadowPresentation } from '../documents/map-render'
 import { type ShadowIndex, shadowInventory, shadowMapIndex } from '../documents/scan'
@@ -34,6 +34,7 @@ export async function sessionSnapshot(
   { refresh = true, role = 'main', contextOnly }: SessionOptions = {},
 ): Promise<SessionSnapshot> {
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return { files: [] }
+  project = readScope(project)
   return sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, refresh ? 'observe' : 'map', { contextOnly })
 }
 
@@ -46,6 +47,7 @@ export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editS
 
 export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions, reuseFiles = false) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
+  project = readScope(project)
   const allowed = workerAccess(project)
   const profile = workerProfile(options)
   const {

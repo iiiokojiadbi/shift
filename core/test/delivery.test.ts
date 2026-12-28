@@ -456,7 +456,9 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
     const req = JSON.parse(stdin ?? '{}')
     calls.push(req.action)
     if (req.action === 'begin') return JSON.stringify(id)
-    if (req.action === 'list' || req.action === 'search') return '[]'
+    if (req.action === 'list') return '{"entries":[]}'
+    if (req.action === 'search') return '[]'
+    if (req.action === 'waiting' && !req.key) return '{"id":""}'
     if (req.action === 'waiting' || req.action === 'finish') return '""'
     throw new Error(`Unexpected archive action: ${req.action}`)
   }

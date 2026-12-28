@@ -66,6 +66,8 @@ The [backup writer](../storage/backup/data.mjs) produces readable Markdown and k
 
 ### Prompt assembly and history replacement
 
+Keep the complete revision check at [snapshot creation](../core/src/shift/flows.ts). Recovery uses the current board and the validated letter. [Native delivery](../core/src/shift/native.ts) rechecks both just before returning. For inbox reminders, trace [admission](../adapters/npm/opencode/admission.ts) through [main offers](../adapters/npm/opencode/offers.ts) and [worker receipts](../adapters/npm/opencode/workers.ts).
+
 **Start with** [Instruction profiles](../core/src/context/instructions.ts), [templates](../core/src/texts/), [session files](../core/src/context/session.ts), [tool definitions](../core/src/tools/registry.ts) and [delivery](../core/src/context/delivery.ts), [native snapshots](../core/src/shift/native.ts), [archive transactions](../storage/operations.mjs) and [explicit shifts](../core/src/shift/loop.ts).
 
 Check the shared terms in main and worker instructions, `shift_start`, `shift_guide` and the context size report. The [workspace preview](../workspace/project.ts) uses `sessionDoctrine`, `renderWorkerContext` and `guideText` to show [instructions](../workspace/web/components/instructions.tsx) without starting a session or recording tool use. Follow the [prompt cache checks](prompt-cache-checks.md#prompt-cache-checks) through each affected [host adapter](adapters.md#slots), including worker and child requests.
@@ -132,7 +134,7 @@ Check tool and web edits, CLI writes, author receipts and a second reader after 
 
 **Start with** [Checks and access](../core/src/records/annotations.ts), [publication](../storage/annotations.mjs), [evidence](../storage/sources.mjs), [backup](../storage/backup/data.mjs) and [restore](../storage/backup/restore.mjs).
 
-Follow the [annotation reader](../core/src/records/annotation-reader.ts) and [working view](../core/src/records/working.ts) for permission checks, revision conflicts and selective reads. Test reads by ID and by name, the startup map, change notices and full shift snapshots. Check the bytes returned by the archive as well as the final text.
+Follow the [annotation reader](../core/src/records/annotation-reader.ts) and [working view](../core/src/records/working.ts) for permission checks, revision conflicts and selective reads. Test reads by ID and by name, the startup map, change notices and full shift snapshots. Check the bytes returned by the archive as well as the final text. For [batch reads](../core/src/tools/shift-read.ts), compare [passage notices](../core/src/records/read-notice.ts) with individual reads. Check host access before grouping paths, count archive calls and test a private alias introduced after an earlier read.
 
 Resolve glossary places against the internal record. The [CLI](../workspace/cli/commands.mjs) and `shift_read` share the visible rows and numeric continuation for place and review queries.
 
@@ -174,7 +176,7 @@ Agent map in [`documents/address-map.ts`](../core/src/documents/address-map.ts),
 
 **Start with** [Visibility](../core/src/documents/access.ts), [index](../core/src/documents/scan.ts), [`documents/startup-map.ts`](../core/src/documents/startup-map.ts), [`context/session.ts`](../core/src/context/session.ts).
 
-Compare `sft map --startup` with the [role snapshot](../core/src/context/session.ts). Cross-check the sidebar, size preview, `shift_read` and full map after folding or hiding a file.
+Compare `sft map --startup` with the [role snapshot](../core/src/context/session.ts). Cross-check the sidebar, size preview, `shift_read` and full map after folding or hiding a file. Compare the complete list at the byte boundary with exact token counts in the size report.
 
 **Tests** — [`tools.test.ts`](../core/test/tools.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs).
 

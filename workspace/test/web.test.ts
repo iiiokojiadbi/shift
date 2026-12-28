@@ -353,7 +353,6 @@ test('a private pin stays a section target while imported quote labels remain pl
       },
     ],
     { ...DEFAULT_SETTINGS.docs, sources: ['docs'] },
-    [],
   )
   expect(mapLinks(map).filter(row => row.section)).toEqual([expect.objectContaining({ path, section: 'Recovery' })])
 })
@@ -368,11 +367,10 @@ test('human map labels keep targets and passage titles without reviving ordinary
       { title: 'Auth → Passage', first: 2, after: 3, summary: 'Read carefully.' },
     ],
   }
-  const map = renderMap(
-    [{ path, description: null, sections: shadowSections(shape, hints), pins: [] }],
-    { ...DEFAULT_SETTINGS.docs, sources: ['docs'] },
-    [],
-  ).replace('Renew user credentials.', 'Renew user credentials.\n    ↳ runbook-help.md → Next')
+  const map = renderMap([{ path, description: null, sections: shadowSections(shape, hints), pins: [] }], {
+    ...DEFAULT_SETTINGS.docs,
+    sources: ['docs'],
+  }).replace('Renew user credentials.', 'Renew user credentials.\n    ↳ runbook-help.md → Next')
   const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape, hints } }))
   expect(rows.filter(r => r.section).map(r => r.line)).toEqual([
     '  - Auth',
@@ -403,11 +401,10 @@ test('an unnamed boundary ends passage nesting and a trailing backslash stays in
       { title: 'Recovery', summary: 'Check this.', first: 4, after: 5 },
     ],
   }
-  const map = renderMap(
-    [{ path, description: null, sections: shadowSections(shape, hints), pins: [] }],
-    { ...DEFAULT_SETTINGS.docs, sources: ['docs'] },
-    [],
-  )
+  const map = renderMap([{ path, description: null, sections: shadowSections(shape, hints), pins: [] }], {
+    ...DEFAULT_SETTINGS.docs,
+    sources: ['docs'],
+  })
   const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape, hints } }))
   expect(rows.filter(r => r.section).map(r => [r.line, r.section])).toEqual([
     ['  - Guide', 'Guide'],
@@ -420,11 +417,10 @@ test('an unnamed boundary ends passage nesting and a trailing backslash stays in
 test('a knowledge link after a single backslash heading keeps that target and its children', () => {
   const path = 'docs/guide.md'
   const shape = shadowShape('## \\\n### Setup')
-  const map = renderMap(
-    [{ path, description: null, sections: shadowSections(shape), pins: [] }],
-    { ...DEFAULT_SETTINGS.docs, sources: ['docs'] },
-    [],
-  ).replace('  - \\\n', '  - \\\n    ↳ runbook-help.md → Next\n')
+  const map = renderMap([{ path, description: null, sections: shadowSections(shape), pins: [] }], {
+    ...DEFAULT_SETTINGS.docs,
+    sources: ['docs'],
+  }).replace('  - \\\n', '  - \\\n    ↳ runbook-help.md → Next\n')
   const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape } }))
   expect(rows.filter(row => row.section).map(row => [row.section, row.line])).toEqual([
     ['\\', '  - \\'],

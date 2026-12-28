@@ -14,19 +14,22 @@ const rejected = () => Object.assign(Error(conflict), { code: 'ANNOTATION_CONFLI
 const digest = value => contentID(JSON.stringify(value))
 const tree = db => realpathSync(dirname(dirname(db)))
 const isNote = id => /^#[1-9]\d*$/.test(id)
-const ownerRows = (store, id) => bindings(store).filter(row => row.path === noteFile(id))
+const ownerRows = (store, id) => bindings(store, noteFile(id))
 
-export function annotationIndex(store, query, filter) {
+export function annotationIndex(store, query, filter, claims) {
   if (!store) return []
+  const one = query?.annotation ?? filter?.annotation
+  const requested = filter?.paths && new Set(filter.paths)
+  if (one !== undefined && !isNote(one)) return []
   const groups = new Map()
-  for (const row of bindings(store)) {
+  for (const row of claims ?? (one ? ownerRows(store, one) : bindings(store))) {
     const id = noteId(row.path)
     if (!id) continue
     if (!groups.has(id)) groups.set(id, [])
     groups.get(id).push(row)
   }
   const entries = []
-  const one = query?.annotation ?? filter?.annotation
+  const sequence = query && String(store.proof('sequence:working'))
   for (const id of one === undefined ? store.working.keys() : [one]) {
     if (!isNote(id) || (one !== undefined && !store.working.has(id))) continue
     const rows = groups.get(id) ?? []
@@ -34,10 +37,9 @@ export function annotationIndex(store, query, filter) {
     const paths = [...new Set(rows.flatMap(row => row.sources.map(s => s.path)))]
     const path = query?.path ?? filter?.path
     if (path !== undefined && !paths.includes(path)) continue
+    if (requested && !paths.some(path => requested.has(path))) continue
     // A graph read fences the complete set of places without opening the article.
-    const revision = query
-      ? digest([String(store.proof('sequence:working')), rows.map(row => [row.id, row.revision])])
-      : store.working.get(id).revision
+    const revision = query ? digest([sequence, rows.map(row => [row.id, row.revision])]) : store.recordRevision(id)
     entries.push({ id, revision, paths })
   }
   return entries
@@ -45,8 +47,9 @@ export function annotationIndex(store, query, filter) {
 
 export function annotationReport(db, store, request) {
   const chosen = new Map(request.selected.map(item => [item.id, item.revision]))
+  const records = new Map()
   const current = (id, revision) => {
-    const row = isNote(id) && store?.working.get(id)
+    const row = isNote(id) && (records.get(id) ?? store?.working.get(id))
     if (!row || row.revision !== revision) throw Error(conflict)
     return row
   }
@@ -59,16 +62,22 @@ export function annotationReport(db, store, request) {
     }
     return Object.fromEntries(items)
   }
+  const one = chosen.size === 1 ? chosen.keys().next().value : undefined
+  const rows = one && isNote(one) ? ownerRows(store, one) : bindings(store).filter(row => chosen.has(noteId(row.path)))
   if (request.graph) {
-    const revisions = new Map(annotationIndex(store, request.graph).map(row => [row.id, row.revision]))
+    const revisions = new Map(annotationIndex(store, request.graph, { annotation: one }, rows).map(row => [row.id, row.revision]))
     for (const [id, revision] of chosen) if (!revisions.has(id) || revisions.get(id) !== revision) throw Error(conflict)
   }
-  const rows = bindings(store).filter(row => chosen.has(noteId(row.path)))
-  const reports = sourceReport(db, store, {
-    settings: request.settings,
-    skills: request.skills,
-    selected: rows.map(row => ({ id: row.id, revision: row.revision, internal: noteId(row.path) })),
-  })
+  const reports = sourceReport(
+    db,
+    store,
+    {
+      settings: request.settings,
+      skills: request.skills,
+      selected: rows.map(row => ({ id: row.id, revision: row.revision, internal: noteId(row.path) })),
+    },
+    { rows, records },
+  )
   const places = new Map()
   for (const row of reports) {
     const id = noteId(row.path)

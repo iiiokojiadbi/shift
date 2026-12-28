@@ -171,16 +171,22 @@ test('the startup budget is a positive project setting with a fixed path reserve
 
 test('the document budget counts the file list and keeps the full outline separate', async () => {
   const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
-  const { fitDocuments, visibleMapText } = await import('../src/documents/startup-map')
+  const { fitDocuments, fittingList, utf8Bytes } = await import('../src/documents/startup-map')
   const full = '## Documents\n- `docs/a.md` — Setup\n  - Topic'.repeat(20)
   const items = [{ path: 'docs/a.md', entry: '- 7 `docs/a.md` — Setup', id: '7', description: 'current' as const }]
   const plan = fitDocuments({ full, items, limit: 2000 }, countTokens)
   expect(plan.text).toBe('## Documents with descriptions\n### docs/\n- 7 `a.md` — Setup')
   expect(plan.tokens).toBe(countTokens(plan.text))
   expect(plan.fullTokens).toBe(countTokens(full))
-  const seen: number[] = []
-  expect(visibleMapText('    ← ↳2:docs/setup.md\n    ↳ ↳1:guide', '↳', id => seen.push(id))).toBe('    ← docs/setup.md\n    ↳ guide')
-  expect(seen).toEqual([2, 1])
+  const budget = { full, items, limit: utf8Bytes(plan.text) }
+  expect(fittingList(budget)?.text).toBe(plan.text)
+  expect(fittingList({ ...budget, limit: budget.limit - 1 })).toBeUndefined()
+  const pins = [{ text: '📖 Перевірка 漢字', section: 'Read' }]
+  const pinned = { ...budget, items: [{ ...items[0]!, pins, review: true }], pending: true, limit: 2000 }
+  const ready = fittingList(pinned)!
+  expect(ready.text).toBe(fitDocuments(pinned, countTokens).text)
+  expect(ready.tokens).toBe(new TextEncoder().encode(ready.text).byteLength)
+  expect(fittingList({ ...pinned, limit: ready.tokens - 1 })).toBeUndefined()
 })
 
 test('an unnamed boundary keeps later changes out of the previous section for both roles', async () => {

@@ -79,6 +79,7 @@ import {
   unassistedInstructions,
   workerEditing,
 } from '../../core/src/index'
+import { Admission } from './opencode/admission'
 import { limitRpc, modelKey, sessionLimits } from './opencode/limits'
 import { deliveryOffers, matchesWaitOffer, promptDigest, waitNoteDigest } from './opencode/offers'
 import { type Session, sessionStore } from './opencode/sessions'
@@ -114,9 +115,6 @@ const CONTINUED = `${MOD}: the letter and the records`
 
 // How long the owner's message waits for a shift's let-go before it goes as it is.
 const HOLD_LIMIT = 10 * 60_000
-
-// Attachment preparation may fail without an inbox event. Recheck history before retrying.
-const ADMISSION_WAIT = 10_000
 
 type Ended = { sessionID: string; text?: string; error?: unknown; tokens?: { input?: number } }
 
@@ -180,8 +178,13 @@ const plugin: Definition = {
       if (catalog.length !== tools.length || commandsShown !== enabled) await publish(tools, enabled)
     })
     const { state, keep, loopOf, saveContext, tell } = sessions
-    const { receive, saveWaitOffers, promotedOffer, takeWaitStart, confirmWait, finishMap, confirmNotes } = deliveryOffers(ctx, sessions)
-    const { updateWorker, workerState } = workerSessions(ctx, canEdit, keep)
+    const admission = new Admission()
+    const { receive, saveWaitOffers, promotedOffer, takeWaitStart, confirmWait, finishMap, confirmNotes } = deliveryOffers(
+      ctx,
+      admission,
+      sessions,
+    )
+    const { updateWorker, workerState } = workerSessions(ctx, admission, canEdit, keep)
     const incoming = new Map<string, number>()
     const parents = new Map<string, string | null>()
     const forks = new Map<string, string>()
@@ -560,12 +563,12 @@ const plugin: Definition = {
           const block = await registerSub(project, editor).context({ ...saved, watch })
           if (!block) return
           if (block.notice && event.messageID && watch && block.memory.watch) {
-            const offers = saved.offers?.filter(o => o.reservedUntil !== undefined) ?? []
+            const offers = saved.offers?.filter(o => o.reservation) ?? []
             const patch = workerPatch(saved, watch, block.memory.watch)
             // A later edit may take over the file observation without
             // delivering this reminder. Keep its retry independent of the file.
             const proposal: WorkerOffer = { messageID: event.messageID, notice: block.notice, patch }
-            if (editor || patch.sources) proposal.reservedUntil = Date.now() + ADMISSION_WAIT
+            if (editor || patch.sources) proposal.reservation = admission.reserve()
             for (const [path, titles] of Object.entries(patch.suggested)) {
               const old = watch.files[path]
               const file = patch.files[path]
@@ -664,13 +667,13 @@ const plugin: Definition = {
             } else if (session.waitOffers.length) await saveWaitOffers(sessionID, session, [])
             if (event.messageID && (told.mapOffer || told.startupNotice)) {
               const id = event.messageID
-              const expires = Date.now() + ADMISSION_WAIT
-              const map = told.mapOffer && { ...told.mapOffer, id, expires }
+              const reservation = admission.reserve()
+              const map = told.mapOffer && { ...told.mapOffer, id, ...reservation }
               if (map) {
                 session.looks = takeMapNotes(session.looks, map)
                 session.queuedMaps = [...session.queuedMaps, map]
               }
-              if (told.startupNotice) session.startupOffer = { id, expires, text: told.startupNotice }
+              if (told.startupNotice) session.startupOffer = { id, ...reservation, text: told.startupNotice }
               try {
                 await saveContext(sessionID, session)
               } catch (error) {
@@ -687,7 +690,7 @@ const plugin: Definition = {
               const pending = { id: event.messageID, text, confirm: () => told.delivered(false, false) }
               // Another prompt can be prepared before the first enqueue event reaches us.
               if (told.hint) {
-                const expires = Date.now() + ADMISSION_WAIT
+                const reservation = admission.reserve()
                 if (pendingNative(session.gauge) && session.gauge.offeredRecovery !== undefined) {
                   const body = told.hint.text
                   session.nativeOffer = {
@@ -695,7 +698,7 @@ const plugin: Definition = {
                     prefix: body.slice(0, 32),
                     length: body.length,
                     digest: promptDigest(body),
-                    expires,
+                    ...reservation,
                   }
                   try {
                     await saveContext(sessionID, session)
@@ -704,7 +707,7 @@ const plugin: Definition = {
                     throw error
                   }
                 }
-                session.queuedHint = { ...pending, hint: told.hint, expires }
+                session.queuedHint = { ...pending, hint: told.hint, ...reservation }
               } else session.pendingNotes = pending
             } else {
               if (told.start) session.starting = told.start
@@ -833,7 +836,7 @@ const plugin: Definition = {
       // Keep all notes in order in the result; only the terminal reads the display text.
       let notice = ''
       await receive(session, async () => {
-        if (done && (session.queuedMaps.length || (session.queuedHint?.expires !== undefined && Date.now() >= session.queuedHint.expires)))
+        if (done && (session.queuedMaps.length || (session.queuedHint && admission.expired(session.queuedHint))))
           await confirmNotes(sessionID, session)
         courier.mapReservations = session.queuedMaps
         const added = await afterTool(courier, before, end, row => {
@@ -1031,20 +1034,20 @@ const plugin: Definition = {
       if ((await sessionRole(data.sessionID)) === 'worker') {
         if (event.type === 'session.compaction.ended' || event.type === 'session.revert.committed')
           await updateWorker(data.sessionID, async () => {
-            const saved = event.type === 'session.compaction.ended' ? await workerState(data.sessionID) : undefined
+            const saved = event.type === 'session.compaction.ended' ? await workerState(data.sessionID, { compacting: true }) : undefined
             editorBatches.delete(data.sessionID)
             await keep(workerKey(data.sessionID), null)
             await keep(`worker-watch:${data.sessionID}`, workerCarry(saved) ?? null)
           })
         if ((event.type === 'session.inbox.cancelled' || event.type === 'session.inbox.enqueued') && data.inboxID)
           await updateWorker(data.sessionID, async () => {
-            const state = await workerState(data.sessionID)
+            const state = await workerState(data.sessionID, { arriving: data.inboxID })
             const offer = state?.offers?.find(item => item.messageID === data.inboxID)
             if (state?.offers && offer) {
               if (event.type === 'session.inbox.cancelled' || !data.item?.payload?.text?.includes(offer.notice)) {
                 retryWorkerChanges(state, offer)
                 state.offers = state.offers.filter(item => item !== offer)
-              } else if (offer.reservedUntil) offer.reservedUntil = 0
+              } else if (offer.reservation) admission.enqueue(offer.reservation)
               await keep(workerKey(data.sessionID), state)
             }
           })
@@ -1076,7 +1079,7 @@ const plugin: Definition = {
           }
           if (event.type === 'session.revert.committed') session.queuedMaps = []
           else if (event.type === 'session.compaction.ended') {
-            if (session.queuedMaps.length) await confirmNotes(data.sessionID, session)
+            if (session.queuedMaps.length) await confirmNotes(data.sessionID, session, true)
             for (const map of session.queuedMaps)
               map.pending = map.pending.flatMap(item => {
                 if (typeof item === 'string') return []
@@ -1107,7 +1110,7 @@ const plugin: Definition = {
           await receive(session, async () => {
             const startup = session.startupOffer
             if (startup?.id === inboxID) {
-              if (text.includes(startup.text)) startup.enqueued = true
+              if (text.includes(startup.text)) admission.enqueue(startup)
               else {
                 session.startupOffer = undefined
                 await saveContext(sessionID, session)
@@ -1115,7 +1118,7 @@ const plugin: Definition = {
             }
             const map = session.queuedMaps.find(item => item.id === inboxID)
             if (map) {
-              if (text.includes(map.text)) delete map.expires
+              if (text.includes(map.text)) admission.enqueue(map)
               else finishMap(session, map, false)
               await saveContext(sessionID, session)
             }
@@ -1131,7 +1134,7 @@ const plugin: Definition = {
             }
             const queued = session.queuedHint
             if (queued?.id === inboxID) {
-              if (text.includes(queued.hint.text)) delete queued.expires
+              if (text.includes(queued.hint.text)) admission.enqueue(queued)
               else {
                 session.queuedHint = undefined
                 await queued.hint.cancel()

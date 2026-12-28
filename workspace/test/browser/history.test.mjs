@@ -553,7 +553,7 @@ test('history cleanup requires confirmation and only removes an interrupted snap
   await page.getByText('Completed example', { exact: true }).waitFor()
   assert.equal(await page.getByText('Interrupted example', { exact: true }).count(), 0)
   assert.deepEqual(
-    (await archiveCall(path, { action: 'list' })).map(row => row.id),
+    (await archiveCall(path, { action: 'list' })).entries.map(row => row.id),
     [other],
   )
 })
