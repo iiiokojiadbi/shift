@@ -25,6 +25,7 @@ import {
 import { editBatch, replaceLines, replacePassage } from '../src/records/replacement'
 import { agentRevision, draftRevisions, storedRevision } from '../src/records/revisions'
 import { checkDecisions } from '../src/records/validation'
+import { LETTER_FORMAT, preparedLetter } from '../src/texts/doctrine'
 import { BOARD, boardWith, check, DECISIONS, EDIT_NOTE, LETTER, WORK } from './fixtures'
 
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.
@@ -60,6 +61,26 @@ test('the letter needs every section, none empty', () => {
   expect(checkLetter('## Where I am\nhere')).toContain('"## Next"')
   expect(checkLetter(LETTER.replace('none', ''))).toContain('"Unverified"')
   expect(sections(LETTER).get('Hold')).toBe('HOLD-THIS')
+})
+
+test('the headings in the instructions can be pasted directly into a valid letter', () => {
+  for (const text of [LETTER_FORMAT, preparedLetter(), preparedLetter(false)]) {
+    const headings = Array.from(text.matchAll(/^- `(## [^`]+)`/gm), match => match[1])
+    expect(headings).toEqual(LETTER_SECTIONS.map(name => '## ' + name))
+    expect(checkLetter(headings.map(heading => heading + '\n\nSample.').join('\n\n'))).toBeNull()
+    expect(checkLetter(LETTER.replace('## Hold', '## Hold:'))).toContain('## Hold')
+  }
+})
+
+test('history requires a single current mode before it can select a continuation', () => {
+  const header = (mode: string) => `---\n${mode}\nresult: shifted\n---\n`
+  for (const mode of ['continue', 'wait', 'native'] as const) {
+    expect(readAbout(header('after: ' + mode)).after).toBe(mode)
+    expect(readAbout(header('then: ' + mode)).after).toBeNull()
+  }
+  for (const mode of ['then: wait\nafter: continue', 'after: wait\nafter: continue', 'after: other']) {
+    expect(readAbout(header(mode)).after).toBeNull()
+  }
 })
 
 test('the board is a state, not a diary', () => {

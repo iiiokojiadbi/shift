@@ -1,5 +1,5 @@
 import { AFTER, SHIFT_REVIEWS } from '../layout'
-import { formatK, frontmatter, isOneOf } from '../markdown'
+import { formatK, isOneOf } from '../markdown'
 import type { AboutMeta, ShiftAfter, ShiftReview } from '../types'
 
 // about, a shift in brief with a strict structure: written once when the shift is accepted and again with its
@@ -49,9 +49,28 @@ export function renderAbout(meta: AboutMeta): string {
   ].join('\n')
 }
 
+const aboutKeys = new Set(['description', 'at', 'after', 'review', 'result', 'tokens', 'session'])
+
+export function shiftMetadata(text: string) {
+  const fields = new Map<string, string>()
+  const lines = text.split(/\r?\n/)
+  if (lines.at(-1) === '') lines.pop()
+  if (lines.shift() !== '---' || lines.pop() !== '---') return fields
+  for (const line of lines) {
+    const split = line.indexOf(':')
+    const field = line.slice(0, split)
+    if (split < 1 || !aboutKeys.has(field) || fields.has(field)) return new Map<string, string>()
+    const value = line.slice(split + 1).trim()
+    // An explicit wait authorizes both a cross-chat offer and automatic expiry.
+    if (field === 'after' && line !== 'after: ' + value) return new Map<string, string>()
+    fields.set(field, value)
+  }
+  return fields
+}
+
 export function readAbout(text: string): About {
-  const meta = frontmatter(text)
-  const after = meta.get('after') ?? meta.get('then') ?? null
+  const meta = shiftMetadata(text)
+  const after = meta.get('after') ?? null
   const review = meta.get('review')
   const result = meta.get('result') ?? null
   // `tokens: 300K → 20K`, also accepts exact counts without K.

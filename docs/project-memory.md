@@ -14,7 +14,7 @@
 
 ## Board and project tasks
 
-Start a working letter when a result would be costly to reconstruct. Use four nonempty level-two headings. Put the [result and evidence](#saved-shifts) in `## Where I am`, the next action and completion check in `## Next`, remaining uncertainties in `## Unverified` and constraints in `## Hold`. Write `none` for an empty section. For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Track cases on the Shift board and keep case-specific decisions on the card. A shift can proceed without a case. Put the card ID and next concrete step in the working letter when a chat needs to resume a tracked case.
+Start a working letter when a result would be costly to reconstruct. Copy the four level-two headings exactly as shown, without a trailing colon. Put the content on the next line. Put the [result and evidence](#saved-shifts) in `## Where I am`, the next action and completion check in `## Next`, remaining uncertainties in `## Unverified` and constraints in `## Hold`. Write `none` for an empty section. For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Track cases on the Shift board and keep case-specific decisions on the card. A shift can proceed without a case. Put the card ID and next concrete step in the working letter when a chat needs to resume a tracked case.
 
 ### Case reads and the board snapshot
 
@@ -81,6 +81,8 @@ Reading or saving in one session leaves the other sessions' observations intact.
 Previously imported documents retain their recorded archive and public pin behavior. Use [private pins](document-hints.md#pin-a-passage) for new highlights.
 
 ## Saved shifts
+
+A saved shift identifies its mode with one `after` field. Only an explicit `after: wait` can offer an unread letter to a different chat. Duplicate or unknown fields cannot authorize recovery.
 
 On confirmed automatic replacement, a valid private working letter can become a completed snapshot marked `after: native`. An unchanged letter revision does not generate repeated entries. Shift never creates a wait for this snapshot. It offers the matching letter only to its own main session and branch, with the current board. A changed board, later letter or competing wait can prevent automatic delivery. Check current records with `shift_read`. Use an explicit restore to inspect a saved snapshot.
 

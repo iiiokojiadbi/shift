@@ -810,7 +810,7 @@ test('access to a saved note follows its original places, including after the no
   const fields = {
     action: 'begin',
     key: 'archive-test',
-    about: 'Pending',
+    about: '---\ndescription: Pending\nafter: wait\n---',
     files: { letter: 'Letter', board: 'Board', '#1': 'Private observation' },
   }
   const id = await request(root, fields)

@@ -33,7 +33,9 @@ For work in progress, the main agent also writes a short letter to itself. After
 
 ## Install
 
-Choose your host. All hosts use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newer on PATH. The host and installer have their own requirements. **Already using Shift?** Check the [upgrade steps](docs/install.md#upgrade-an-existing-project) first, especially if your project needs conversion to SQLite with Shift 0.63.0.
+Choose your host. All hosts use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newer on PATH. The host and installer have their own requirements.
+
+**Upgrading from 0.94.0 or earlier?** Keep the matching client and a complete backup. This version cannot open a 0.94.0 archive, even with settings schema 4. [Prepare and verify a separate project](docs/upgrade.md#upgrading-an-existing-project) before updating any shared installation.
 
 ### Codex
 

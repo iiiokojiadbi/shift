@@ -227,7 +227,12 @@ test('the journal separates reads from prepared context on open, back and refres
 test('a native snapshot shows its saved letter without claiming prompt delivery', async () => {
   const { page, cwd, url } = await workspace()
   const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
-  const id = await call({ action: 'begin', key: 'native', about: 'Before', files: { board: 'Private board', letter: 'Saved native text' } })
+  const id = await call({
+    action: 'begin',
+    key: 'native',
+    about: '---\ndescription: Before\nafter: native\n---',
+    files: { board: 'Private board', letter: 'Saved native text' },
+  })
   await call({
     action: 'finish',
     id,
@@ -255,8 +260,16 @@ test('shift details expose the observed start only and keep references in the de
     '#1': 'Only in archive',
     settings: 'private settings',
   }
-  const id = await call({ action: 'begin', key: 'one', about: 'Before', files })
-  await call({ action: 'finish', id, state: 'complete', about: 'After', limit: 10, session: 'reader', wait: true })
+  const id = await call({ action: 'begin', key: 'one', about: '---\ndescription: Before\nafter: wait\n---', files })
+  await call({
+    action: 'finish',
+    id,
+    state: 'complete',
+    about: '---\ndescription: After\nafter: wait\n---',
+    limit: 10,
+    session: 'reader',
+    wait: true,
+  })
   const continuation = [
     '<shift id="' + id + '">',
     'Work continues.',
@@ -471,6 +484,7 @@ test('workspace Markdown shows immutable context and saved files without source 
     source: 'prompt',
     session: 'session',
     doctrine: '<shift note="worker instructions">\nFollow the project rules.\n</shift>',
+    map: 'Unexpected second map',
     files: [context, '<file path="docs/terms.md">\n# Glossary\n</file>'].join('\n\n'),
   }
   const about = '---\ndescription: A saved shift\nat: 2026-12-01T12:30:00Z\ntokens: 162K → 8K\nsession: demo-main\n---\n'
@@ -529,13 +543,30 @@ test('an explicit Markdown case link in a retained letter opens the matching car
   await page.getByRole('dialog').getByText('From letter', { exact: true }).waitFor()
 })
 
+test('ambiguous history metadata cannot hide the cleanup action behind a native letter', async () => {
+  const { page, url } = await workspace()
+  const snap = { id: 's-1', state: 'pending', about: '---\nafter: wait\nafter: native\n---\n', cleanup: 'token' }
+  await page.route('**/history*', route => route.fulfill({ json: route.request().url().includes('?') ? snap : [snap] }))
+  await page.goto(url)
+  await page.locator('[data-page=history]').click()
+  await page.locator('.entry.shift', { hasText: snap.id }).click()
+  await page.locator('#content').getByRole('button', { name: 'Удалить снимок' }).waitFor()
+})
+
 test('history cleanup requires confirmation and only removes an interrupted snapshot', async () => {
   const { page, cwd, url } = await workspace()
   const path = join(cwd, '.shift/history.db')
-  const add = key => archiveCall(path, { action: 'begin', key, about: key, files: { board: 'BOARD', letter: key } })
+  const add = key =>
+    archiveCall(path, { action: 'begin', key, about: `---\ndescription: ${key}\nafter: wait\n---`, files: { board: 'BOARD', letter: key } })
   const id = await add('Interrupted example')
   const other = await add('Another shift')
-  await archiveCall(path, { action: 'finish', id: other, state: 'complete', about: 'Completed example', limit: 10 })
+  await archiveCall(path, {
+    action: 'finish',
+    id: other,
+    state: 'complete',
+    about: '---\ndescription: Completed example\nafter: wait\n---',
+    limit: 10,
+  })
   await page.goto(url)
   await page.locator('[data-page=history]').click()
   const button = name => page.getByRole('button', { name, exact: true })

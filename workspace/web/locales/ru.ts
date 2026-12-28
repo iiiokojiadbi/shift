@@ -315,7 +315,6 @@ export default {
   expired: 'Снимок больше не хранится.',
   doctrine: 'Инструкция',
   files: 'Записи',
-  map: 'Карта',
   discardShift: 'Удалить снимок',
   discardShiftTitle: 'Удалить {{id}}?',
   discardShiftWarning:

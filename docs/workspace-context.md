@@ -69,7 +69,7 @@ The main agent can call `shift_sizes` at any time. Set `role="worker"` for the w
 
 ## Session context and activity
 
-After registration, **Session context** shows the Shift blocks a host prepared for identified sessions and their main or worker role. Open a snapshot to read the instructions and each prepared file in separate panels. Internal record labels use logical names. Saved paths and captured text stay intact. A worker snapshot shows its short instructions and the available map, user decisions and glossary. Older worker snapshots show only the map that was prepared at the time.
+After registration, **Session context** shows the Shift blocks a host prepared for identified sessions and their main or worker role. Open a snapshot to read the instructions and each prepared file in separate panels. Internal record labels use logical names. Saved paths and captured text stay intact. A worker snapshot shows its short instructions and the available map, user decisions and glossary. Both roles use the same snapshot format. Keep an [earlier session log](upgrade.md#upgrade-the-archive) with its matching client.
 
 **Activity log** lists successful `shift_read` calls separately. Each entry records the resolved record or document path, optional section and exact text the tool returned for the identified session. Opening a document in the user view does not count as an agent read. An explicit letter receipt identifies the session whose adapter acknowledged delivery. Reading a copy in another chat or acknowledging an expiry notice does not create this receipt. Entries without a receipt have unknown delivery status. A snapshot alone does not record a model's reading or reasoning.
 

@@ -105,12 +105,12 @@ Check the result against the request. Can the next reader find the corrected ins
 
 An idea is a possibility to explore later. Use sft idea. ${CASE_READING} When delegating work on a tracked case, give the helper its ID. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Save at the current revision. Use sft web --no-open for a workspace URL. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
 
-export const LETTER_FORMAT = `Use four ## headings. Write "none" for empty sections.
+export const LETTER_FORMAT = `Copy these four Markdown headings exactly, without trailing punctuation. Put the text on the next line. Write "none" for empty sections.
 
-- **${LETTER_SECTIONS[0]}:** the opening paragraph becomes the history description. In 2–3 short sentences (up to ${ABOUT_MAX} characters), give the task, result and key decision. Put evidence and running processes in later paragraphs. Save next steps for Next.
-- **${LETTER_SECTIONS[1]}:** ${NEXT_CONTENT}, with the case ID if applicable.
-- **${LETTER_SECTIONS[2]}:** what is still a hypothesis or has not been checked.
-- **${LETTER_SECTIONS[3]}:** constraints or details you cannot afford to lose.
+- \`## ${LETTER_SECTIONS[0]}\` — the opening paragraph becomes the history description. In 2–3 short sentences (up to ${ABOUT_MAX} characters), give the task, result and key decision. Put evidence and running processes in later paragraphs. Save next steps for Next.
+- \`## ${LETTER_SECTIONS[1]}\` — ${NEXT_CONTENT}, with the case ID if applicable.
+- \`## ${LETTER_SECTIONS[2]}\` — what is still a hypothesis or has not been checked.
+- \`## ${LETTER_SECTIONS[3]}\` — constraints or details you cannot afford to lose.
 
 If needed, get the revision with ${RECORD_TOOL}(action="list", name="letter"). Save with ${RECORD_TOOL}(action="replace", name="letter", revision=…, lines="all", replacement=…). Use revision="new" for a missing internal letter. On conflict reread and reconcile.`
 

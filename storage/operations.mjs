@@ -1,4 +1,5 @@
 import { annotationIndex } from './annotations.mjs'
+import { readAbout } from './documents/anchors.mjs'
 import { contentID, currentRecords, fixedView, recordKey, workingOperation } from './records.mjs'
 import { bindings, sourceIndex } from './sources.mjs'
 
@@ -137,11 +138,7 @@ function save(store, entry, files) {
 }
 
 function explicitWait(entry) {
-  const lines = entry.about.split(/\r?\n/)
-  if (lines[0] !== '---') return false
-  const end = lines.indexOf('---', 1)
-  const modes = lines.slice(1, end).filter(line => /^(after|then):/.test(line))
-  return end > 0 && modes.length === 1 && modes[0] === 'after: wait'
+  return readAbout(entry.about).after === 'wait'
 }
 
 const retiredKey = session => `meta:retired:${contentID(session)}`
@@ -271,6 +268,7 @@ function missed(store, r) {
 
 function deliveryEntry(store, id) {
   const entry = getShift(store, id)
+  checkSnapshot(entry)
   const newer =
     !!entry.completion &&
     explicitWait(entry) &&
@@ -321,6 +319,7 @@ function receipt(store, r) {
   if (r.action === 'received' && current !== undefined && current === r.id) {
     if (!r.deferRotation && r.limit < 1) throw new Error('missing retention limit')
     const entry = getShift(store, current)
+    checkSnapshot(entry)
     markDelivered(store, entry)
     store.shifts.set(current, { ...entry, receipt: { session: r.session, at: new Date().toISOString() } })
     store.waiting.delete(r.session)
@@ -330,8 +329,8 @@ function receipt(store, r) {
 }
 
 function checkSnapshot(request) {
-  if (Object.hasOwn(request.files, 'summary.md') || /^summary_chars:/m.test(request.about))
-    throw Error('Outdated shift format. Restart the client before retrying.')
+  if (Object.hasOwn(request.files, 'summary.md') || readAbout(request.about).after === null)
+    throw Error('Outdated shift format. Preserve the original and use the matching Shift version.')
 }
 
 // A native replacement is already complete. Save its immutable records and
@@ -421,6 +420,7 @@ function finish(store, r) {
   }
   const entry = getShift(store, r.id)
   checkSnapshot(r)
+  checkSnapshot(entry)
   if (entry.state === 'complete' || entry.state === 'failed') {
     if (
       r.state !== entry.state ||

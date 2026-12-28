@@ -393,7 +393,7 @@ export async function execute() {
   } else if (key === 'contexts' && values.kind !== undefined) {
     if (rest.length || !['read', 'prepared'].includes(values.kind))
       throw Error('Use sft contexts --kind read or --kind prepared without an ID.')
-    result = (await projectView(project, key)).filter(row => (row.kind ?? 'prepared') === values.kind)
+    result = (await projectView(project, key)).filter(row => row.kind === values.kind)
   } else result = await projectView(project, key, rest[0], rest[1])
   return output(result, values.json)
 }

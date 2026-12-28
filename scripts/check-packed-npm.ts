@@ -34,6 +34,8 @@ try {
   assert.ok(readme.includes(`/blob/${man.gitHead}/README.ru.md`))
   assert.ok(readme.includes(`/blob/${man.gitHead}/docs/install.md`))
   assert.ok(readme.includes(`/blob/${man.gitHead}/LICENSE)`))
+  const archiveStore = await readFile(join(root, 'archive/store.mjs'), 'utf8')
+  assert.ok(archiveStore.includes(`/blob/${man.gitHead}/docs/upgrade.md#upgrading-an-existing-project`))
   const license = await readFile(join(root, 'LICENSE'), 'utf8')
   assert.equal(license, await readFile(new URL('../LICENSE', import.meta.url), 'utf8'))
   const identifier = license.match(/^SPDX-License-Identifier: (.+)$/m)?.[1]

@@ -50,7 +50,10 @@ function table(db, name, transaction) {
 }
 
 export function archiveStore(db, transaction) {
-  if (db.get(formatKey, { transaction }) !== 'shift-sqlite-v3') throw new Error('unrecognized shift archive')
+  if (db.get(formatKey, { transaction }) !== 'shift-sqlite-v3')
+    throw new Error(
+      'Unrecognized Shift archive. Preserve the original and open it with the matching Shift version. Prepare a separate project before upgrading. See https://github.com/iiiokojiadbi/shift/blob/main/docs/upgrade.md#upgrading-an-existing-project',
+    )
   const buckets = Object.fromEntries(bucketNames.map(name => [name, table(db, name, transaction)]))
   return {
     ...buckets,

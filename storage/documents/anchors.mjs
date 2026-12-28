@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { codeBlocks, shadowBoundaries } from '../../core/src/markdown.ts'
 import { comparePassages, tokenPattern, windowSize as window } from './comparison.mjs'
 
+export { readAbout } from '../../core/src/shift/about.ts'
 export { GLOSSARY } from '../../core/src/layout.ts'
 export { annotationCaption, canonicalLines, relatedText } from '../../core/src/records/places.ts'
 export { agentName, knowledgeFile } from '../../core/src/records/names.ts'

@@ -25,10 +25,18 @@ test('SQLite archives reopen in either layout with the same revisions and delive
   const id = await archiveCall(path, {
     action: 'begin',
     key: 'first',
-    about: 'Starting',
+    about: '---\ndescription: Starting\nafter: wait\n---',
     files: { board: 'Prior', letter: 'Next' },
   })
-  await archiveCall(path, { action: 'finish', id, about: 'Complete', state: 'complete', limit: 2, session: 'reader', wait: true })
+  await archiveCall(path, {
+    action: 'finish',
+    id,
+    about: '---\ndescription: Complete\nafter: wait\n---',
+    state: 'complete',
+    limit: 2,
+    session: 'reader',
+    wait: true,
+  })
   assert.equal(dataPath(path), process.platform === 'win32' ? join(path, 'data.mdb') : path)
   for (const directory of [false, true]) {
     const target = fixture().path
@@ -40,6 +48,24 @@ test('SQLite archives reopen in either layout with the same revisions and delive
     const next = await archiveCall(target, { action: 'working-write', changes: { board: { text: 'After', revision } } })
     assert.notEqual(next['board'].revision, revision)
     assert.deepEqual(await archiveCall(target, read), next)
+  }
+})
+
+test('an incompatible archive directs the reader to a separate project and preserves every byte', async () => {
+  const { path } = fixture()
+  const db = openStore(path)
+  try {
+    db.transactionSync(() => {
+      db.putSync('meta:format', 'shift-sqlite-v2')
+      db.putSync('record:board', { text: 'Preserve this' })
+    })
+  } finally {
+    db.close()
+  }
+  const before = readFileSync(dataPath(path))
+  for (const action of [read, write]) {
+    await assert.rejects(archiveCall(path, action), /matching Shift version.*separate project/)
+    assert.deepEqual(readFileSync(dataPath(path)), before)
   }
 })
 

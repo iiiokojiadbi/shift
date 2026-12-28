@@ -1,6 +1,7 @@
 import { DECISIONS, GLOSSARY, NAMES } from '../../core/src/layout'
-import { fenced, frontmatter } from '../../core/src/markdown'
+import { fenced } from '../../core/src/markdown'
 import { GLOSSARY_LABELS } from '../../core/src/records/glossary'
+import { shiftMetadata } from '../../core/src/shift/about'
 import { mapLinks } from '../navigation'
 import { t } from './i18n'
 import { recordLabel } from './record-labels'
@@ -79,8 +80,8 @@ function numberedGlossary(lines) {
 }
 
 function shiftSummary(row, detail = false) {
-  const meta = frontmatter(row.about)
-  const description = meta.get('description') || (meta.size ? '' : row.about)
+  const meta = shiftMetadata(row.about)
+  const description = meta.get('description') || (row.about.startsWith('---') ? '' : row.about)
   const at = meta.get('at')
   const tokens = meta.get('tokens')
   const summary = document.createDocumentFragment()
@@ -197,7 +198,7 @@ export function renderContext(content, snapshot, reader, glossaryPath) {
   return views.dispose
 }
 function appendPrepared(content, snapshot, views) {
-  for (const name of ['doctrine', 'files', 'map']) {
+  for (const name of ['doctrine', 'files']) {
     const text = snapshot[name]
     if (!text) continue
     const { block, counts } = name === 'files' ? sessionParts(text) : { block: text }
@@ -219,7 +220,7 @@ export function renderShift(content, snap, open, reader, discard, shiftCleanup) 
   const { start } = snap
   const views = snapshotReaders(content, reader, [start?.glossaryPath ?? GLOSSARY])
   content.append(shiftSummary(snap, true))
-  if (frontmatter(snap.about).get('after') === 'native') {
+  if (shiftMetadata(snap.about).get('after') === 'native') {
     content.append(el('h2', () => t('nativeLetter')))
     if (snap.letter) views.append(NAMES.letter, snap.letter, { openCase: open, caseIds: snap.caseIds })
     else content.append(el('p', () => t('missingNativeLetter')))

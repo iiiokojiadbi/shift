@@ -204,8 +204,21 @@ test('native history restores an opted-in letter without making it a wait', asyn
 test('saved shifts and private letters require individual opt-ins and restore never rearms waiting', async () => {
   const { root, dir, parent } = await setup()
   const request = call(root)
-  const id = await request({ action: 'begin', key: 'x', about: 'pending', files: { board: board, letter: 'private-body' } })
-  await request({ action: 'finish', id, about: 'description: private-body', state: 'complete', limit: 2, wait: true, session: 'one' })
+  const id = await request({
+    action: 'begin',
+    key: 'x',
+    about: '---\ndescription: pending\nafter: wait\n---',
+    files: { board: board, letter: 'private-body' },
+  })
+  await request({
+    action: 'finish',
+    id,
+    about: '---\ndescription: private-body\nafter: wait\n---',
+    state: 'complete',
+    limit: 2,
+    wait: true,
+    session: 'one',
+  })
   await enable(dir, { history: true })
   const { repository } = info(dir)
   assert.doesNotMatch(git(repository, 'log', '-p'), /private-body/)

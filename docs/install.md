@@ -13,7 +13,7 @@
 
 Use an interactive terminal session. Check [which launch modes Shift recognizes](adapters.md#slots) before running an unattended command. The workspace CLI and browser work independently of the agent's launch mode.
 
-For existing projects, read the [upgrade checklist](#upgrade-an-existing-project) before updating.
+**Before updating an existing installation**, [check every project that uses it](#upgrade-an-existing-project). Shift 0.94.0 archives are incompatible with this build. Keep the matching version available until you have verified a separate project with the new client.
 
 All hosts use the same release of `@iiiokojiadbi/shift`. Make Bun 1.4.5 or newer available on PATH to every host, including any background service. Check with `bun --version`. Shift uses Bun's built-in SQLite and bundles its tokenizer. npm remains an installation option. A host or package manager may itself need Node.js.
 

@@ -8,7 +8,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { archiveCall } from '../archive.mjs'
-import { contentID } from '../records.mjs'
 import { dataPath } from '../sqlite.mjs'
 import { openStore } from '../store.mjs'
 
@@ -29,8 +28,20 @@ function cliCall(path, request) {
   return task.then(({ stdout }) => JSON.parse(stdout))
 }
 
-const begin = key => ({ action: 'begin', key, about: key, files: { board: 'board', letter: `letter ${key}` } })
-const outcome = (id, options) => ({ action: 'finish', id, about: 'complete', state: 'complete', limit: 1, ...options })
+const begin = key => ({
+  action: 'begin',
+  key,
+  about: `---\ndescription: ${key}\nafter: wait\n---`,
+  files: { board: 'board', letter: `letter ${key}` },
+})
+const outcome = (id, options) => ({
+  action: 'finish',
+  id,
+  about: '---\nafter: wait\nresult: shifted\n---',
+  state: 'complete',
+  limit: 1,
+  ...options,
+})
 const write = (file, text, revision = '', session = '') => ({ action: 'working-write', session, changes: { [file]: { text, revision } } })
 
 test('history reads and incomplete writes never initialize a missing archive', async () => {
@@ -107,10 +118,73 @@ test('working batches and snapshot acceptance use the same revision rules', asyn
   assert.equal((await call({ action: 'working-list' }))['board'].text, 'edited')
 })
 
+test('an outdated or ambiguous mode cannot create or settle a shift', async () => {
+  const path = temporary()
+  const call = request => archiveCall(path, request)
+  const pending = { ...begin('session'), about: modeAbout('wait') }
+  const id = await call(pending)
+  const before = await call({ action: 'read', id })
+  for (const about of [
+    'summary_chars: 3\nthen: continue',
+    '---\nafter: wait\n---broken\nafter: continue\n---\n',
+    '---\nafter: wait\nbroken\n---',
+  ]) {
+    await assert.rejects(call({ ...pending, about }), /Outdated shift format/)
+    await assert.rejects(call(outcome(id, { about, session: 'writer', wait: true })), /Outdated shift format/)
+    assert.deepEqual(await call({ action: 'read', id }), before)
+  }
+  for (const mode of [
+    'after:wait',
+    'after: wait ',
+    'after:  wait',
+    'then: wait',
+    'then: continue',
+    'after: wait\nthen: continue',
+    'after: wait\nafter: wait',
+    'after: other',
+  ]) {
+    const about = pending.about.replace('after: wait', mode)
+    await assert.rejects(call({ ...pending, about }), /Outdated shift format/)
+    await assert.rejects(call(outcome(id, { about, session: 'writer', wait: true })), /Outdated shift format/)
+    assert.deepEqual(await call({ action: 'read', id }), before)
+  }
+  await call(outcome(id, { about: pending.about, session: 'writer', wait: true }))
+  assert.equal(await call({ action: 'waiting', key: 'missed', session: 'reader' }), id)
+})
+
+test.each(['then: wait', 'after:wait', 'after: wait\nafter: native', 'after: wait\n---broken\nafter: continue'])(
+  'pre-existing metadata %s cannot authorize a restore or be replaced by a current client',
+  async mode => {
+    const path = temporary()
+    const call = request => archiveCall(path, request)
+    const about = modeAbout('wait')
+    const id = await call({ ...begin('old'), about })
+    await call(outcome(id, { about, session: 'owner', wait: true }))
+    const pending = await call({ ...begin('pending'), about })
+    const db = openStore(path)
+    try {
+      db.transactionSync(() => {
+        for (const key of ['shifts:' + id, 'shifts:' + pending])
+          db.putSync(key, { ...db.get(key), about: about.replace('after: wait', mode) })
+      })
+    } finally {
+      db.close()
+    }
+    const before = await call({ action: 'list' })
+    assert.equal(await call({ action: 'waiting', key: 'missed', session: 'reader' }), '')
+    assert.equal(await call({ action: 'take', id, session: 'reader' }), '')
+    await assert.rejects(call({ action: 'waiting', session: 'owner', file: 'letter' }), /Outdated shift format/)
+    await assert.rejects(call({ action: 'received', session: 'owner', id, limit: 1 }), /Outdated shift format/)
+    await assert.rejects(call(outcome(pending, { about })), /Outdated shift format/)
+    assert.deepEqual(await call({ action: 'list' }), before)
+    assert.equal((await call({ action: 'waiting', session: 'owner' })).id, id)
+  },
+)
+
 test('removed digest fields cannot create or settle a different snapshot', async () => {
   const path = temporary()
   const call = r => archiveCall(path, r)
-  const pending = { ...begin('original'), about: '---\ntokens: unknown\nsession: writer\n---' }
+  const pending = { ...begin('original'), about: '---\nafter: wait\ntokens: unknown\nsession: writer\n---' }
   const old = pending.about.replace('session:', 'summary_chars: unknown\nsession:')
   await assert.rejects(call({ ...pending, about: old }), /Outdated shift format/)
   const id = await call(pending)
@@ -283,15 +357,16 @@ test('context records require a workspace identity and store only the prepared s
   writeFileSync(identity, workspaceID)
   const row = await call(main)
   assert.equal(await call({ ...main, source: 'shift-start' }), null)
-  const child = await call(contextFor('session', { host: 'codex', role: 'worker', map: 'Prepared map' }))
+  const incomplete = { action: 'context-put', session: 'session', host: 'codex', role: 'worker', source: 'prompt', map: 'Ignored' }
+  await assert.rejects(call(incomplete), /invalid prepared context/)
   const prepared = { doctrine: 'Worker instructions', files: 'Shared records', glossaryPath: 'terms.md' }
-  const worker = await call(contextFor('session', { host: 'codex', role: 'worker', ...prepared }))
+  const worker = await call({ ...incomplete, ...prepared })
+  assert.equal(await call(contextFor('session', { host: 'codex', role: 'worker', ...prepared })), null)
   assert.deepEqual(await call({ action: 'context-read', id: worker.id }), { ...worker, ...prepared })
   const updated = await call({ ...main, doctrine: 'New doctrine' })
-  assert.deepEqual(await call(contextList), [updated, worker, child, row])
+  assert.deepEqual(await call(contextList), [updated, worker, row])
   assert.deepEqual(await call({ ...contextList, host: 'pi', role: 'main', session: 'session', limit: 1 }), [updated])
   assert.deepEqual(await call({ action: 'context-read', id: row.id }), { ...row, doctrine: main.doctrine, files: main.files })
-  assert.deepEqual(await call({ action: 'context-read', id: child.id }), { ...child, map: 'Prepared map' })
   assert.equal(existsSync(path), false)
 
   writeFileSync(identity, '09bfee0f-8d38-45cf-aa4c-66ca30be6f3e')
@@ -391,35 +466,24 @@ test('context retention charges repeated answers at full size across streams', a
   assert.equal(rows.at(-1).session, '1')
 })
 
-test('legacy context bodies keep their original IDs, prepared digest and retention', async () => {
+test('an incompatible context database is preserved even when the workspace changes', async () => {
   const path = temporary()
-  const call = r => archiveCall(path, r)
   writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
-  const db = openStore(contextFile(path))
-  const id = 'c-000000000001'
-  const old = contextFor('old')
-  const body = { doctrine: old.doctrine, files: old.files }
-  const row = { id, session: old.session, host: old.host, role: old.role, source: old.source, at: new Date().toISOString() }
+  const file = contextFile(path)
+  const db = openStore(file)
   try {
     db.transactionSync(() => {
       db.putSync('format', 'shift-context-v1')
-      db.putSync('workspace', workspaceID)
-      db.putSync('sequence', 1)
-      db.putSync(`row/${id}`, { ...row, digest: contentID(JSON.stringify(body)), bytes: 31 })
-      db.putSync(`body/${id}`, body)
-      db.putSync('payload/orphan', { text: 'already expired' })
+      db.putSync('workspace', 'another workspace')
+      db.putSync('row/c-000000000001', { session: 'prior' })
     })
-    assert.equal(await call(old), null)
-    await call(contextFor('new'))
-    assert.equal(db.get('payload/orphan'), undefined)
-    assert.deepEqual(await call({ action: 'context-read', id }), { ...row, kind: 'prepared', ...body })
-    for (let i = 0; i < 8; i++) await call({ ...old, files: String(i) })
-    assert.equal(db.get(`body/${id}`), undefined)
-    assert.equal(await call({ action: 'context-read', id }), null)
-    assert.equal((await call({ action: 'context-read', id: 'c-000000000002' })).files, old.files)
   } finally {
     db.close()
   }
+  const before = readFileSync(file)
+  await assert.rejects(archiveCall(path, contextList), /Unrecognized Shift context database/)
+  await assert.rejects(archiveCall(path, contextFor('new')), /Unrecognized Shift context database/)
+  assert.deepEqual(readFileSync(file), before)
 })
 
 test('document revisions serialize processes and reconcile changed, removed and restored Markdown', async () => {
@@ -541,7 +605,20 @@ test('wait expiry counts only completed shifts and grants existing waits a whole
   }
   const old = await save('original', 'wait', false)
   const cont = await save('automatic', 'continue', false)
-  const unknown = await save('unknown', 'other', false)
+  const unknown = await save('unknown', 'wait', false)
+  const malformed = await save('malformed', 'wait', false)
+  // A pre-existing unrecognized selection must survive rotation. Current writes reject it.
+  const db = openStore(path)
+  try {
+    db.transactionSync(() => {
+      const key = 'shifts:' + unknown
+      db.putSync(key, { ...db.get(key), about: modeAbout('other') })
+      const changed = 'shifts:' + malformed
+      db.putSync(changed, { ...db.get(changed), about: modeAbout('wait').replace('after: wait', 'after:wait') })
+    })
+  } finally {
+    db.close()
+  }
   const pending = await call(begin('unfinished'))
   const failed = await call(begin('failed'))
   await call(outcome(failed, { state: 'failed', expireWait: true }))
@@ -563,6 +640,7 @@ test('wait expiry counts only completed shifts and grants existing waits a whole
   assert.equal((await status('one', first)).notice.id, first)
   assert.equal((await status('automatic', cont)).id, cont)
   assert.equal((await status('unknown', unknown)).id, unknown)
+  assert.equal((await status('malformed', malformed)).id, malformed)
   assert.equal((await call({ action: 'read', id: pending })).state, 'pending')
 })
 

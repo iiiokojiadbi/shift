@@ -594,10 +594,10 @@ test('size table shows only sizes and the three newest available letters', async
     const id = await archiveCall<string>(project, {
       action: 'begin',
       key,
-      about: key,
+      about: `---\ndescription: ${key}\nafter: wait\n---`,
       files: { board: key, letter: 'Private sample' },
     })
-    await archiveCall(project, { action: 'finish', id, state: 'complete', about: key, limit: 30 })
+    await archiveCall(project, { action: 'finish', id, state: 'complete', about: `---\ndescription: ${key}\nafter: wait\n---`, limit: 30 })
   }
   const report = await tool('shift_sizes').run({}, callOn(project))
   expect(report).toHaveProperty('result')

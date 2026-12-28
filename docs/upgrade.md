@@ -31,11 +31,17 @@ To recover a project, use a trusted bare repository or a fresh bare clone of the
 
 ### Review the project first
 
-This build requires the current SQLite archive and private backup format 3. A settings version alone does not establish compatibility. A fresh project can start normally. Keep an existing project on its matching release until its data has been checked on a copy. Stop writers before copying. Preserve the complete working directory, private memory, settings, backup history, cases and drafts.
+**If you use Shift 0.94.0, keep it available.** Both releases use settings schema 4. The project archive changes from `shift-sqlite-v2` to `shift-sqlite-v3` and the private backup requires format 3. The new client refuses the earlier archive. If you see `Unrecognized Shift archive`, stop and return to the client that wrote it. The message alone cannot identify that version.
+
+Check each project that shares the installation. A fresh project can start normally. Keep an existing project on its matching release until its data has been checked on a copy. Stop writers before copying. Preserve the complete working directory, private memory, settings, backup history, cases and drafts.
 
 ### Upgrade the archive
 
-This build does not convert earlier stores. Do not start a new archive over an incompatible one. Use the matching installed client to inspect and export the original data. Prepare a separate project for the new format. Keep procedures in ordinary skills and retain each useful explanation as an annotation with explicit connections. Check the meaning of every link, the claims that depend on each source and any unresolved warnings. Never manufacture a successful check from the existence of a file.
+This build does not convert earlier stores. Do not start a new archive over an incompatible one. Use the matching installed client to inspect and export the original data. For 0.94.0, use its own `sft backup status` and `sft backup restore` to verify an independent source copy if private versions are enabled. Keep a separate complete backup including items omitted from [private history](#private-memory-versions).
+
+Start a separate project with the new client in an isolated profile. Keep the original `.shift/` with the original project. Do not copy the old databases into the new project. Keep the earlier session log (`context.db`) with its matching client too. The new journal stores the instructions and files for both roles. It leaves an incompatible log untouched.
+
+Transfer working records through the new client's record tools. Keep procedures in ordinary skills and retain each useful explanation as an annotation with explicit connections. Check the meaning of every link, the claims that depend on each source and any unresolved warnings. Never manufacture a successful check from the existence of a file.
 
 ### Update the installed plugin
 
@@ -43,7 +49,7 @@ Test the target build in an isolated profile with the new copy. Compare the user
 
 ### Verify and continue
 
-Use `shift_setup(section="migration")` and inspect the map, annotation IDs, pending checks and an ordinary round trip through private backup and restore. Verify the intended readers can follow the connections. Review project Git exclusions. Retain the old copy for historical reads with its matching client. Switch all clients together only after verifying the copy and agreeing on the change. Restart in a fresh conversation so the instructions and tools agree.
+Use `shift_setup(section="migration")` and inspect the map, annotation IDs, pending checks and an ordinary round trip through private backup and restore. Verify the intended readers can follow the connections. Review project Git exclusions. Retain the old copy for historical reads with its matching client. Check that pending deliveries and drafts have been accounted for. Switch all clients together only after verifying the copy and agreeing on the change. To roll back, reopen the preserved project with its original clients. If work continued after the switch, preserve both projects and reconcile the new changes first. Restart in a fresh conversation so the instructions and tools agree.
 
 ## Move from Managed to Shadow Docs
 

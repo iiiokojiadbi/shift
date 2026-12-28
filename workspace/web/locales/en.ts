@@ -312,7 +312,6 @@ export default {
   expired: 'This snapshot is no longer available.',
   doctrine: 'Instructions',
   files: 'Records',
-  map: 'Map',
   discardShift: 'Delete snapshot',
   discardShiftTitle: 'Delete {{id}}?',
   discardShiftWarning:

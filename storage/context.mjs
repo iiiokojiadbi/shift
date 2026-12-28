@@ -10,7 +10,8 @@ const historyLimit = 100
 const sessionLimit = 8
 const totalBytes = 32 * 1024 * 1024
 const blockBytes = 4 * 1024 * 1024
-const contextFormat = 'shift-context-v1'
+const contextFormat = 'shift-context-v2'
+const incompatibleContext = 'Unrecognized Shift context database. Keep context.db with its matching client and use a separate project.'
 const rows = { start: 'row0', end: 'row/', reverse: true }
 const empty = action => (action === 'context-list' ? [] : null)
 
@@ -24,8 +25,8 @@ function workspace(dir) {
 }
 
 function publicRow(row) {
-  const { digest: _digest, payload: _payload, bytes: _bytes, kind = 'prepared', ...summary } = row
-  return { ...summary, kind }
+  const { payload: _payload, bytes: _bytes, ...summary } = row
+  return summary
 }
 
 function sameStream(previous, current) {
@@ -33,7 +34,7 @@ function sameStream(previous, current) {
     previous.session === current.session &&
     previous.host === current.host &&
     previous.role === current.role &&
-    (previous.kind ?? 'prepared') === current.kind
+    previous.kind === current.kind
   )
 }
 
@@ -58,8 +59,6 @@ function observedContent(view, kind) {
       throw new Error('invalid context read')
     return { metadata: { path, ...(heading === undefined ? {} : { heading }) }, body: { text } }
   }
-  // Older adapters send only a map for workers. Keep those snapshots in their original shape.
-  if (view.role === 'worker' && typeof view.map === 'string' && view.map) return { metadata: {}, body: { map: view.map } }
   if (typeof view.doctrine === 'string' && view.doctrine && (view.files === null || typeof view.files === 'string')) {
     return { metadata: {}, body: { doctrine: view.doctrine, files: view.files } }
   }
@@ -98,7 +97,7 @@ function saveContext(db, view) {
   const payload = contentID(JSON.stringify(body))
   if (kind === 'prepared') {
     const last = current.find(row => sameStream(row, stream))
-    if ((last?.payload ?? last?.digest) === payload) return null
+    if (last?.payload === payload) return null
   }
 
   const sequence = (db.get('sequence') ?? 0) + 1
@@ -122,16 +121,14 @@ function saveContext(db, view) {
       (same && sessionCount >= sessionLimit)
     ) {
       db.removeSync(`row/${previous.id}`)
-      if (!previous.payload) db.removeSync(`body/${previous.id}`)
       continue
     }
-    if (previous.payload) kept.add(previous.payload)
+    kept.add(previous.payload)
     total += previous.bytes
     retained++
     if (same) sessionCount++
   }
-  // Older writers can evict rows without knowing about shared bodies. Sweep keys
-  // in the same transaction, without loading the retained documents into memory.
+  // Evict bodies only after checking every retained reference.
   for (const key of db.getKeys({ start: 'payload/', end: 'payload0' })) {
     if (!kept.has(key.slice('payload/'.length))) db.removeSync(key)
   }
@@ -156,7 +153,7 @@ function listContext(db, request, transaction) {
     if (session !== undefined && session !== value.session) continue
     if (host !== undefined && host !== value.host) continue
     if (role !== undefined && role !== value.role) continue
-    if (kind !== undefined && kind !== (value.kind ?? 'prepared')) continue
+    if (kind !== undefined && kind !== value.kind) continue
     result.push(publicRow(value))
     if (result.length === limit) break
   }
@@ -177,7 +174,7 @@ export async function contextCall(archivePath, request) {
     if (write)
       return db.transactionSync(() => {
         const format = db.get('format')
-        if (format !== contextFormat && db.getCount() > 0) throw new Error('unrecognized Shift context database')
+        if (format !== contextFormat && db.getCount() > 0) throw new Error(incompatibleContext)
         if (db.get('workspace') !== identity) {
           const sequence = db.get('sequence')
           db.clearSync()
@@ -189,7 +186,10 @@ export async function contextCall(archivePath, request) {
       })
 
     return readStore(db, transaction => {
-      if (db.get('format', { transaction }) !== contextFormat) return empty(request.action)
+      if (db.get('format', { transaction }) !== contextFormat) {
+        if (db.getCount() > 0) throw new Error(incompatibleContext)
+        return empty(request.action)
+      }
       if (db.get('workspace', { transaction }) !== identity) return empty(request.action)
       if (request.action === 'context-list') return listContext(db, request, transaction)
       if (request.action === 'context-start') {
@@ -204,8 +204,7 @@ export async function contextCall(archivePath, request) {
       if (typeof id !== 'string' || !/^c-[a-f0-9]{12}$/.test(id)) return null
       const row = db.get(`row/${id}`, { transaction })
       if (!row || row.kind === 'start') return null
-      const key = row.payload ? `payload/${row.payload}` : `body/${id}`
-      return { ...publicRow(row), ...db.get(key, { transaction }) }
+      return { ...publicRow(row), ...db.get('payload/' + row.payload, { transaction }) }
     })
   } finally {
     db.close()

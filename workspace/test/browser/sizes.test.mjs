@@ -437,10 +437,12 @@ test('both size previews open the live annotation by ID without parsing its titl
 test('letter estimates open the last completion and handle archived letters expiring while the report is visible', async () => {
   const { page, url, cwd } = await workspace()
   const db = join(cwd, '.shift/history.db')
-  const add = key => archiveCall(db, { action: 'begin', key, about: key, files: { board: 'BOARD', letter: key } })
+  const add = key =>
+    archiveCall(db, { action: 'begin', key, about: `---\ndescription: ${key}\nafter: wait\n---`, files: { board: 'BOARD', letter: key } })
   const latest = await add('Last completed')
   const prior = await add('Completed earlier')
-  for (const id of [prior, latest]) await archiveCall(db, { action: 'finish', id, state: 'complete', about: 'Completed', limit: 10 })
+  for (const id of [prior, latest])
+    await archiveCall(db, { action: 'finish', id, state: 'complete', about: '---\ndescription: Completed\nafter: wait\n---', limit: 10 })
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   await page.locator('[data-size=estimate] [aria-label]').click()

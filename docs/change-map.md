@@ -102,6 +102,8 @@ Keep the optional list outside [board revisions](../core/src/tools/shift-read.ts
 
 **Start with** [Loop](../core/src/shift/loop.ts), [observations](../core/src/context/observations.ts) and [local context store](../storage/context.mjs).
 
+The [history reader](../core/src/shift/about.ts) parses the single `after` field for both core recovery and storage. The [bundled helpers](../storage/documents/anchors.mjs) expose the same parser to the archive. Test invalid modes at acceptance, settlement and missed-letter selection.
+
 For the first user input in a new main chat, trace `missedShift` from [prompt delivery](../core/src/context/delivery.ts) or the [installed hook](../adapters/codex/hooks/run.ts) to [history selection](../storage/operations.mjs). Check the priority of the chat’s own wait, an eligible letter in another chat and the status of an unfinished attempt. A status notice must never authorize `take`.
 
 Each adapter captures its prepared block and the Shift continuation before mixing in user input. Join separate events only for the same shift ID, original snapshot digest, host and session. The [web route](../workspace/server/routes.mjs) uses the [startup view](../workspace/project.ts). Keep archive reads available to the CLI and tools.
@@ -118,7 +120,7 @@ Resolve names before role and revision checks. The [CLI](../workspace/cli/comman
 
 Project settings, snapshots and the working view use the current format only. Check [archive tests](../storage/test/archive.test.mjs) and [backup round trips](../workspace/test/backup.test.mjs).
 
-Use [record labels](../workspace/web/record-labels.ts) for the sidebar, map, links, code search, size tree and activity log. Keep canonical keys for [working records](../core/src/records/working.ts), [history](../core/src/project/archive.ts), links and size targets. Check session tags, notices, batched reads, adapter schemas and [older context snapshots](../workspace/web/records.js). Check that copying numbered glossary reads and wrapped inline commands from the [reader](../workspace/web/components/reader.tsx) preserves their text.
+Use [record labels](../workspace/web/record-labels.ts) for the sidebar, map, links, code search, size tree and activity log. Keep canonical keys for [working records](../core/src/records/working.ts), [history](../core/src/project/archive.ts), links and size targets. Check session tags, notices, batched reads, adapter schemas and [prepared instructions and files for both roles](../workspace/web/records.js). Check that copying numbered glossary reads and wrapped inline commands from the [reader](../workspace/web/components/reader.tsx) preserves their text.
 
 **Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [role restrictions](../core/test/tools.test.ts), [context views](../workspace/test/browser/history.test.mjs).
 
