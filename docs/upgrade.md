@@ -27,6 +27,10 @@ Use `sft backup log` and `sft backup diff COMMIT` to choose a version. To bring 
 
 To recover a project, use a trusted bare repository or a fresh bare clone of the remote. Run `sft backup restore BARE-REPO TARGET` for the local tip, or append a commit ID or the project branch from status. A shared repository requires an explicit selection. TARGET must have no `.shift`. Shift rebuilds and reopens the databases, compares their logical data with the selected tree and publishes the verified directory. Check the restored board, links, cases and settings. Backups stay disabled and old deliveries stay inactive. Keep the original repository until recovery is verified.
 
+Before moving a project, save both startup maps and the full map from the original location. Include local documents and skill files that Git ignores in a separate private backup. Two restored copies can agree while both lack the same file.
+
+At the new location, compare the document paths, descriptions, named passages and pins with the original. Shift checks the physical project directory as well as the file text. A restored database can contain descriptions that no longer appear on the map. Inspect the current files before [preparing the hints again](document-hints.md#private-hints-and-virtual-sections). Recheck [source bindings](source-checks.md#bind-and-recheck-a-claim) separately. Verify [skill connections](knowledge.md#supplement-an-installed-skill) in a client that lists the intended skills. A missing skill can hide the entire attached annotation from that reader.
+
 ## Upgrading an existing project
 
 ### Review the project first
