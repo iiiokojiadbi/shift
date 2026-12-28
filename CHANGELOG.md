@@ -2,6 +2,25 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.95.0
+
+### Upgrade note
+
+- **Before updating a project from 0.94.0 or earlier, keep its matching clients and a complete backup.** The archive and private backup formats have changed. Settings schema 4 alone does not establish compatibility. [Prepare and verify a separate project](docs/upgrade.md#upgrading-an-existing-project) before switching clients. The new version leaves incompatible archives and session logs untouched. There is no in-place conversion.
+
+### Changed
+
+- [Annotations](docs/annotations.md) now hold observations and explanations in Markdown. One ID connects a note to documents, code, glossary terms and skills. The map and the workspace use those same connections. Follow them in either direction with [graph queries](docs/annotations.md#read-the-graph).
+- Keep procedures in [ordinary skills](docs/knowledge.md#supplement-an-installed-skill). Project notes stay local. Additions to a specific user skill can follow it across projects when the client confirms its identity.
+- [Mixed reads](docs/record-edits.md#batch-reads-and-partial-results) share one snapshot per document. With partial results enabled, errors keep their position in the batch.
+- [Working letter instructions](docs/project-memory.md#board-and-project-tasks) show the four headings exactly as the validator expects them.
+
+### Fixed
+
+- An edit to an unrelated annotation no longer prevents a waiting letter from reaching its reader.
+- OpenCode waits for the matching compaction to settle before preparing the next context. A missed cancellation can release the reserved notice after reload.
+- In pi, a skill note can reach the first request after automatic continuation.
+
 ## 0.94.0
 
 ### Upgrade note
