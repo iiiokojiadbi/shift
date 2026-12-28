@@ -3309,7 +3309,7 @@ test('Neither a suffix nor its full heading can prepare a passage with a conflic
   await edit(root, { action: 'annotate', path, revision: inspection.revision, section, lines: 'remove', replacement: '' })
   const ready = JSON.parse(await edit(root, { action: 'prepare', path, sections: ['Setup'] }))
   expect(ready.source).toBe('2 | ## Setup\n3 | New procedure.')
-  expect(ready.sections).toEqual([{ title: section, summary: '' }])
+  expect(ready.sections).toEqual([{ title: section }])
 }, 15000)
 
 test('Shadow targets inspect selectively and commit all hints of a file in one revision', async () => {
@@ -3399,8 +3399,9 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
   expect(JSON.stringify(focused)).not.toContain(setup.replacement)
   const [prepared] = await prepare({ path, sections: ['Setup'] })
   expect(prepared.source).toBe('2 | ## Setup\n3 | Check the settings file before starting up.')
-  expect(prepared.sections).toEqual([{ title: 'Guide → Setup', summary: '' }])
+  expect(prepared.sections).toEqual([{ title: 'Guide → Setup' }])
   const details = JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
+  expect(details.sections).toContainEqual({ title: 'Guide → Setup' })
   expect(details.unverified[0].description).toBe(description.replacement)
   expect(details.sections.length).toBe(5)
   expect(prepared).toMatchObject({ descriptionState: 'review', previousDescription: description.replacement })

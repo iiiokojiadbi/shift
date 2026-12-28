@@ -35,7 +35,9 @@ shift_record(action="prepare", path="docs/manual.txt", full=true)
 shift_record(action="annotate", path="docs/manual.txt", revision="h-…", section="Token renewal", lines="7-12", replacement="")
 ```
 
-The title works in `doc_outline`, the full map, the workspace and `shift_read`. An optional one-line replacement appears with that range. A title without lines cannot add a label to a regular heading. Use `lines="remove"` with the exact virtual title and an empty replacement to remove the range. To edit the document itself use the [document revision](records.md#layout) from a numbered read.
+The title works in `doc_outline`, the full map, the workspace and `shift_read`. An optional one-line replacement appears with that range. Use `lines="remove"` with the exact virtual title and an empty replacement to remove the range. To edit the document itself use the [document revision](records.md#layout) from a numbered read.
+
+In the `sections` returned by `inspect` and `prepare`, an ordinary heading has only a `title`. Use it to select text. Put search terms for choosing the file in its description. Only a named range can carry a private `summary`.
 
 A selection can cover up to 4,096 lines and 262,144 UTF-16 units, counting internal line breaks as LF. Shift checks each selected heading before merging overlapping ranges. For an oversized parent, choose smaller headings or use `allowLarge=true` with `sections` to read the parent. The limit on saved ranges still applies.
 

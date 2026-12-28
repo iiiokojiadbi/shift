@@ -601,6 +601,23 @@ test('A warm private pin reuses the outline without persisting the quoted passag
   }
 })
 
+test('a file description cannot be replaced by a label for an ordinary heading', async () => {
+  const { path, call } = fixture()
+  writeFileSync(path, '# Guide\n## Retry\nCheck the queue.')
+  await call({ action: 'shadow-write', revision: (await prepare(call)).revision, text: 'Find retry policy.' })
+  const { revision } = await prepare(call)
+  const label = { section: 'Guide → Retry', text: 'Retry policy' }
+  await assert.rejects(call({ action: 'shadow-write', revision, ...label }), /file description or name a passage/)
+  await assert.rejects(
+    call({ action: 'shadow-annotate', revision, hints: [{ section: '', text: 'Changed' }, label] }),
+    /file description or name a passage/,
+  )
+  const view = await call({ action: 'shadow-inspect', prepare: true, sections: ['Retry'] })
+  assert.equal(view.hints.description, 'Find retry policy.')
+  assert.deepEqual(view.prepared.ranges, [{ first: 1, after: 3 }])
+  assert.deepEqual(view.positions, [])
+})
+
 test('Old heading hints and startup selections never return to navigation or pending review', async () => {
   const { root, path, call } = fixture()
   const file = 'guide.md'

@@ -195,10 +195,9 @@ export function sectionRange(text: string, title: string, shadow: HeadingMode = 
   const virtual = shadow && hints?.sections.find(row => row.first !== undefined && row.title === title)
   if (virtual) return { first: virtual.first!, after: virtual.after }
   const pending = shadow && hints?.reviews?.find(row => row.title === title)
+  // A candidate for a named passage never authorizes an ordinary heading.
+  if (pending) throw Error(`${reviewLabel(pending)}. Read the whole file with numbered=true to check the source.`)
   const literal = headings(text, shadow)
-  // A real heading can still be read from disk if only its summary is stale.
-  if (pending && (pending.virtual || !pending.candidate))
-    throw Error(`${reviewLabel(pending)}. Read the whole file with numbered=true to check the source.`)
   // A knowledge title may contain literal arrows or closing hashes. Prefer
   // that spelling, but use the outline's boundaries for both paths and IDs.
   const matches = shadow ? [shadowHeading(text, title, shadow)] : literal.filter(h => h.title === title)

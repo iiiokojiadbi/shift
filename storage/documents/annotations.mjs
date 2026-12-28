@@ -125,7 +125,7 @@ export function prepareHints(snapshot, { hints, anchors, positions }, { sections
     }
     const address = anchors().address(title)
     // Like a section read, never reinterpret a lost full path as a suffix.
-    const unresolved = hints.reviews?.some(row => (row.title === title || row.title === address) && (row.virtual || !row.candidate))
+    const unresolved = hints.reviews?.some(row => row.title === title || row.title === address)
     if (unresolved || !address || !anchors().unique(address))
       return { error: 'Cannot prepare a missing, ambiguous or pending virtual section. Use a current full path or read the whole file.' }
     const target = anchors().range(title)

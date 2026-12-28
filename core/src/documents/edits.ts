@@ -64,7 +64,7 @@ export async function documentVersion(
 }
 
 type Bounds = { first: number; after: number }
-type Position = Partial<Bounds> & { title: string; virtual?: boolean; location: string; state: string; candidate?: Bounds }
+type Position = Partial<Bounds> & { title: string; location: string; state: string; candidate?: Bounds }
 type Inspection = {
   stamp: string
   text: string
@@ -287,7 +287,7 @@ function inspectionReport(
   const positionsByTitle = new Map(positions.map(row => [row.title, row]))
   function report(title: string) {
     const pos = positionsByTitle.get(title)
-    if (!pos) return { title, summary: byTitle.get(title) ?? '' }
+    if (!pos) return { title }
     const { first, after, candidate, ...rest } = pos
     return {
       ...rest,
@@ -303,7 +303,7 @@ function inspectionReport(
   if (!focused) for (const row of positions) if (options.details || row.state === 'review') titles.add(row.title)
   const missing = []
   for (const name of options.sections ?? []) {
-    if (positionsByTitle.get(name)?.virtual || reviews.has(name)) titles.add(name)
+    if (positionsByTitle.has(name) || reviews.has(name)) titles.add(name)
     else {
       try {
         titles.add(shadowHeading(text, name, shadowMode(path), headings).address)
@@ -344,7 +344,7 @@ function inspectionReport(
     ...((!focused || prepared) && reviews.has('') ? { descriptionState: 'review', previousDescription } : {}),
     counts: {
       headings: headings.length,
-      virtual: positions.filter(p => p.virtual).length,
+      virtual: positions.length,
       hints: hints.sections.filter(row => row.summary).length,
       pins: hints.sections.filter(row => row.pin).length,
       review: reviews.size,
