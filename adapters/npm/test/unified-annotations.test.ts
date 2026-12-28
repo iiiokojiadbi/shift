@@ -286,7 +286,9 @@ test('a client-confirmed skill has isolated global and local additions, even wit
   expect((await annotationGraph(await a.load([{ ...skill, file: alias }]))).edges).toHaveLength(2)
   await writeFile(file, source.replace('twice', 'once'))
   const updated = await a.load([skill])
-  expect(await a.run({ annotation: 'review' }, [skill])).toContain(global.id)
+  const review = await a.run({ annotation: 'review' }, [skill])
+  expect(review).toContain(global.id + ' browser [global] · review Observe the loading flag.')
+  expect(review).toContain(issue.id + ' browser [project] · review Local login instructions')
   const changed = (await skillDelivery(cold, [skill]))!
   const active = (await changed.offer(offered.receipt))!
   expect(active.text).toContain('review before use')

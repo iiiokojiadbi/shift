@@ -124,8 +124,9 @@ function caption(item: IndexRow) {
 export function annotationLine(p: Project, item: IndexRow) {
   const reason = caption(item) || (item.places[0] ? label(p, item.places[0]) : '')
   const skill = item.places.map(place => visibleSkill(p, place.path)).find(Boolean)
-  const scope = skill ? skill.name + ' [' + (item.id.startsWith('G#') ? 'global' : 'project') + '] · ' : ''
-  return '- ' + item.id + ' ' + scope + (item.places.some(pending) ? '· review ' : '') + reason
+  const scope = skill ? skill.name + ' [' + (item.id.startsWith('G#') ? 'global' : 'project') + '] ' : ''
+  const status = item.places.some(pending) ? '· review ' : skill ? '· ' : ''
+  return '- ' + item.id + ' ' + scope + status + reason
 }
 
 function compareNotes(a: string, b: string) {

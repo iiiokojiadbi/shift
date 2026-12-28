@@ -1418,6 +1418,56 @@ test('pi uses the active session settings for model overrides, disabling and the
   expect(await pi.call('shift_status')).toContain('replacement is off')
 })
 
+test('pi anchors skill notes to the accepted continuation across replay and restart', async () => {
+  const root = await project({ '.shift/letter': LETTER, '.shift/board': BOARD, '.shift/decisions': 'none' })
+  const file = join(root, 'skills/demo/SKILL.md')
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, '# A procedure')
+  const skill = { name: 'demo', filePath: file, description: 'Demo skill', sourceInfo: { scope: 'user' } }
+  const fields = { action: 'global-note', file, input: { text: 'One continuation hint.' } }
+  const preview = native.query<{ revision: string }>(root, fields)
+  native.query(root, { ...fields, revision: preview.revision })
+  const h = load(root)
+  let sent: Record<string, unknown> | undefined
+  h.api.sendMessage = message => {
+    sent = { ...message }
+    return h.sent.push(message.content)
+  }
+  await h.on('session_start')
+  expect(await h.call('shift', { review: 'no_changes_needed', after: 'continue' })).toContain('Shift accepted')
+  await h.on('agent_settled', { aborted: false })
+  expect(h.sent).toHaveLength(1)
+  const resumed = { role: 'custom', timestamp: 10, ...sent }
+  const system = { role: 'system', sections: { skills: formatSkillsForPrompt([skill as never]) } }
+  const before = (host: ReturnType<typeof load>) =>
+    host.on('before_agent_start', {
+      messageType: 'custom',
+      systemPromptOptions: { sections: {}, contextFiles: [], skills: [skill], selectedTools: ['read'] },
+    })
+  const context = async (host: ReturnType<typeof load>, messages: unknown[]) =>
+    JSON.stringify((await host.on('context_with_system', { messages })) ?? '')
+  await before(h)
+  expect(await context(h, [system, { ...resumed, details: undefined }])).not.toContain('One continuation hint.')
+  expect(await context(h, [system, { ...resumed, customType: 'other' }])).not.toContain('One continuation hint.')
+  expect(await context(h, [{ role: 'system', sections: {} }, resumed])).not.toContain('One continuation hint.')
+  const admitted = await context(h, [system, resumed])
+  expect(admitted.match(/One continuation hint/g)).toHaveLength(1)
+  expect(await context(h, [system, resumed])).toBe(admitted)
+  const next = load(root)
+  next.saved.push(...h.saved)
+  await next.on('session_start')
+  await before(next)
+  const replay = await context(next, [
+    system,
+    { ...resumed, timestamp: 11 },
+    { role: 'assistant', timestamp: 12, content: 'Working' },
+    { role: 'user', timestamp: 13, content: 'Status' },
+  ])
+  expect(replay.match(/One continuation hint/g)).toHaveLength(1)
+  expect(JSON.parse(replay).messages[2].content).toContain('One continuation hint.')
+  expect(next.sent).toHaveLength(0)
+})
+
 test.each([false, true])('pi checks the final skill list and restores only branch-local notices, project=%s', async started => {
   const root = await project(started ? { '.shift/board': BOARD } : {})
   const file = join(root, 'skills/demo/SKILL.md')

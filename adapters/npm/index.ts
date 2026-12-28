@@ -119,7 +119,28 @@ import { branchReminder } from './reminders'
 import { startupPort, toolPath } from './store'
 
 const skillEntry = 'shift:skills'
-type SkillDelivery = { root: string; session: string; started: boolean; stamp: number; receipt: SkillReceipt; updates: SkillUpdate[] }
+type SkillDelivery = {
+  root: string
+  session: string
+  started: boolean
+  stamp: number | string
+  receipt: SkillReceipt
+  updates: SkillUpdate[]
+}
+
+// A continuation starts with Shift's custom input. pi can reconstruct its
+// timestamp when it restores the session, but retains the custom details.
+const inputPrefix = 'shift:input:'
+function skillInput(message: { role: string; timestamp?: number; customType?: string; details?: unknown }) {
+  if (message.role === 'user') return message.timestamp
+  if (
+    message.role === 'custom' &&
+    message.customType === MOD &&
+    typeof message.details === 'string' &&
+    message.details.startsWith(inputPrefix)
+  )
+    return message.details
+}
 const nativeEntry = 'shift:native'
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
 
@@ -196,11 +217,11 @@ export default function shift(pi: ExtensionAPI): void {
       }
       const last = history.at(-1)
       let current: SkillDelivery | undefined
-      const at = event.messages.findLastIndex(message => message.role === 'user')
-      const user = event.messages[at]
+      const at = event.messages.findLastIndex(message => skillInput(message) !== undefined)
+      const stamp = at < 0 ? undefined : skillInput(event.messages[at]!)
       if (
-        user?.role === 'user' &&
-        last?.stamp !== user.timestamp &&
+        stamp !== undefined &&
+        last?.stamp !== stamp &&
         !event.messages.slice(at + 1).some(message => message.role === 'assistant' || message.role === 'toolResult')
       ) {
         const notice = await delivery.offer(last?.receipt)
@@ -210,7 +231,7 @@ export default function shift(pi: ExtensionAPI): void {
             root: ctx.cwd,
             session,
             started: project.started,
-            stamp: user.timestamp,
+            stamp,
             receipt: notice.receipt,
             updates: notice.updates,
           }
@@ -218,13 +239,20 @@ export default function shift(pi: ExtensionAPI): void {
         }
       }
       // context_with_system transforms a copy. Replay accepted notes at the
-      // same user message, only on the branch where they were delivered.
+      // same input, only on the branch where they were delivered.
       const messages = [...event.messages]
       for (const item of history.toReversed()) {
-        const at = messages.findLastIndex(message => message.role === 'user' && message.timestamp === item.stamp)
+        const at = messages.findLastIndex(message => skillInput(message) === item.stamp)
         if (at < 0) continue
         const content = await delivery.replay(item.updates)
-        if (content) messages.splice(at + 1, 0, { role: 'custom', customType: skillEntry, content, display: false, timestamp: item.stamp })
+        if (content)
+          messages.splice(at + 1, 0, {
+            role: 'custom',
+            customType: skillEntry,
+            content,
+            display: false,
+            timestamp: messages[at]!.timestamp,
+          })
       }
       if (!currentBranch()) return
       promptSkills.set(manager, { session, root: ctx.cwd, files })
@@ -931,7 +959,8 @@ export default function shift(pi: ExtensionAPI): void {
       if (receipt) offerLetter(receipt.dir, prompt, undefined, receipt.localOnly, start)
       // A clean continuation needs no second, transcript-sized status row.
       const display = !receipt || !!receipt.held?.length
-      pi.sendMessage({ customType: MOD, content, display }, { triggerTurn: true })
+      const details = inputPrefix + randomUUID()
+      pi.sendMessage({ customType: MOD, content, display, details }, { triggerTurn: true })
     }
   }
 
