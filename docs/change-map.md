@@ -66,11 +66,11 @@ The [backup writer](../storage/backup/data.mjs) produces readable Markdown and k
 
 ### Prompt assembly and history replacement
 
-Keep the complete revision check at [snapshot creation](../core/src/shift/flows.ts). Recovery uses the current board and the validated letter. [Native delivery](../core/src/shift/native.ts) rechecks both just before returning. For inbox reminders, trace [admission](../adapters/npm/opencode/admission.ts) through [main offers](../adapters/npm/opencode/offers.ts) and [worker receipts](../adapters/npm/opencode/workers.ts).
+Keep the complete revision check at [snapshot creation](../core/src/shift/flows.ts). Recovery uses the current board and the validated letter. [Native delivery](../core/src/shift/native.ts) rechecks both just before returning. For OpenCode, race the [first request after compaction](../adapters/npm/opencode/compactions.ts) against the end event in both standalone and shared servers. For inbox reminders, trace [admission](../adapters/npm/opencode/admission.ts) through [main offers](../adapters/npm/opencode/offers.ts) and [worker receipts](../adapters/npm/opencode/workers.ts).
 
 **Start with** [Instruction profiles](../core/src/context/instructions.ts), [templates](../core/src/texts/), [session files](../core/src/context/session.ts), [tool definitions](../core/src/tools/registry.ts) and [delivery](../core/src/context/delivery.ts), [native snapshots](../core/src/shift/native.ts), [archive transactions](../storage/operations.mjs) and [explicit shifts](../core/src/shift/loop.ts).
 
-Check the shared terms in main and worker instructions, `shift_start`, `shift_guide` and the context size report. The [workspace preview](../workspace/project.ts) uses `sessionDoctrine`, `renderWorkerContext` and `guideText` to show [instructions](../workspace/web/components/instructions.tsx) without starting a session or recording tool use. Follow the [prompt cache checks](prompt-cache-checks.md#prompt-cache-checks) through each affected [host adapter](adapters.md#slots), including worker and child requests.
+Check the shared terms in main and worker instructions, `shift_start`, `shift_guide` and the context size report. The [workspace preview](../workspace/project.ts) uses `sessionDoctrine`, `renderWorkerContext` and `guideText` to show [instructions](../workspace/web/components/instructions.tsx) without starting a session or recording tool use. Follow the [prompt cache checks](prompt-cache-checks.md#prompt-cache-checks) through each affected [host adapter](adapters.md#slots), including worker and child requests. Keep the [profile setup](../scripts/host-checks/profiles.py), [terminal runs](../scripts/host-checks/run.py), [wire comparisons](../scripts/host-checks/wire.py) and [native tests](../adapters/codex/test/native.test.ts) aligned with each delivered role.
 
 **Tests** — [Terms and levels](../core/test/tools.test.ts), [delivery](../core/test/delivery.test.ts), [request prefix on resume](../adapters/codex/test/native.test.ts), [hook composition](../adapters/claude-code/tests/shift.test.ts), [branch checkpoints](../adapters/npm/test/pi.test.ts), [revived tasks](../adapters/npm/test/omp.test.ts), [plugin reload](../adapters/npm/test/opencode.test.ts).
 
@@ -126,7 +126,7 @@ Use [record labels](../workspace/web/record-labels.ts) for the sidebar, map, lin
 
 **Start with** [`core/src/records/editing.ts`](../core/src/records/editing.ts), [`records/replacement.ts`](../core/src/records/replacement.ts), [`documents/edits.ts`](../core/src/documents/edits.ts), [`context/map-observer.ts`](../core/src/context/map-observer.ts), [worker changes](../core/src/context/changes.ts), [record changes](../core/src/context/record-changes.ts).
 
-Check tool and web edits, CLI writes, author receipts and a second reader after resume. For [named record revisions](../core/src/records/revisions.ts), try an invalid value and a valid but stale one. Verify that drafts keep their original paths.
+Check tool and web edits, CLI writes, author receipts and a second reader after resume. Compare the same [document changes](../core/src/context/document-changes.ts) in the main and worker views. Include repeated headings, a cancelled review and a move without edits. For [named record revisions](../core/src/records/revisions.ts), try an invalid value and a valid but stale one. Verify that drafts keep their original paths.
 
 **Tests** — [`delivery.test.ts`](../core/test/delivery.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`decisions.test.mjs`](../workspace/test/browser/decisions.test.mjs).
 
@@ -134,7 +134,7 @@ Check tool and web edits, CLI writes, author receipts and a second reader after 
 
 **Start with** [Checks and access](../core/src/records/annotations.ts), [publication](../storage/annotations.mjs), [evidence](../storage/sources.mjs), [backup](../storage/backup/data.mjs) and [restore](../storage/backup/restore.mjs).
 
-Follow the [annotation reader](../core/src/records/annotation-reader.ts) and [working view](../core/src/records/working.ts) for permission checks, revision conflicts and selective reads. Test reads by ID and by name, the startup map, change notices and full shift snapshots. Check the bytes returned by the archive as well as the final text. For [batch reads](../core/src/tools/shift-read.ts), compare [passage notices](../core/src/records/read-notice.ts) with individual reads. Check host access before grouping paths, count archive calls and test a private alias introduced after an earlier read.
+Follow the [annotation reader](../core/src/records/annotation-reader.ts) and [working view](../core/src/records/working.ts) for permission checks, revision conflicts and selective reads. Test reads by ID and by name, the startup map, change notices and full shift snapshots. Check the bytes returned by the archive as well as the final text. For [batch reads](../core/src/tools/shift-read.ts), trace the [read operation](../core/src/tools/read-operation.ts) and compare [passage notices](../core/src/records/read-notice.ts) with individual reads. Check host access before grouping paths, count archive calls and test a private alias introduced after an earlier read.
 
 Resolve glossary places against the internal record. The [CLI](../workspace/cli/commands.mjs) and `shift_read` share the visible rows and numeric continuation for place and review queries.
 
@@ -291,5 +291,7 @@ Register a fixed logical name in [`NAMES`](../core/src/layout.ts). Check [name v
 Interpolate the same constant that validation uses into the instructions. Keep descriptions for every [guide section](../core/src/texts/tools.ts) in the [instruction preview](../workspace/web/components/instructions.tsx). The type check catches a missing topic.
 
 ### New hosts
+
+Keep command entries and modules loaded by URL in [Knip](../knip.json). Update the [package inventory](../scripts/workspace-files.ts) and [npm files](../adapters/npm/package.json) when adding entry points. [Assembly](../scripts/pack-npm.ts) and the [installed package check](../scripts/check-packed-npm.ts) validate [relative imports](../scripts/package-imports.ts) inside the package.
 
 For a new harness or launch mode, follow the [host adapter checklist](adding-a-host.md). Register only the modules supported by the active session.

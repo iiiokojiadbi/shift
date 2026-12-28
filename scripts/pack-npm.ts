@@ -6,6 +6,7 @@ import { copyFile, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promise
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { buildRuntime } from './build-codex'
 import { packDirectory } from './pack-directory'
+import { checkPackageImports } from './package-imports'
 import { archiveFiles, workspaceFiles } from './workspace-files'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -142,6 +143,7 @@ export async function assemble(main: string, gitHead: string) {
   await writeJSON(join(main, 'package.json'), { ...manifest, files, gitHead })
   assert.ok(expected.includes('core/texts/upgrade-guide.ts'))
   assert.ok(!expected.some(path => path.startsWith('hooks/core/')))
+  await checkPackageImports(main)
   return expected
 }
 

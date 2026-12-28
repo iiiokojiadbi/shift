@@ -470,3 +470,52 @@ test('compact document groups reach the session with exactly their measured byte
     expect(count(actual)).toBe(plan.tokens)
   }
 })
+
+test('both document checkpoints identify the same edit, review and heading movement', async () => {
+  const { documentChanges } = await import('../src/context/document-changes')
+  const { shadowShape } = await import('../src/documents/shadow')
+  const old = {
+    hash: 1,
+    sections: [
+      ['Same', 1],
+      ['Same', 2],
+      ['Other', 3],
+      ['Tail', 4],
+    ] as [string, number][],
+  }
+  const next = {
+    hash: 2,
+    sections: [
+      ['Same', 2],
+      ['Tail', 4],
+      ['Other', 3],
+      ['New', 5],
+    ] as [string, number][],
+  }
+  const source = {
+    stamp: 'next',
+    shape: shadowShape('updated'),
+    hints: { description: '', sections: [], reviews: [{ title: 'New', reason: 'changed' }] },
+  }
+  const before = { stamp: 'old', navigation: 1 }
+  const after = { stamp: 'next', navigation: 2, pending: ['New'] }
+  const main = documentChanges({ ...before, outline: old }, { ...after, outline: next }, source)
+  const worker = documentChanges({ ...before, print: old }, { ...after, print: next }, source)
+  for (const result of [main, worker]) {
+    expect(result.sections).toEqual([
+      { name: 'Other', status: 'changed', moved: true },
+      { name: 'New', status: 'new' },
+      { name: 'Same', status: 'deleted' },
+    ])
+    expect(result.detail()).toBe('New · Same')
+    expect(result.navigation).toBe(true)
+    expect(result.event).toBe('review')
+    expect(result.reviews).toHaveLength(1)
+    expect(result.titles).toHaveLength(1)
+  }
+  const mark = { ...after, print: next }
+  expect(documentChanges(mark, mark, source).event).toBeUndefined()
+  expect(documentChanges({ ...mark, retryReview: true }, mark, source).event).toBe('review')
+  expect(documentChanges({ ...mark, edited: true }, mark, source).event).toBe('edited')
+  expect(documentChanges(undefined, mark, source).event).toBe('added')
+})

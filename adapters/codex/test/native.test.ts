@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, onTestFinished, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { MAP_END, MAP_START } from '../../../core/src/documents/map-format'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
 import { historyRuntime } from '../../npm/test/native-history'
@@ -11,6 +12,13 @@ import { deferred, fields, type Packet, Requests, textInput } from '../protocol'
 import { ownedServer } from './owned-server'
 
 beforeAll(isolateClients)
+
+// The host runner owns these homes. Keep fixture projects outside the checkout
+// so that the client cannot discover instructions in its parent directories.
+function profile(prefix: string) {
+  const base = process.env.SHIFT_TEST_PROFILE_ROOT
+  return base ? mkdtemp(join(base, 'p')) : scratch(prefix)
+}
 
 let archive: Awaited<ReturnType<typeof historyRuntime>>
 beforeAll(async () => {
@@ -28,7 +36,7 @@ for (const mode of ['continue', 'continue with owner', 'wait', 'wait twice', 'wa
       const ownerText = 'Owner reply at the end of the shift.'
       const png =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFUlEQVR4nGNgYPhPIhrVMKph2GoAAJLb/wFh5Z4RAAAAAElFTkSuQmCC'
-      const home = await scratch('plugin-profile')
+      const home = await profile('plugin-profile')
       const root = await scratch('plugin-project')
       const records = join(root, '.shift')
       const socket = join(home, 'app-server-control', 'app-server-control.sock')
@@ -301,58 +309,69 @@ async function trustHooks(rpc: Requests, root: string) {
   await rpc.call('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }], reloadUserConfig: true })
 }
 
-test.skipIf(!Bun.which('codex'))(
-  'resuming a persisted thread preserves the model request prefix and delivers only changes',
-  async () => {
-    const root = await scratch('resume-project')
-    const home = await scratch('resume-profile')
-    const requests: { input: unknown[]; prompt_cache_key?: string; instructions: string; tools: unknown[] }[] = []
-    let shellWrite = false
-    const mock = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch(request) {
-        if (request.method !== 'POST') return Response.json({ data: [] })
-        requests.push(await request.json())
-        const id = `response${requests.length}`
-        const item = shellWrite
-          ? {
-              type: 'function_call',
-              name: 'exec_command',
-              namespace: 'functions',
-              call_id: 'write-map-doc',
-              arguments: JSON.stringify({ cmd: "printf '\\n## Own script heading\\n' >> docs/behavior.md" }),
-            }
-          : { type: 'message', role: 'assistant', id, content: [{ type: 'output_text', text: 'Done.' }] }
-        shellWrite = false
-        const events = [
-          { type: 'response.created', response: { id } },
-          {
-            type: 'response.output_item.done',
-            item,
-          },
-          { type: 'response.completed', response: { id, usage: { input_tokens: 200, output_tokens: 1, total_tokens: 201 } } },
-        ]
-        return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
-          headers: { 'content-type': 'text/event-stream' },
-        })
-      },
-    })
-    const env = { ...process.env, CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
-    try {
-      await mkdir(join(root, '.shift'))
-      const body = `Unique restored letter body. ${'Long fixture line. '.repeat(3000)}End of restored letter.`
-      archive.seed(root, LETTER.replace('fixing tests', body), BOARD)
-      const owner = join(root, '.shift/decisions')
-      await writeFixture(owner, '## Project\n- Session fixture marker.\n  Permanent main\n')
-      const doc = join(root, 'docs/behavior.md')
-      await mkdir(join(root, 'docs'))
-      await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
-      const document = '---\ndescription: Project procedures\n---\n# Work\n\n## Stable neighbor\n\n## Verification\nOne check.\n'
-      await writeFixture(doc, document)
-      await writeFixture(
-        join(home, 'config.toml'),
-        `model = "fixture"
+for (const sub of [false, true])
+  test.skipIf(!Bun.which('codex'))(
+    `resuming a persisted ${sub ? 'sub' : 'main'} thread preserves the model request prefix and delivers only changes`,
+    async () => {
+      const root = await scratch('resume-project')
+      const home = await profile('resume-profile')
+      const requests: { input: unknown[]; prompt_cache_key?: string; instructions: string; tools: unknown[] }[] = []
+      let shellWrite = false
+      let compacting = false
+      const mock = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(request) {
+          if (request.method !== 'POST') return Response.json({ data: [] })
+          requests.push(await request.json())
+          const id = `response${requests.length}`
+          const item = shellWrite
+            ? {
+                type: 'function_call',
+                name: 'exec_command',
+                namespace: 'functions',
+                call_id: 'write-map-doc',
+                arguments: JSON.stringify({ cmd: "printf '\\n## Own script heading\\n' >> docs/behavior.md" }),
+              }
+            : {
+                type: 'message',
+                role: 'assistant',
+                id,
+                content: [{ type: 'output_text', text: compacting ? 'Compacted fixture summary.' : 'Done.' }],
+              }
+          shellWrite = false
+          const events = [
+            { type: 'response.created', response: { id } },
+            {
+              type: 'response.output_item.done',
+              item,
+            },
+            { type: 'response.completed', response: { id, usage: { input_tokens: 200, output_tokens: 1, total_tokens: 201 } } },
+          ]
+          return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+            headers: { 'content-type': 'text/event-stream' },
+          })
+        },
+      })
+      const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
+      try {
+        await mkdir(join(root, '.shift'))
+        if (sub) {
+          await mkdir(join(home, '.shift'))
+          await writeFile(join(home, '.shift/clients.toml'), '[clients]\ncodex = "sub"\n')
+        }
+        const body = `Unique restored letter body. ${'Long fixture line. '.repeat(3000)}End of restored letter.`
+        archive.seed(root, LETTER.replace('fixing tests', body), BOARD)
+        const owner = join(root, '.shift/decisions')
+        await writeFixture(owner, '## Project\n- Shared fixture rule.\n  Permanent\n- Session fixture marker.\n  Permanent main\n')
+        const doc = join(root, 'docs/behavior.md')
+        await mkdir(join(root, 'docs'))
+        await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
+        const document = '---\ndescription: Project procedures\n---\n# Work\n\n## Stable neighbor\n\n## Verification\nOne check.\n'
+        await writeFixture(doc, document)
+        await writeFixture(
+          join(home, 'config.toml'),
+          `model = "fixture"
 model_provider = "fixture"
 sandbox_mode = "workspace-write"
 [features]
@@ -364,117 +383,161 @@ wire_api = "responses"
 [projects.${JSON.stringify(root)}]
 trust_level = "trusted"
 `,
-      )
-      for (const args of [
-        ['plugin', 'marketplace', 'add', archive.marketplace],
-        ['plugin', 'add', 'shift@shift'],
-      ])
-        execFileSync('codex', args, { env, cwd: root, stdio: 'pipe' })
-      // Restart the shared server on every turn to exercise disk-backed resume.
-      let threadId: string
-      const nextTurn = async (resume = true) => {
-        const child = spawn('codex', ['app-server', '--listen', 'stdio://'], { cwd: root, env, stdio: ['pipe', 'pipe', 'ignore'] })
-        const deadline = setTimeout(() => child.kill(), 10000)
-        const rpc = new Requests(packet => child.stdin.write(`${JSON.stringify(packet)}\n`))
-        const done = deferred<Packet>()
-        createInterface({ input: child.stdout }).on('line', line => {
-          const packet: Packet = JSON.parse(line)
-          if (!rpc.take(packet) && packet.method === 'turn/completed') done.resolve(packet)
-        })
-        const exited = new Promise<void>(resolve =>
-          child.once('exit', () => {
-            rpc.close()
-            resolve()
-          }),
         )
-        try {
-          await rpc.call('initialize', { clientInfo: { name: 'shift_test', version: '1' }, capabilities: { experimentalApi: true } })
-          child.stdin.write('{"method":"initialized"}\n')
-          if (!resume) await trustHooks(rpc, root)
-          const params = { cwd: root, approvalPolicy: 'never' }
-          const started = resume ? await rpc.call('thread/resume', { ...params, threadId }) : await rpc.call('thread/start', params)
-          const id = fields(started.thread).id
-          if (typeof id !== 'string') throw new Error('Missing thread ID')
-          if (resume) expect(id).toBe(threadId)
-          threadId = id
-          const input = [textInput(resume ? 'Read the fixture.' : '$shift:unshift Review this project.')]
-          const startedTurn = await rpc.call('turn/start', { threadId, input })
-          const completed = await Promise.race([
-            done.promise,
-            exited.then(() => {
-              throw new Error('Server exited before turn completion')
+        for (const args of [
+          ['plugin', 'marketplace', 'add', archive.marketplace],
+          ['plugin', 'add', 'shift@shift'],
+        ])
+          execFileSync('codex', args, { env, cwd: root, stdio: 'pipe' })
+        // Restart the shared server on every turn to exercise disk-backed resume.
+        let threadId: string
+        const nextTurn = async (resume = true, compact = false) => {
+          compacting = compact
+          const child = spawn('codex', ['app-server', '--listen', 'stdio://'], { cwd: root, env, stdio: ['pipe', 'pipe', 'ignore'] })
+          const deadline = setTimeout(() => child.kill(), 10000)
+          const rpc = new Requests(packet => child.stdin.write(`${JSON.stringify(packet)}\n`))
+          const done = deferred<Packet>()
+          createInterface({ input: child.stdout }).on('line', line => {
+            const packet: Packet = JSON.parse(line)
+            if (!rpc.take(packet) && packet.method === 'turn/completed') done.resolve(packet)
+          })
+          const exited = new Promise<void>(resolve =>
+            child.once('exit', () => {
+              rpc.close()
+              resolve()
             }),
-          ])
-          expect(completed.params?.threadId).toBe(threadId)
-          expect(completed.params?.turn).toMatchObject({ id: fields(startedTurn.turn).id, status: 'completed' })
-        } finally {
-          child.stdin.end()
-          await exited
-          clearTimeout(deadline)
+          )
+          try {
+            await rpc.call('initialize', { clientInfo: { name: 'shift_test', version: '1' }, capabilities: { experimentalApi: true } })
+            child.stdin.write('{"method":"initialized"}\n')
+            if (!resume) await trustHooks(rpc, root)
+            const params = { cwd: root, approvalPolicy: 'never' }
+            const started = resume ? await rpc.call('thread/resume', { ...params, threadId }) : await rpc.call('thread/start', params)
+            const id = fields(started.thread).id
+            if (typeof id !== 'string') throw new Error('Missing thread ID')
+            if (resume) expect(id).toBe(threadId)
+            threadId = id
+            const opening = sub ? 'Review this project.' : '$shift:unshift Review this project.'
+            const input = [textInput(resume ? 'Read the fixture.' : opening)]
+            const startedTurn = compact
+              ? await rpc.call('thread/compact/start', { threadId })
+              : await rpc.call('turn/start', { threadId, input })
+            const completed = await Promise.race([
+              done.promise,
+              exited.then(() => {
+                throw new Error('Server exited before turn completion')
+              }),
+            ])
+            expect(completed.params?.threadId).toBe(threadId)
+            expect(completed.params?.turn).toMatchObject({ status: 'completed' })
+            if (!compact) expect(fields(completed.params?.turn).id).toBe(fields(startedTurn.turn).id)
+          } finally {
+            child.stdin.end()
+            await exited
+            clearTimeout(deadline)
+          }
         }
-      }
-      await nextTurn(false)
-      await nextTurn()
-      await writeFixture(owner, '## Project\n- Updated fixture decision.\n  Permanent main\n')
-      await writeFixture(doc, document.replace('One check.', 'Two checks.'))
-      await nextTurn()
-      expect(requests).toHaveLength(3)
-      shellWrite = true
-      await nextTurn()
-      expect(await readFile(doc, 'utf8')).toContain('## Own script heading')
-      expect(requests).toHaveLength(5)
-      const [first, resumed, changed, steady] = requests
-      if (!first || !resumed || !changed || !steady) throw new Error('Missing model request')
-      const restored = JSON.stringify(first.input)
-      expect(restored.split('Working with Shift')).toHaveLength(2)
-      expect(restored.split('Review this project.')).toHaveLength(2)
-      expect(restored).toContain(body)
-      expect(restored.split('Unique restored letter body')).toHaveLength(2)
-      expect(restored.split('End of restored letter.')).toHaveLength(2)
-      expect(first.prompt_cache_key).toBeTruthy()
-      for (const [before, after] of [
-        [first, resumed],
-        [resumed, changed],
-        [changed, steady],
-      ] as const) {
-        expect(after.prompt_cache_key).toBe(before.prompt_cache_key)
-        expect(after.tools).toEqual(before.tools)
-        expect(after.instructions).toEqual(before.instructions)
-        expect(after.input.slice(0, before.input.length)).toEqual(before.input)
-        expect(JSON.stringify(after.input).split('Session fixture marker.')).toHaveLength(2)
-      }
-      const appended = JSON.stringify(changed.input.slice(resumed.input.length))
-      expect(appended).toContain('decisions` changed outside your tools')
-      expect(appended.split('Verification (changed)')).toHaveLength(2)
-      expect(appended).not.toContain('Stable neighbor')
-      expect(appended).not.toContain('Project procedures')
-      const following = JSON.stringify(steady.input.slice(changed.input.length))
-      expect(following).not.toContain('decisions` changed')
-      expect(following).not.toContain('Verification (changed)')
-      await nextTurn()
-      expect(requests).toHaveLength(6)
-      const next = JSON.stringify(requests.at(-1)?.input)
-      expect(next.split('Own script heading (new)')).toHaveLength(2)
-      expect(next).not.toContain('Own script heading (changed)')
-
-      if (process.platform === 'linux') {
-        const child = Bun.spawn(['codex', 'exec', '--skip-git-repo-check', '$shift:unshift Review this project.'], {
-          cwd: root,
-          env,
-          stdout: 'ignore',
-          stderr: 'pipe',
+        await nextTurn(false)
+        await nextTurn()
+        await writeFixture(owner, '## Project\n- Shared fixture rule.\n  Permanent\n- Updated fixture decision.\n  Permanent main\n')
+        await writeFixture(doc, document.replace('One check.', 'Two checks.'))
+        await nextTurn()
+        expect(requests).toHaveLength(3)
+        shellWrite = !sub
+        await nextTurn()
+        if (!sub) expect(await readFile(doc, 'utf8')).toContain('## Own script heading')
+        expect(requests).toHaveLength(sub ? 4 : 5)
+        const [first, resumed, changed, steady] = requests
+        if (!first || !resumed || !changed || !steady) throw new Error('Missing model request')
+        const restored = JSON.stringify(first.input)
+        expect(restored.split('Review this project.')).toHaveLength(2)
+        expect(restored).toContain('Shared fixture rule.')
+        const names = first.tools.flatMap(tool => {
+          const entry = fields(tool)
+          return (Array.isArray(entry.tools) ? entry.tools : [entry]).map(item => fields(item).name)
         })
-        const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
-        if (code) throw new Error(errors)
-        expect(requests).toHaveLength(7)
-        const direct = requests.at(-1)
-        expect(JSON.stringify(direct?.input)).not.toContain('Unique restored letter body')
-        expect(JSON.stringify(direct?.input)).not.toContain('how the shift mod works:')
-        expect(JSON.stringify(direct?.tools)).not.toContain('mcp__shift')
+        expect(names).toContain('shift_read')
+        for (const tool of ['shift_record', 'shift_history']) expect(names.includes(tool)).toBe(!sub)
+        if (sub) expect(restored).not.toContain('Unique restored letter body')
+        else {
+          expect(restored.split('Working with Shift')).toHaveLength(2)
+          expect(restored).toContain(body)
+          expect(restored.split('Unique restored letter body')).toHaveLength(2)
+          expect(restored.split('End of restored letter.')).toHaveLength(2)
+        }
+        expect(first.prompt_cache_key).toBeTruthy()
+        for (const [before, after] of [
+          [first, resumed],
+          [resumed, changed],
+          [changed, steady],
+        ] as const) {
+          expect(after.prompt_cache_key).toBe(before.prompt_cache_key)
+          expect(after.tools).toEqual(before.tools)
+          expect(after.instructions).toEqual(before.instructions)
+          expect(after.input.slice(0, before.input.length)).toEqual(before.input)
+          expect(JSON.stringify(after.input).split('Session fixture marker.')).toHaveLength(sub ? 1 : 2)
+        }
+        const appended = JSON.stringify(changed.input.slice(resumed.input.length))
+        const following = JSON.stringify(steady.input.slice(changed.input.length))
+        if (sub) {
+          expect(appended).toContain('Verification')
+          expect(following).not.toContain('Verification')
+          await writeFixture(join(root, 'docs/replacement.md'), '# Post-compaction fixture\n')
+          await nextTurn(true, true)
+          await nextTurn()
+          const replaced = requests.at(-1)!
+          const input = JSON.stringify(replaced.input)
+          expect(requests).toHaveLength(6)
+          expect(input).toContain('Compacted fixture summary.')
+          const maps = input.split(MAP_START)
+          expect(maps).toHaveLength(2)
+          const [listing, rest] = maps[1]!.split(MAP_END)
+          expect(rest).toBeDefined()
+          expect(listing).toContain('`replacement.md`')
+          expect(input.split('Shared fixture rule.')).toHaveLength(2)
+          expect(replaced.tools).toEqual(steady.tools)
+          await nextTurn()
+          expect(requests).toHaveLength(7)
+          const resumedSub = requests.at(-1)!
+          expect(resumedSub.tools).toEqual(replaced.tools)
+          expect(resumedSub.instructions).toEqual(replaced.instructions)
+          expect(resumedSub.prompt_cache_key).toBe(replaced.prompt_cache_key)
+          expect(resumedSub.input.slice(0, replaced.input.length)).toEqual(replaced.input)
+          const allInputs = JSON.stringify(requests)
+          for (const marker of ['Session fixture marker.', 'Updated fixture decision.', 'Unique restored letter body'])
+            expect(allInputs).not.toContain(marker)
+          return
+        }
+        expect(appended).toContain('decisions` changed outside your tools')
+        expect(appended.split('Verification (changed)')).toHaveLength(2)
+        expect(appended).not.toContain('Stable neighbor')
+        expect(appended).not.toContain('Project procedures')
+        expect(following).not.toContain('decisions` changed')
+        expect(following).not.toContain('Verification (changed)')
+        await nextTurn()
+        expect(requests).toHaveLength(6)
+        const next = JSON.stringify(requests.at(-1)?.input)
+        expect(next.split('Own script heading (new)')).toHaveLength(2)
+        expect(next).not.toContain('Own script heading (changed)')
+
+        if (process.platform === 'linux') {
+          const child = Bun.spawn(['codex', 'exec', '--skip-git-repo-check', '$shift:unshift Review this project.'], {
+            cwd: root,
+            env,
+            stdout: 'ignore',
+            stderr: 'pipe',
+          })
+          const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
+          if (code) throw new Error(errors)
+          expect(requests).toHaveLength(7)
+          const direct = requests.at(-1)
+          expect(JSON.stringify(direct?.input)).not.toContain('Unique restored letter body')
+          expect(JSON.stringify(direct?.input)).not.toContain('how the shift mod works:')
+          expect(JSON.stringify(direct?.tools)).not.toContain('mcp__shift')
+        }
+      } finally {
+        await mock.stop(true)
       }
-    } finally {
-      await mock.stop(true)
-    }
-  },
-  45000,
-)
+    },
+    45000,
+  )

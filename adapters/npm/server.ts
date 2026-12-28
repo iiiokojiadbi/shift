@@ -80,6 +80,7 @@ import {
   workerEditing,
 } from '../../core/src/index'
 import { Admission } from './opencode/admission'
+import { Compactions } from './opencode/compactions'
 import { limitRpc, modelKey, sessionLimits } from './opencode/limits'
 import { deliveryOffers, matchesWaitOffer, promptDigest, waitNoteDigest } from './opencode/offers'
 import { type Session, sessionStore } from './opencode/sessions'
@@ -179,6 +180,7 @@ const plugin: Definition = {
     })
     const { state, keep, loopOf, saveContext, tell } = sessions
     const admission = new Admission()
+    const compactions = new Compactions()
     const { receive, saveWaitOffers, promotedOffer, takeWaitStart, confirmWait, finishMap, confirmNotes } = deliveryOffers(
       ctx,
       admission,
@@ -467,6 +469,7 @@ const plugin: Definition = {
 
     // The doctrine and the session's files, read at the session's first request and again after each let-go.
     await ctx.session.hook('context', async event => {
+      await compactions.before(event.sessionID, 'context')
       const restrictedContext = async (role: ShiftRole) => {
         const editShared = role === 'worker' && (await canEdit(event.sessionID))
         for (const name of OURS) if (!mayUseShiftTool(name, role, editShared)) delete event.tools?.[name]
@@ -529,6 +532,7 @@ const plugin: Definition = {
 
     // A compaction the agent asked for holds what its letter says; any other gets the summarizer's instructions.
     await ctx.session.hook('compaction', async event => {
+      compactions.begin(event.sessionID)
       if ((await sessionRole(event.sessionID)) !== 'main') return
       const session = await state(event.sessionID)
       const project = await refresh(event.sessionID, session)
@@ -728,6 +732,7 @@ const plugin: Definition = {
       const { sessionID } = event
       incoming.set(sessionID, (incoming.get(sessionID) ?? 0) + 1)
       try {
+        await compactions.before(sessionID, 'prompt')
         await preparePrompt(event)
       } finally {
         const remaining = (incoming.get(sessionID) ?? 1) - 1
@@ -1016,7 +1021,7 @@ const plugin: Definition = {
     }
 
     // The runs and the let-gos, by the server's events; a let-go is awaited outside the loop that reads its end.
-    async function onEvent(event: { type: string; id?: string; durable?: { seq: number }; data?: unknown }): Promise<void> {
+    async function onEvent(event: { type: string; id?: string; durable?: { seq: number }; data?: unknown }): Promise<void | 'replayed'> {
       const data = (event.data ?? {}) as Ended & {
         tokens?: Tokens
         reason?: string
@@ -1056,11 +1061,7 @@ const plugin: Definition = {
       if (await apart(data.sessionID)) return
       const session = await state(data.sessionID)
       // A replayed end has no input ID and would otherwise look like a fresh manual end.
-      if (event.type === 'session.compaction.ended' && event.id && session.lastEnd === event.id) return
-      if (event.type.startsWith('session.compaction.') && event.durable) {
-        if (session.compactionSeq !== undefined && event.durable.seq <= session.compactionSeq) return
-        session.compactionSeq = event.durable.seq
-      }
+      if (event.type === 'session.compaction.ended' && event.id && session.lastEnd === event.id) return 'replayed'
       if (
         event.type === 'session.inbox.cancelled' ||
         event.type === 'session.revert.committed' ||
@@ -1238,12 +1239,15 @@ const plugin: Definition = {
     function stop() {
       if (stopped) return
       stopped = true
+      compactions.close()
       sessions.stop(streamClosed)
     }
     async function subscribe() {
       for await (const event of ctx.event.subscribe()) {
         if (stopped) return
-        await onEvent(event as { type: string; data?: unknown }).catch(() => {})
+        const host = event as Parameters<typeof onEvent>[0]
+        const change = { kind: host.type, id: host.id, sequence: host.durable?.seq, sessionID: (host.data as Ended | undefined)?.sessionID }
+        await compactions.event(change, () => onEvent(host)).catch(() => {})
       }
     }
     void subscribe().then(stop, stop)

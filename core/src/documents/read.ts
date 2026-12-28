@@ -285,14 +285,20 @@ export function exactHeadingRange(text: string, path: string, title: string) {
   return { first: heading.line - 1, after: next ? next.line - 1 : undefined }
 }
 
-export async function addressedReads(
-  project: Project,
-  targets: Target[],
-  { role, partial, checkRead }: { role: 'main' | 'worker'; partial?: boolean; checkRead?: (path: string) => Promise<void> },
-) {
+type AddressAccess = { role: 'main' | 'worker'; partial?: boolean; checkRead?: (path: string) => Promise<void> }
+
+export async function addressedReads(project: Project, targets: Target[], access: AddressAccess) {
+  const plan = await addressPlan(project, targets, access)
+  return plan.read(await readSources(project, plan.paths))
+}
+
+// A mixed read can fetch the authorized address targets alongside
+// ordinary paths. Never resolve a denied ID from an overlapping path.
+export async function addressPlan(project: Project, targets: Target[], { role, partial, checkRead }: AddressAccess) {
   const allowed = workerAccess(project)
-  const paths = []
-  for (const path of new Set(targets.map(row => row.path))) {
+  const paths: string[] = []
+  const requested = new Set(targets.map(row => row.path))
+  for (const path of requested) {
     try {
       if (checkRead) await checkRead(path)
       if ((role === 'main' && mainKnowledge(project, path)) || (await allowed(path))) paths.push(path)
@@ -300,7 +306,18 @@ export async function addressedReads(
       // The host may deny individual targets in a partial request.
     }
   }
-  const batch = await readSources(project, paths)
+  if (!partial && paths.length !== requested.size) throw Error(unavailableID)
+  return { paths, read: (batch: ReadBatch) => selectTargets(project, targets, paths, role, partial, batch) }
+}
+
+async function selectTargets(
+  project: Project,
+  targets: Target[],
+  paths: string[],
+  role: AddressAccess['role'],
+  partial: boolean | undefined,
+  batch: ReadBatch,
+) {
   const sources = new Map<string, LiveSource>()
   for (const path of paths) {
     try {

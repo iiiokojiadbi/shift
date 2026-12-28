@@ -2,7 +2,7 @@ import { workerAccess } from '../documents/access'
 import { addAddresses, type AddressNotices, addressSource, type AddressWatch, hasAddresses, knowledgePath } from '../documents/addresses'
 import { withMap } from '../documents/map-format'
 import { docStamps, type ShadowIndex, shadowMapIndex } from '../documents/scan'
-import { type OutlinePrint, outlinePrint, reviewChanges, type ReviewWatch, reviewWatch, shadowPrint } from '../documents/shadow'
+import { type OutlinePrint, outlinePrint, reviewWatch, shadowPrint } from '../documents/shadow'
 import { DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../layout'
 import { type ShadowHints, shadowMode, textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
@@ -10,60 +10,11 @@ import { recordLabel } from '../records/names'
 import { observeSources, type SourceWatch } from '../records/sources'
 import { sourceOf } from '../records/working'
 import { documentationSwitch } from '../texts/prompts'
-import { noticeHeading } from '../texts/suggestions'
 import type { SessionFile } from '../types'
+import { contentCheck, documentChanges, type DocumentWatch, type MapMode, mapMode, navigationStamp } from './document-changes'
 import type { WorkerProfile } from './instructions'
 import type { MapCursor } from './map-reads'
-import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
-
-// Keep the deadline with the live observation only. A cold hook or restored
-// checkpoint verifies the content once, without persisting a heartbeat.
-const verified = new WeakMap<object, number>()
-export function contentCheck(previous?: object | null) {
-  const now = Date.now()
-  const last = previous && verified.get(previous)
-  const due = !last || now < last || now - last >= 20_000
-  return {
-    due,
-    finish(next: object) {
-      verified.set(next, due ? now : last)
-    },
-  }
-}
-
-export { outlinePrint, type OutlinePrint } from '../documents/shadow'
-
-export function describeChange(old: OutlinePrint, now: OutlinePrint) {
-  const names: string[] = []
-  const before = old.sections ?? []
-  const after = now.sections ?? []
-  const missing = before.slice()
-  for (const [name, hash] of after) {
-    const same = missing.findIndex(p => p[0] === name && p[1] === hash)
-    if (same >= 0) missing.splice(same, 1)
-    else names.push(name)
-  }
-  for (const [name] of missing) if (!names.includes(name)) names.push(name)
-  if (names.length) return [...new Set(names)].filter(Boolean).map(noticeHeading).join(' · ')
-  const a = old.rows
-  const b = now.rows
-  if (!a || !b) return ''
-  let first = 0
-  while (first < a.length && a[first] === b[first]) first++
-  let last = b.length
-  let end = a.length
-  while (end > first && last > first && a[end - 1] === b[last - 1]) {
-    end--
-    last--
-  }
-  if (last <= first) return `removed from line ${first + 1}`
-  return last === first + 1 ? `line ${last}` : `lines ${first + 1}-${last}`
-}
-
-export function mapMode({ settings: { docs } }: Project) {
-  return docs.sources.length ? 'Shadow Docs' : 'No sources'
-}
-export type MapMode = ReturnType<typeof mapMode>
+import { changeSuggestions, type DocumentEvents, retainPending, type SuggestionCursor, type Suggestions } from './suggestions'
 
 export type NavigationReceipt = AddressWatch & ({ previous: number; next: number; hints: ShadowHints } | { previous?: undefined })
 export type WorkerWatch = SuggestionCursor & {
@@ -72,18 +23,7 @@ export type WorkerWatch = SuggestionCursor & {
   replaced?: true
   mode?: MapMode
   sources?: SourceWatch
-  files: Record<
-    string,
-    ReviewWatch &
-      AddressWatch & {
-        stamp: string
-        print: OutlinePrint
-        navigation?: number
-        descriptionHash?: number
-        edited?: boolean
-        retryReview?: boolean
-      }
-  >
+  files: Record<string, DocumentWatch & { print: OutlinePrint; descriptionHash?: number }>
 }
 
 // Discard the previous history's map and observations, not the session's
@@ -170,7 +110,7 @@ export async function workerChanges(
     if (!(await allowed(path))) continue
     const prior = old?.[path]
     const shadow = snapshot && !path.startsWith(`${KNOWLEDGE}/`)
-    const navigation = shadow ? textFingerprint(stamp.split('#')[1] ?? '') : undefined
+    const navigation = shadow ? navigationStamp(stamp) : undefined
     const shape = snapshot?.[path]?.shape
     if (
       (!check.due || shape) &&
@@ -211,7 +151,8 @@ export async function workerChanges(
       const prior = old[path]
       const index = rows.length
       if (!prior && path === MAP && entry.print.hash === generated) continue
-      const reviews = prior && snapshot?.[path]?.shape ? reviewChanges(prior, snapshot[path]?.hints) : []
+      const delta = documentChanges(prior, entry, snapshot?.[path])
+      const { reviews } = delta
       if (
         prior?.descriptionHash !== undefined &&
         entry.descriptionHash !== undefined &&
@@ -221,23 +162,14 @@ export async function workerChanges(
       )
         reviews.push('description (changed)')
       if (!prior) rows.push(`+ ${recordLabel(path)}${await sourceOf(project, path, '', entry.stamp)}`)
-      else if (prior.print.hash !== entry.print.hash || (knowledgePath(path) && !!project.working && prior.stamp !== entry.stamp)) {
-        const detail = describeChange(prior.print, entry.print)
+      else if (delta.changed || (knowledgePath(path) && !!project.working && prior.stamp !== entry.stamp)) {
+        const detail = delta.detail()
         rows.push(`~ ${recordLabel(path)}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`)
-      } else if (
-        (!reviews.length || prior.descriptionHash === undefined) &&
-        prior.navigation !== undefined &&
-        prior.navigation !== entry.navigation
-      )
+      } else if ((!reviews.length || prior.descriptionHash === undefined) && delta.navigation)
         rows.push(`~ ${recordLabel(path)} — navigation changed`)
-      if (profile === 'edit' && !switched && snapshot?.[path]?.shape) {
-        const titles = prior && shownReviews(prior.pending, entry.pending)
-        if (titles?.length) {
-          events.set(path, 'review')
-          ;(shown ??= {})[path] = titles
-        } else if (!prior) events.set(path, 'added')
-        else if (prior.retryReview && entry.pending?.length) events.set(path, 'review')
-        else if (prior.edited || prior.print.hash !== entry.print.hash) events.set(path, 'edited')
+      if (profile === 'edit' && !switched && delta.event && delta.event !== 'status') {
+        events.set(path, delta.event)
+        if (delta.titles?.length) (shown ??= {})[path] = delta.titles
       }
       if (reviews.length) {
         const detail = reviews.join(' · ')
@@ -253,7 +185,7 @@ export async function workerChanges(
             index,
             path,
             source,
-            before: { sections: prior?.print.sections, annotations: prior?.annotations, addressVersion: prior?.addressVersion },
+            before: delta.previous,
             after: entry,
           })
       }

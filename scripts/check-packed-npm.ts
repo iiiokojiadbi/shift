@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { outsideTerminalEnv } from '../adapters/npm/test/scratch'
 import { addPluginTests } from './pack-npm'
+import { checkPackageImports } from './package-imports'
 
 const output = process.argv[2]
 if (!output) throw Error('Usage: bun scripts/check-packed-npm.ts ARTIFACT_DIRECTORY')
@@ -44,16 +45,12 @@ try {
     assert.equal(plugin.version, man.version)
     assert.equal(plugin.license, identifier, `License mismatch in ${file}`)
   }
+  await checkPackageImports(root)
   for (const path of [
     man.pi.extensions[0],
     man.omp.extensions[0],
     man.exports['./server'],
     man.exports['./tui'],
-    'omp/turn.ts',
-    'pi/branch.ts',
-    'reminders.ts',
-    'opencode/limits.ts',
-    'opencode/admission.ts',
     'archive/documents/anchors.mjs',
     'archive/backup/publish.mjs',
     'archive/backup/restore.mjs',

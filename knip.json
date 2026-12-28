@@ -1,0 +1,18 @@
+{
+  "entry": [
+    "core/src/index.ts",
+    "adapters/*/hooks/register.ts",
+    "adapters/*/types/index.d.ts",
+    "adapters/*/test/observe-reads.mjs",
+    "adapters/*/{native,index,server,omp,tui}.ts",
+    "scripts/{build-web.mjs,check-packed-npm.ts,*.test.*}",
+    "workspace/{project,docs-check,heading-slug}.ts",
+    "workspace/web/start.js",
+    "workspace/cli.mjs",
+    "workspace/server/archive-worker.mjs",
+    "storage/{archive,cli,usage,backup/operations}.mjs",
+    "{core,storage,adapters,workspace}/**/*.test.{ts,mjs}"
+  ],
+  "project": ["{adapters,core,workspace,scripts,storage}/**/*.{ts,tsx,mjs,js}", "!workspace/project.mjs", "!**/node_modules/**"],
+  "ignoreExportsUsedInFile": true
+}

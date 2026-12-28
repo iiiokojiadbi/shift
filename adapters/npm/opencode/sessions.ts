@@ -94,7 +94,6 @@ export type Session = {
   hold: string | undefined
   manualInput?: string
   lastEnd?: string
-  compactionSeq?: number
   letGo?: { report: ReportReplacement; before?: number; id?: string; early: Map<string, Replacement> }
   // A start may be observed after its first tool. Only an end invalidates that tool.
   endedRuns: number

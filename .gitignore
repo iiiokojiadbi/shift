@@ -5,6 +5,7 @@ node_modules/
 .hallmark/
 **/.claude-plugin/types/
 /dist/
+/.host-checks/
 /core/src/texts/upgrade-guide.ts
 /workspace/app.js
 /workspace/style.css

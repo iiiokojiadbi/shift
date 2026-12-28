@@ -28,15 +28,12 @@ export type PendingShift = {
   at: number
 }
 
-export type Part = { name: string; hash: string }
 export type DocumentPrint = {
   stamp: string
-  archived: boolean
   header: string
   content: string
   intro: string
-  sections: Part[]
-  outline?: { hash: number; sections?: [string, number][]; rows?: number[] }
+  outline: { hash: number; sections?: [string, number][]; rows?: number[] }
 }
 export type MapPrints = {
   suggested?: Record<string, number[]>

@@ -52,8 +52,9 @@ import {
 import { GUIDE_SECTIONS, guideHint, recordHelp, TOOL_TEXTS, type ToolText, WAIT_TOOL } from '../texts/tools'
 import { type Reading, type SupportLevel } from '../types'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
+import type { ReadAccess } from './read-operation'
 import { migrationReport, setupReport } from './setup'
-import { type ReadAccess, readDocuments } from './shift-read'
+import { readDocuments } from './shift-read'
 
 export function mayUseShiftTool(name: string, role: ShiftRole, editShared = false): boolean {
   return role === 'main' || (role === 'worker' && (WORKER_TOOLS.has(name) || (editShared && name === RECORD_TOOL)))

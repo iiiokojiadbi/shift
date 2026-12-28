@@ -597,7 +597,10 @@ test('an older project remains untouched on startup and compaction', async () =>
 test('tool activity writes only progress until the map changes and drops old observations on rebind', async () => {
   const { home, root, doc, rawHook, hook } = await fixture()
   const { dir, file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
-  await appendFile(doc, Array.from({ length: 200 }, (_, i) => `\n## Section ${i}\nBody\n`).join(''))
+  // Keep the observation much larger than the progress checkpoint even
+  // when each heading only occupies one row in the saved outline.
+  const sections = 600
+  await appendFile(doc, Array.from({ length: sections }, (_, i) => `\n## Section ${i}\nBody\n`).join(''))
   await hook('SessionStart')
   await hook('UserPromptSubmit')
   const db = new Database(`${file}.sqlite`)
@@ -617,7 +620,7 @@ test('tool activity writes only progress until the map changes and drops old obs
     expect(await rawHook('PostToolUse', shell)).toEqual({})
     expect(db.query('SELECT id FROM writes').all()).toEqual([{ id: 1 }, { id: 1 }])
     await appendFile(doc, 'External change.\n')
-    expect(await hook('PreToolUse', shell)).toContain('Section 199 (changed)')
+    expect(await hook('PreToolUse', shell)).toContain(`Section ${sections - 1} (changed)`)
     expect(await hook('PostToolUse', shell)).toBe('')
     await bindRole(dir, file, root, 'worker')
     expect((await sessionState(file))?.map).toBeUndefined()

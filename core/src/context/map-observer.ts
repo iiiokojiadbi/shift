@@ -1,10 +1,10 @@
 import { workerAccess } from '../documents/access'
-import { addAddresses, type AddressNotices, type AddressWatch } from '../documents/addresses'
+import { addAddresses, type AddressNotices } from '../documents/addresses'
 import { omitted } from '../documents/exclusions'
 import { mapParts } from '../documents/map-format'
 import { mapForObservation } from '../documents/map-render'
 import { docStamps, shadowIndex, shadowMapIndex } from '../documents/scan'
-import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from '../documents/shadow'
+import { type OutlinePrint, outlinePrint, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from '../documents/shadow'
 import { DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../layout'
 import { shadowMode, textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
@@ -12,26 +12,19 @@ import { staleLayout } from '../project/privacy'
 import { recordLabel } from '../records/names'
 import { documentationSwitch } from '../texts/prompts'
 import { noticeHeading } from '../texts/suggestions'
-import { contentCheck, describeChange, type MapMode, mapMode, outlinePrint } from './changes'
+import { contentCheck, documentChanges, type DocumentWatch, type MapMode, mapMode, navigationStamp } from './document-changes'
 import { deliveredMap, type MapCursor } from './map-reads'
 import { type ConfirmedEdit } from './record-changes'
 import { type SessionSnapshot, sessionSnapshot } from './session'
-import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
+import { changeSuggestions, type DocumentEvents, retainPending, type SuggestionCursor, type Suggestions } from './suggestions'
 
 // Store fingerprints of private text; names identify the parts removed since the last delivery.
-type Part = { name: string; hash: string }
-type DocumentPrint = ReviewWatch &
-  AddressWatch & {
-    stamp: string
-    edited?: boolean
-    navigation?: number
-    outline?: ReturnType<typeof outlinePrint>
-    archived: boolean
-    header: string
-    content: string
-    intro: string
-    sections: Part[]
-  }
+type DocumentPrint = DocumentWatch & {
+  outline: OutlinePrint
+  header: string
+  content: string
+  intro: string
+}
 export type MapPrints = SuggestionCursor & {
   cursor?: MapCursor
   mode?: MapMode
@@ -58,13 +51,11 @@ function sameDocumentStamps(project: Project, previous: MapPrints, stamps: Recor
 function shadowParts(shape: ShadowShape, stamp: string, entry: string, fingerprint: Hash) {
   const print: DocumentPrint = {
     stamp,
-    navigation: textFingerprint(stamp.split('#')[1] ?? ''),
-    archived: false,
+    navigation: navigationStamp(stamp),
     outline: shadowPrint(shape),
     header: fingerprint(entry.split('\n', 1)[0] ?? ''),
     content: String(shape.hash),
     intro: String(shape.intro),
-    sections: shape.boundaries.map(([name, , body]) => ({ name, hash: String(body) })),
   }
   return print
 }
@@ -73,41 +64,17 @@ export function savedDocument(path: string, text: string, fingerprint: Hash = va
   return shadowParts(shadowShape(text, false, shadowMode(path)), '', '- `' + path + '`', fingerprint)
 }
 
-// Match unchanged occurrences first: removing the first of two pins under the same heading
-// must not reprint the second as a replacement. Then pair the remaining occurrences by name.
-function compareParts(before: Part[], after: Part[]) {
-  const used = new Set<number>()
-  const matches = after.map(part => {
-    const index = before.findIndex((p, i) => p.name === part.name && p.hash === part.hash && !used.has(i))
-    if (index >= 0) used.add(index)
-    return index
-  })
-  let last = -1
-  const changes: { name: string; status: string; index: number }[] = []
-  for (const [index, part] of after.entries()) {
-    const match = matches[index] ?? -1
-    const old = match >= 0 ? match : before.findIndex((p, i) => p.name === part.name && !used.has(i))
-    const status = old < 0 ? 'new' : before[old]?.hash !== part.hash || old < last ? 'changed' : ''
-    if (old >= 0) {
-      used.add(old)
-      last = Math.max(old, last)
-    }
-    if (status) changes.push({ name: part.name, status, index })
-  }
-  for (const [i, part] of before.entries()) if (!used.has(i)) changes.push({ name: part.name, status: 'deleted', index: -1 })
-  return changes
-}
-
-function documentDelta(label: string, old: DocumentPrint, next: DocumentPrint, reviews: string[]) {
+function documentDelta(label: string, old: DocumentPrint, next: DocumentPrint, delta: ReturnType<typeof documentChanges>) {
+  const { reviews } = delta
   const detail = reviews.map(line => '  ' + line)
   if (old.header !== next.header && !reviews.some(line => line.startsWith('File description —'))) detail.push('  description (changed)')
-  if (old.archived === next.archived && old.intro !== next.intro) {
-    const span = old.outline && next.outline && !next.archived && !next.sections.length ? describeChange(old.outline, next.outline) : ''
-    detail.push(next.sections.length ? '  Introduction (changed)' : `  Text (changed)${span ? ` — ${span}` : ''}`)
+  if (old.intro !== next.intro) {
+    const span = next.outline.sections?.length ? '' : delta.detail()
+    detail.push(next.outline.sections?.length ? '  Introduction (changed)' : `  Text (changed)${span ? ` — ${span}` : ''}`)
   }
-  for (const section of next.archived ? [] : compareParts(old.sections, next.sections))
+  for (const section of delta.sections)
     detail.push(section.name ? `  - ${noticeHeading(section.name)} (${section.status})` : '  Text (changed)')
-  if (!detail.length && old.outline && old.outline.hash !== next.outline?.hash) detail.push('  Text (changed)')
+  if (!detail.length && delta.changed) detail.push('  Text (changed)')
   return detail.length ? `${label} (changed)\n${detail.join('\n')}` : ''
 }
 
@@ -211,16 +178,12 @@ export async function observeMap(
       if (version) current.addressVersion = version
     }
     if (!previous || recordPath(project, key)) continue
-    const navigationChanged = current?.navigation !== undefined && old?.navigation !== undefined && old.navigation !== current.navigation
-    const reviews = shape && old ? reviewChanges(old, hints) : []
+    const delta = documentChanges(old, current, snapshot?.[key])
+    const { navigation: navigationChanged, reviews, event, titles } = delta
     // A matched write suppresses the change echo, not the navigation question.
-    if (shape && !switched) {
-      if (old && hints?.reviews?.some(row => !old.pending?.includes(row.title))) {
-        events.set(key, 'review')
-        if (!deferred) (shown ??= {})[key] = shownReviews(old.pending, documents[key]?.pending)!
-      } else if (!old && previous.documents) events.set(key, 'added')
-      else if (old && (old.edited || old.outline?.hash !== shape.hash)) events.set(key, 'edited')
-      else if (deferred && reviews.length) events.set(key, 'status')
+    if (!switched && event && (event !== 'added' || previous.documents) && (event !== 'status' || deferred)) {
+      events.set(key, event)
+      if (!deferred && titles?.length) (shown ??= {})[key] = titles
     }
     if (confirmed && !navigationChanged && !reviews.length) {
       if (!shape) {
@@ -257,16 +220,16 @@ export async function observeMap(
       if (was !== hash) changes.push(current ? `${label} (changed)` : entry)
       continue
     }
-    const delta = documentDelta(label, old, current, reviews)
-    if (shape && (delta || navigationChanged))
+    const message = documentDelta(label, old, current, delta)
+    if (shape && (message || navigationChanged))
       addresses.push({
         index: changes.length,
         path: key,
         source: { shape, hints, stamp },
-        before: { sections: old.outline?.sections, annotations: old.annotations, addressVersion: old.addressVersion },
+        before: delta.previous,
         after: current,
       })
-    if (delta) changes.push(delta)
+    if (message) changes.push(message)
     else if (navigationChanged) changes.push(`${label} (navigation changed)`)
   }
   const visible = switched || project.settings.docs.sources.length ? workerAccess(project) : undefined

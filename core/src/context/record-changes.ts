@@ -1,5 +1,6 @@
 import { addAddresses, type AddressNotices, addressSource, hasAddresses, knowledgePath } from '../documents/addresses'
 import { withMap } from '../documents/map-format'
+import { type OutlinePrint, outlinePrint } from '../documents/shadow'
 import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, LETTER, MAP, SETTINGS } from '../layout'
 import { textFingerprint } from '../markdown'
 import { dirname, join } from '../paths'
@@ -10,7 +11,7 @@ import { recordLabel } from '../records/names'
 import { observeSources } from '../records/sources'
 import { checkLetter, checkWritten, decisionsForSession } from '../records/validation'
 import { sourceOf } from '../records/working'
-import { contentCheck, describeChange, type OutlinePrint, outlinePrint } from './changes'
+import { contentCheck, describeChange } from './document-changes'
 
 // What the mod last saw of the records: per file, by its path from the project's root, its stamp and a fingerprint of
 // its text as `<stamp>#<outline>#<fingerprint>`. Older checkpoints omit the outline.

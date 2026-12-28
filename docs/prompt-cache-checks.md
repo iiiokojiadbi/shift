@@ -1,5 +1,29 @@
 # Prompt cache checks
 
+- Isolated profiles
+- Request comparisons
+
+## Isolated profiles
+
+Run `bun run test:hosts` from the checkout on Linux with Python 3.10 or newer. The [runner](../scripts/host-checks/run.py) builds the plugin once and runs installed terminals as Main and as an explicit, read-only Sub. Use `--host pi`, `--host omp`, `--host opencode`, `--host messages` or `--host codex` to focus on one client. Add `--role main` or `--role sub` for one role. A missing client or skipped native test fails the command. These installed-client checks run separately from reusable source verification.
+
+Set the following protocol identifiers for the invocation. The loopback fixture needs no account or real credential.
+
+| Variable | Value |
+| --- | --- |
+| `SHIFT_TEST_CHAT_PROTOCOL` | The protocol stem before `-completions` in the pi and OMP API name. The same stem selects the compatible SDK transport for OpenCode. |
+| `SHIFT_TEST_MESSAGES_CLIENT` | The messages client executable name used by the plugin test command in [package.json](../package.json). |
+| `SHIFT_TEST_MESSAGES_PROTOCOL` | The lowercase protocol name. The runner uppercases it and appends `_BASE_URL` or `_API_KEY` for the messages client. |
+| `SHIFT_TEST_FIXTURE_MODEL` | Optional model label for the loopback endpoint. The default is `fixture`. |
+
+[Profiles](../scripts/host-checks/profiles.py) live under the checkout's ignored `.host-checks/`. Disposable Git projects live under `/tmp/shift/` so clients walking parent directories cannot pick up instructions from the checkout. The runner supplies a fresh home, state directories and host settings. It removes each profile and fixture at exit. The [loopback endpoint](../scripts/host-checks/wire.py) keeps inputs in memory. It supplies synthetic usage to trigger the client's own replacement path. Each run tests a document change, resume, a fresh map and the private letter boundary. The [App Server tests](../adapters/codex/test/native.test.ts) use the installed marketplace plugin, an external edit, and a separate server process on every resume. Main also exercises wait and continue. Sub receives a host compaction and checks that the first new request includes a file added just before replacement.
+
+The messages transport can move `cache_control` and change a string into a one-element text block. The report identifies turns and message indexes where this happens. Only this transport gets that second comparison. A difference in text, order, tool definitions or instructions still fails.
+
+For one optional direct pi check, build first, then run `python3 -B scripts/host-checks/run.py --direct` with the chat protocol, `SHIFT_TEST_URL` (API base), `SHIFT_TEST_MODEL` and a command-scoped `SHIFT_TEST_API_KEY` from the credential manager. The client uses a 262144-token window, a 32768-token output limit and low reasoning effort. No tools are enabled. The check looks for the shared rule in the visible final answer. It starts no fixture server and captures no outbound requests. Keep secrets out of files and command arguments.
+
+## Request comparisons
+
 Run these checks when the structure, order, role selection or delivery of model input changes. This includes template substitutions, injected records, tool lists and schemas, changes to earlier messages, and hooks that restore or replace history. For a literal wording change inside an existing block, check the rendered instructions and role boundaries with the [verification plan](development.md#commands). For shared code, check every host that uses it. Exercise each affected role in its own conversation.
 
 **Preserve the request prefix within the same history.** Once a host has delivered a session block, leave it in place. Append changing values such as counts, reminders and record updates to new input. For example, when another editor renames a visible heading, append one notice and keep the original map intact.

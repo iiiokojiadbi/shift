@@ -5,6 +5,7 @@ import {
   attachSkills,
   changedRecords,
   contextSizes,
+  docOutline,
   loadProject,
   type Project,
   sessionFiles,
@@ -414,6 +415,55 @@ test('archive reads scale with the batch, with no prefetch of denied files or re
     expect(reports.map(row => row.projection)).toEqual(['records', 'summary'])
     expect(JSON.stringify(reports)).not.toContain('"#3"')
     expect(calls.find(row => row.action === 'shadow-list')?.paths).toEqual(files.filter(path => !denied.has(path)))
+  }
+})
+
+test('short addresses and paths share one authorized snapshot in a mixed partial read', async () => {
+  const calls: Record<string, unknown>[] = []
+  const { root, load } = await workspace(true, query => calls.push(query))
+  const path = 'docs/sample.md'
+  await documents(root, [path])
+  const outline = await docOutline(await load(), path)
+  const id = outline.match(/(\d+[a-z]+)\s+2\s+Guide → Selected/)?.[1]
+  if (!id) throw Error(outline)
+  for (const role of ['worker', 'main'] as const) {
+    calls.length = 0
+    const checkRead = async (target: string) => {
+      if (target === 'docs/private.md') throw Error('Unavailable')
+    }
+    const reads = [{ id }, { path: 'docs/private.md' }, { path, section: 'Selected' }, { name: 'decisions' }]
+    const result = await readDocuments(await load(), { role, checkRead }, { reads, partial: true })
+    expect(result.split('Read docs/sample.md')).toHaveLength(3)
+    expect(result).toContain('Unavailable')
+    expect(result).toContain('[4/4] decisions')
+    const indexes = calls.filter(call => call.action === 'shadow-list')
+    expect(indexes.map(call => call.paths)).toEqual([[path]])
+    // Access to a path in another selector cannot authorize a denied short ID.
+    let attempts = 0
+    const denied = await readDocuments(
+      await load(),
+      {
+        role,
+        checkRead: async () => {
+          if (++attempts === 1) throw Error('Denied ID')
+        },
+      },
+      { reads: [{ id }, { path }], partial: true },
+    )
+    expect(denied).toContain('[1/2] ERROR')
+    expect(denied.split('Read docs/sample.md')).toHaveLength(2)
+
+    const checked: string[] = []
+    calls.length = 0
+    const block = async (target: string) => {
+      checked.push(target)
+      if (target === path) throw Error('Denied ID')
+    }
+    await expect(readDocuments(await load(), { role, checkRead: block }, { reads: [{ id }, { path: 'docs/other.md' }] })).rejects.toThrow(
+      'Address unavailable',
+    )
+    expect(checked).toEqual([path])
+    expect(calls.some(call => call.action === 'shadow-list')).toBe(false)
   }
 })
 

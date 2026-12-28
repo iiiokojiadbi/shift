@@ -5,6 +5,7 @@ import { SESSION_FILES_VERSION } from '../../../core/src/context/session'
 import { observeSources, saveSources } from '../../../core/src/records/sources'
 import { BOARD, DECISIONS, EDIT_NOTE, LETTER } from '../../../core/test/data'
 import { writeFixture } from '../../../core/test/project-fixture'
+import { Compactions } from '../opencode/compactions'
 import { sessionLimits } from '../opencode/limits'
 import { commitWorkerPatch, workerPatch, type WorkerState, workerUpdate, workerView } from '../opencode/workers'
 import plugin from '../server'
@@ -1130,6 +1131,138 @@ test.each(['early', 'late'])('a prompt during the end handler takes the letter w
     nodeStore.read = read
     finishEnd.resolve()
     finishPrompt.resolve()
+    await host.close()
+  }
+})
+
+test('a replay finishing after the event deadline leaves no orphaned context', async () => {
+  const changes = new Compactions(5)
+  changes.begin('owner')
+  const first = changes.before('owner', 'context')
+  const slow = Promise.withResolvers<'replayed'>()
+  const work = changes.event({ kind: 'session.compaction.ended', sessionID: 'owner' }, () => slow.promise)
+  await Bun.sleep(20)
+  slow.resolve('replayed')
+  await work
+  await first
+}, 1000)
+
+test('revert retains sequence and releases only attempts already present on entry', async () => {
+  const changes = new Compactions()
+  const id = 'main'
+  const event = (name: string, seq: number) => ({ kind: 'session.' + name, sequence: seq, sessionID: id })
+  await changes.event(event('compaction.ended', 5), async () => {})
+  changes.begin(id)
+  const reset = Promise.withResolvers<void>()
+  const work = changes.event(event('revert.committed', 6), () => reset.promise)
+  changes.begin(id)
+  let ready = false
+  const first = changes.before(id, 'context').then(() => {
+    ready = true
+  })
+  reset.resolve()
+  await work
+  let replayed = false
+  await changes.event(event('compaction.ended', 4), async () => {
+    replayed = true
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  expect(ready).toBe(false)
+  expect(replayed).toBe(false)
+  await changes.event(event('compaction.ended', 7), async () => {})
+  await first
+  expect(ready).toBe(true)
+})
+
+test('a replay or an earlier installation cannot release a second replacement', async () => {
+  const changes = new Compactions()
+  const id = 'owner'
+  const handle = async () => {}
+  const event = (name: string, seq: number) => ({
+    kind: 'session.compaction.' + name,
+    id: String(seq),
+    sequence: seq,
+    sessionID: id,
+  })
+  await changes.event(event('started', 1), handle)
+  changes.begin(id)
+  changes.begin(id)
+  let ready = false
+  const context = changes.before(id, 'context').then(() => {
+    ready = true
+  })
+  await changes.event(event('ended', 2), handle)
+  expect(ready).toBe(false)
+  await changes.event(event('started', 3), handle)
+  await changes.event(event('failed', 1), handle)
+  await changes.event(event('ended', 2), handle)
+  await changes.event({ kind: 'session.compaction.ended', id: 'persisted', sessionID: id }, async () => 'replayed')
+  expect(ready).toBe(false)
+  const writing = Promise.withResolvers<void>()
+  const second = changes.event(event('ended', 4), () => writing.promise)
+  await new Promise(resolve => setImmediate(resolve))
+  expect(ready).toBe(false)
+  writing.resolve()
+  await second
+  await context
+  expect(ready).toBe(true)
+})
+
+test.each(['main', 'child'])(
+  'the first context joins a delayed replacement before loading the %s block',
+  async sessionID => {
+    const root = await scratch('opencode-install')
+    const storage = new Map<string, unknown>()
+    const open = () => setup(root, storage, 0, { parentOf: id => (id === 'child' ? 'main' : null) })
+    let host = await open()
+    try {
+      await mkdir(join(root, 'docs'))
+      await host.tools.get('shift_start')!.execute({ sources: ['docs'] }, { sessionID: 'main' })
+      await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'main' })
+      const initial = await host.context(sessionID)
+      await writeFixture(join(root, 'docs/second.md'), '# New')
+      expect(await host.context(sessionID)).toBe(initial)
+      await host.notify('session.compaction.started', sessionID)
+      await host.send('compaction', { sessionID, system: [] })
+      // The first primary hook runs before the event stream reaches the end.
+      const first = host.context(sessionID)
+      expect(await host.context('unrelated')).toContain('second.md')
+      const end = host.notify('session.compaction.ended', sessionID, {}, 'boundary')
+      const block = await first
+      expect(block).toContain('second.md')
+      expect(block).not.toContain('HOLD-THIS')
+      if (sessionID === 'main') expect(storage.get('context:main')).toHaveProperty('native')
+      else expect(native.latest(root)).toBeUndefined()
+      await end
+      await host.close()
+      host = await open()
+      expect(await host.context(sessionID)).toBe(block)
+      const next = await host.prompt(sessionID)
+      expect(next.includes('HOLD-THIS')).toBe(sessionID === 'main')
+      expect(await host.prompt(sessionID)).not.toContain('HOLD-THIS')
+      expect(host.synthetic).toEqual([])
+    } finally {
+      await host.close()
+    }
+  },
+  15000,
+)
+
+test('a failed compaction keeps the delivered block and releases the first context', async () => {
+  const root = await scratch('opencode-no-replacement')
+  const host = await setup(root, new Map())
+  try {
+    await mkdir(join(root, 'docs'))
+    await host.tools.get('shift_start')!.execute({ sources: ['docs'] }, { sessionID: 'main' })
+    const initial = await host.context('main')
+    await writeFixture(join(root, 'docs/second.md'), '# Later')
+    await host.notify('session.compaction.started', 'main')
+    const same = host.context('main')
+    await host.notify('session.compaction.failed', 'main')
+    expect(await same).toBe(initial)
+    expect(host.synthetic).toEqual([])
+    expect(native.latest(root)).toBeUndefined()
+  } finally {
     await host.close()
   }
 })
