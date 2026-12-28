@@ -2,6 +2,22 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.94.0
+
+### Upgrade note
+
+- If you installed [the terminal plugin `shift@iiiokojiadbi`](docs/install.md#claude-code), start a new chat after upgrading from 0.93.0 to use `continue`. In client 2.1.341 a resumed chat can keep the old instructions and offer only `wait`. Existing schema 4 projects need no conversion.
+
+### Added
+
+- [Automatic continuation between stages](docs/workflow.md#start-in-a-project) is back. In Full + Exp the main agent can choose `after="continue"` after saving its progress, even before a reminder. For example, it can finish an investigation and start implementing the plan with fresh context. The save reminder alone never requires a shift.
+- The [adapter table](docs/adapters.md#slots) lists the actions each client supports. Codex requires a [shared App Server](docs/adapter-codex.md#replacement-and-delivery-receipts) for explicit shifts. [OMP](docs/adapter-omp.md#turn-completion-and-recovery) keeps `wait` only so its automatic compaction can use a summary already in progress.
+
+### Changed
+
+- If you write during a shift, your input takes priority. Shift requests a single continuation only after confirmed history replacement. If the next turn cannot start, the [saved letter](docs/project-memory.md#saved-shifts) stays available. Asking for a shift still makes the agent wait for your next message.
+- [OpenCode](docs/adapter-opencode.md#compaction-and-pending-letters) matches a manual compaction to its queued input before continuing. Keep the server running through the shift. A one-shot standalone process can exit before delivery.
+
 ## 0.93.0
 
 ### Added
