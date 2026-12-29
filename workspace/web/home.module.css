@@ -40,10 +40,14 @@
 .viewport[data-hand] button {
   cursor: grab;
 }
-.viewport[data-moving],
-.viewport[data-moving] * {
-  cursor: grabbing;
+.viewport:is([data-holding], [data-moving]) {
   user-select: none;
+}
+.viewport[data-moving] {
+  cursor: grabbing;
+}
+.viewport[data-moving] .scene {
+  pointer-events: none;
 }
 .space {
   --column: 25cqw;
@@ -67,11 +71,7 @@
   column-gap: 3.8cqw;
   zoom: var(--zoom, 1);
 }
-.viewport:not([data-moving], [data-hand]) {
-  scroll-snap-type: x proximity;
-}
 .index {
-  scroll-snap-align: none center;
   min-width: 0;
 }
 .prev,

@@ -21,6 +21,112 @@ const visible = async node => {
   )
 }
 
+test('holding a canvas row pans both axes without opening it or changing tools', async () => {
+  const { page, url } = await freshWorkspace()
+  await page.route('**/history', route => route.fulfill({ json: historyRows(100) }))
+  await page.route('**/history?*', route => route.fulfill({ json: { letter: 'Selected letter', caseIds: [] } }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(url)
+  const canvas = page.locator('[data-mode=overview]')
+  const viewport = canvas.locator('[data-row-scroll]').first()
+  const row = canvas.getByText('s-64', { exact: true })
+  await row.hover()
+  const start = await row.boundingBox()
+  const offset = () => viewport.evaluate(el => [el.scrollLeft, el.scrollTop])
+  const [left, top] = await offset()
+  await page.mouse.down()
+  assert.equal(await viewport.getAttribute('data-moving'), null)
+  await canvas.locator('[data-moving]').waitFor()
+  assert.deepEqual(await offset(), [left, top])
+  await page.mouse.move(start.x - 80, start.y - 90, { steps: 4 })
+  const [x, y] = await offset()
+  assert.ok(x >= left + 70 && y >= top + 80)
+  await page.mouse.up()
+  await canvas.locator('[data-moving]').waitFor({ state: 'detached' })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.deepEqual(await offset(), [x, y])
+  // A locator click would scroll the sticky heading into view before pressing it.
+  const map = await canvas.locator('[data-page=map]').boundingBox()
+  await page.mouse.click(map.x + map.width / 2, map.y + map.height / 2)
+  await page.locator('#back-to-canvas').click()
+  await page.waitForFunction(top => document.querySelector('[data-mode=overview] [data-row-scroll]')?.scrollTop === top, y)
+  assert.deepEqual(await offset(), [x, y])
+  await canvas.getByRole('button', { name: 'Вернуть полотно в центр' }).click()
+  await row.click()
+  await page.locator('[data-preview]').getByText('Selected letter').waitFor()
+})
+
+test('a stationary hold on an overview action consumes only that press', async () => {
+  const { page, url } = await freshWorkspace()
+  await page.goto(url)
+  const canvas = page.locator('[data-mode=overview]')
+  const open = canvas.locator('[data-page=map]')
+  await open.hover()
+  await page.mouse.down()
+  await canvas.locator('[data-moving]').waitFor()
+  await page.mouse.up()
+  await page.mouse.move(50, 300)
+  assert.ok(await canvas.isVisible())
+  assert.equal(await canvas.locator('[data-moving]').count(), 0)
+  await open.press('Enter')
+  await page.locator('[data-page=map][aria-current=true]').waitFor()
+})
+
+test('the arrows reach a clipped edge column and step away from a restored edge', async () => {
+  const { page, url } = await freshWorkspace()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 760, height: 720 })
+  await page.goto(url)
+  const canvas = page.locator('[data-mode=overview]')
+  const viewport = canvas.locator('[data-row-scroll]').first()
+  const previous = canvas.getByRole('button', { name: 'Предыдущий раздел' })
+  const next = canvas.getByRole('button', { name: 'Следующий раздел' })
+  for (const arrow of [previous, next]) {
+    await viewport.evaluate((el, left) => {
+      el.scrollLeft = left ? 150 : el.scrollWidth - el.clientWidth - 150
+    }, arrow === previous)
+    await arrow.click()
+    await page.waitForFunction(node => node.disabled, await arrow.elementHandle())
+    assert.ok(
+      await viewport.evaluate(
+        (el, left) => Math.abs(el.scrollLeft - (left ? 0 : el.scrollWidth - el.clientWidth)) <= 1,
+        arrow === previous,
+      ),
+    )
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  for (let i = 0; i < 4; i++) await canvas.getByRole('button', { name: 'Приблизить' }).click()
+  await viewport.evaluate(el => {
+    el.scrollLeft = el.scrollWidth
+  })
+  await canvas.locator('[data-page=decisions]').click()
+  await page.locator('#back-to-canvas').click()
+  await next.waitFor()
+  assert.ok(await next.isDisabled())
+  const right = await viewport.evaluate(el => el.scrollLeft)
+  await previous.click()
+  assert.ok((await viewport.evaluate(el => el.scrollLeft)) < right)
+})
+
+test('a cancelled press releases the canvas before and after the hand appears', async () => {
+  const { page, url } = await freshWorkspace()
+  await page.setViewportSize({ width: 760, height: 620 })
+  await page.goto(url)
+  const canvas = page.locator('[data-mode=overview]')
+  const heading = canvas.locator('[data-column=shifts] h2 button')
+  for (const phase of ['holding', 'moving']) {
+    await heading.hover()
+    await page.mouse.down()
+    await canvas.locator('[data-' + phase + ']').waitFor()
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await page.mouse.up()
+    assert.equal(await canvas.locator('[data-holding], [data-moving]').count(), 0)
+    assert.ok(await canvas.isVisible())
+  }
+  await heading.click()
+  await page.locator('[data-tab=shifts][aria-selected=true]').waitFor()
+})
+
 test('large columns share a viewport, end at the last letter and restore a selection outside the first screen', async () => {
   const { page, url } = await freshWorkspace()
   const rows = historyRows(2000)

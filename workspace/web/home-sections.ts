@@ -40,7 +40,7 @@ export interface Home {
   position: {
     query: string
     scroll: number
-    center?: Section
+    center?: { section: Section; fraction: number }
     section?: Section
     item?: string
     sizes?: Partial<Record<Section, ListMeasurements>>
