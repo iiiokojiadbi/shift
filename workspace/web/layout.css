@@ -91,144 +91,21 @@ h3 {
   margin: 16px 0;
   overflow-wrap: anywhere;
 }
-aside {
-  --icon-start: 12px;
-  position: fixed;
-  inset: 0 auto 0 0;
-  width: var(--rail);
-  background: color-mix(in srgb, var(--pale) 68%, var(--bg));
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  z-index: 4;
-}
-#projects,
 header {
   display: flex;
   align-items: center;
   height: 60px;
   flex: none;
-  padding: 16px;
+  padding-inline: 16px;
   border-bottom: 1px solid var(--line);
-}
-#projects {
-  padding-right: 20px;
-}
-:where(#projects) button {
-  font-weight: 600;
-}
-.nav-scroll {
-  overflow: auto;
-  flex: 1;
-}
-#nav {
-  padding: 12px;
-  color: var(--ink);
-}
-#sidebar :is(button, h3) {
+  gap: 8px;
+  background: var(--panel);
   position: relative;
-  display: block;
-  width: 100%;
-  line-height: 20px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 8px 12px 8px calc(var(--icon-start) + 28px);
-  border-radius: var(--ui-radius);
-}
-#nav :is(button, h3) {
-  margin-bottom: 2px;
-}
-:where(#sidebar) svg {
-  position: absolute;
-  inset-block: 0;
-  margin-block: auto;
-}
-:where(#sidebar) svg:first-child {
-  left: var(--icon-start);
-}
-:where(#nav) h3,
-#nav .tree-head {
-  font-weight: 600;
-  font-size: 13px;
-  color: var(--sub);
-}
-#nav [aria-current="true"] {
-  background: var(--active);
-  color: var(--accent);
-  font-weight: 600;
-}
-#nav button > svg:first-child {
-  color: var(--sub);
-}
-#nav [aria-current="true"] > svg:first-child,
-#nav [aria-expanded="false"]:has(+ .nav-items [aria-current="true"]),
-#projects svg {
-  color: var(--accent);
-}
-#projects button {
-  font-size: 14px;
-}
-#projects svg {
-  width: 18px;
-  height: 18px;
 }
 #project-name {
   font-weight: 650;
   font-size: 17px;
   letter-spacing: -0.02em;
-}
-#nav .tree {
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
-  padding: 8px 0 0;
-}
-#nav [aria-expanded] {
-  padding-right: 40px;
-}
-:where(#nav [aria-expanded]) svg:last-child {
-  right: 12px;
-  color: var(--mute);
-}
-:where(#nav [aria-expanded="true"]) svg:last-child {
-  transform: rotate(90deg);
-}
-#nav [aria-expanded="false"] + .nav-items {
-  display: none;
-}
-/* Keep the three category icons visible in both sidebar layouts. */
-#nav:not([data-compact]) :is(h3, #project-topics button:not(.category)) {
-  padding-inline-start: 12px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-#nav:not([data-compact]) :is(h3, #project-topics button:not(.category)) > svg:first-child {
-  display: none;
-}
-#nav:not([data-compact]) .nav-items {
-  margin-inline-start: 12px;
-  border-inline-start: 1px solid var(--line);
-  padding-inline-start: 4px;
-}
-#shell {
-  --sidebar-width: var(--rail);
-  margin-left: var(--sidebar-width);
-}
-:where(.catalog) #sidebar,
-:where(.catalog) #collapse {
-  display: none;
-}
-.catalog #shell {
-  --sidebar-width: 0px;
-}
-header {
-  padding: 0 16px 0 32px;
-  gap: 8px;
-  background: var(--panel);
-  position: relative;
-}
-:where(.catalog) header {
-  padding-left: 16px;
 }
 #theme {
   margin-left: auto;
@@ -239,18 +116,9 @@ header {
   align-items: center;
   flex: none;
 }
-#open-projects:empty {
-  display: none;
-}
 :where(#theme) svg {
   fill: currentColor;
   color: var(--sub);
-}
-#collapse {
-  position: fixed;
-  top: 18px;
-  left: calc(var(--sidebar-width) - 13px);
-  z-index: 5;
 }
 .tool {
   padding: 0;
@@ -258,27 +126,6 @@ header {
   min-height: 36px;
   width: 36px;
   color: var(--sub);
-}
-#collapse .tool {
-  border: 1px solid var(--line);
-  border-radius: var(--ui-radius);
-  background: var(--panel);
-
-  width: 24px;
-  min-height: 24px;
-  display: flex;
-  color: var(--mute);
-}
-#open-projects {
-  overflow: auto;
-  display: flex;
-  max-width: 40%;
-  margin-left: 12px;
-  gap: 6px;
-}
-:where(#open-projects) button {
-  color: var(--sub);
-  white-space: nowrap;
 }
 main {
   --toolbar-height: 34px;
@@ -517,7 +364,6 @@ main {
   flex-wrap: wrap;
 }
 .entry .tag,
-.entry.project > svg:last-child,
 :where(.entry.context) > small {
   margin-left: auto;
   flex: none;
@@ -558,9 +404,8 @@ pre {
 /* Center on the viewport while there is room on both sides of the text. */
 .reading,
 #content:has(> .filters):not(:has(> .board)) {
-  --center-space: calc(100cqi - var(--sidebar-width));
-  --page-width: clamp(40rem, var(--center-space), 48rem);
-  --page-start: max(0px, (var(--center-space) - var(--page-width)) / 2);
+  --page-width: min(100cqi, 48rem);
+  --page-start: calc((100cqi - var(--page-width)) / 2);
   --workspace-width: calc(100cqi - var(--page-start));
   --action-gap: 20px;
   max-width: var(--page-width);
@@ -709,110 +554,7 @@ body:has(#modal-error) #connection,
     grid-auto-rows: minmax(0, 1fr);
   }
 }
-@media (width > 800px) {
-  body.collapsed {
-    --rail: 81px;
-    --flyout: 360px;
-  }
-  .collapsed #sidebar:has(#projects button:is(:hover, :focus-visible)) {
-    z-index: 6;
-  }
-  /* Leave room for the real buttons to extend beyond the rail without blocking the board. */
-  .collapsed .nav-scroll {
-    width: calc(var(--flyout) + 40px);
-    scrollbar-width: none;
-    pointer-events: none;
-  }
-  .collapsed #nav {
-    width: calc(var(--rail) - 1px);
-    min-height: 100%;
-    pointer-events: auto;
-  }
-  .collapsed :is(#nav, #projects) {
-    padding-inline: 20px;
-  }
-  .collapsed #nav button {
-    --icon-start: 12px;
-  }
-  .collapsed #sidebar :is(button, h3):not(.preview *) {
-    width: 40px;
-    padding-right: 0;
-    text-overflow: clip;
-  }
-  .collapsed #nav [aria-expanded]:not(.preview *) svg:last-child {
-    visibility: hidden;
-  }
-  .collapsed #sidebar button:not(.nav-group *):is(:hover, :focus-visible) {
-    width: max-content;
-    min-width: 144px;
-    max-width: var(--flyout);
-    padding-right: 16px;
-    text-overflow: ellipsis;
-  }
-  .collapsed #sidebar button:not(.nav-group *):is(:hover, :focus-visible),
-  .collapsed #nav .preview,
-  .collapsed #nav .preview > [aria-expanded="false"] + .nav-items {
-    background: var(--panel);
-    box-shadow:
-      inset 0 0 0 1px var(--line),
-      var(--ui-shadow);
-  }
-  .collapsed #nav .preview {
-    position: relative;
-    width: 272px;
-    z-index: 1;
-    border-radius: var(--ui-radius);
-  }
-  .collapsed #nav .preview button:focus-visible {
-    outline-offset: -2px;
-  }
-  .collapsed #nav .preview:has(> .category) {
-    width: var(--flyout);
-  }
-  .collapsed #nav .preview > [aria-expanded] svg:last-child {
-    transform: rotate(90deg);
-  }
-  .collapsed #nav .preview > [aria-expanded="false"] + .nav-items {
-    display: block;
-    position: absolute;
-    /* Start below the label, keeping neighboring rail icons reachable. */
-    left: var(--list-indent, 40px);
-    right: 0;
-    top: 100%;
-    max-height: calc(50dvh - 60px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 4px;
-    border-radius: var(--ui-radius);
-  }
-  .collapsed #nav .nav-items > :last-child {
-    margin-bottom: 0;
-  }
-  .collapsed #nav .preview.above > [aria-expanded="false"] + .nav-items {
-    top: auto;
-    bottom: 100%;
-  }
-  .collapsed #nav .preview.above > [aria-expanded="false"] svg:last-child {
-    transform: rotate(-90deg);
-  }
-  .collapsed #nav [aria-expanded="false"] + .nav-items:has(> .preview) {
-    display: contents;
-  }
-  .collapsed #nav [aria-expanded="false"] + .nav-items > .preview {
-    position: fixed;
-    top: var(--folder-top);
-    left: var(--folder-left);
-    width: var(--folder-width);
-    --list-indent: 0px;
-  }
-  .collapsed #nav [aria-expanded="false"] + .nav-items:has(> .preview) > :not(.preview) {
-    display: none;
-  }
-}
 @media (max-width: 1260px) {
-  :root {
-    --rail: 254px;
-  }
   .board {
     gap: 10px;
   }
@@ -834,34 +576,8 @@ body:has(#modal-error) #connection,
 }
 @media (max-width: 800px) {
   :root {
-    --rail: min(320px, 85vw);
     --sticky-header: 48px;
     scroll-padding-top: var(--sticky-header);
-  }
-  aside {
-    display: none;
-  }
-  body.expanded aside {
-    display: flex;
-    top: var(--sticky-header);
-    box-shadow: 0 0 0 100vw #0003;
-  }
-  #shell {
-    --sidebar-width: 0px;
-  }
-  #collapse {
-    position: static;
-    margin-left: -6px;
-  }
-  #collapse .tool {
-    width: 44px;
-    min-height: 44px;
-    border: 0;
-    border-radius: 0;
-    color: var(--ink);
-  }
-  #collapse .tool:hover {
-    background: var(--ui-muted);
   }
   header {
     position: sticky;
@@ -869,9 +585,6 @@ body:has(#modal-error) #connection,
     z-index: 5;
     height: var(--sticky-header);
     padding: 0 12px;
-  }
-  #open-projects {
-    margin: 0;
   }
   main {
     padding: 16px 12px;
@@ -887,9 +600,6 @@ body:has(#modal-error) #connection,
   }
 }
 @media (max-width: 540px) {
-  :root:has(#open-projects:not(:empty)) {
-    --sticky-header: 88px;
-  }
   header {
     gap: 4px;
     flex-wrap: wrap;
@@ -897,11 +607,6 @@ body:has(#modal-error) #connection,
   header h1 {
     flex: 1 1 0;
     max-width: none;
-  }
-  #open-projects {
-    order: 1;
-    flex-basis: 100%;
-    max-width: 100%;
   }
   .board {
     grid-template-columns: 1fr;
@@ -924,8 +629,55 @@ body:has(#modal-error) #connection,
     gap: 8px;
   }
 }
+[data-slot="dialog-backdrop"] {
+  background: #10242c61;
+  backdrop-filter: blur(3px);
+}
+:where([data-slot="dialog-content"]) {
+  --mark: var(--mint);
+  --ui-background: var(--leaf);
+  --ui-foreground: var(--pencil);
+
+  background: var(--paper);
+  color: var(--pencil);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 16px 60px #101b242b, var(--chrome);
+}
+[data-slot="dialog-content"] [data-slot="dialog-title"] {
+  color: var(--pencil);
+  letter-spacing: -0.02em;
+}
+:is(.confirmation, .project-settings) [data-slot="dialog-title"] {
+  position: relative;
+  isolation: isolate;
+  flex: 0 1 auto;
+  width: fit-content;
+  font-size: 1.18rem;
+  line-height: 1.35;
+}
+:is(.confirmation, .project-settings) [data-slot="dialog-title"]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto -2px 0.06em;
+  height: 0.37em;
+  background: var(--mark);
+  clip-path: var(--marker);
+}
 .confirmation {
+  --mark: var(--gold);
   max-width: min(30rem, calc(100vw - 2rem));
+}
+.confirmation p,
+.project-settings small {
+  color: var(--writing);
+  line-height: 1.55;
+}
+.project-settings > .heading {
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  margin-bottom: 0;
 }
 .confirmation > div:last-child {
   display: flex;
@@ -933,7 +685,7 @@ body:has(#modal-error) #connection,
   justify-content: flex-end;
   gap: 8px;
 }
-.catalog #project-settings {
+#project-settings[hidden] {
   display: none;
 }
 #project-settings svg {
@@ -971,14 +723,10 @@ body:has(#modal-error) #connection,
 
 /* Home and its two reports share the project picker and floating controls. */
 #report-tools,
-#back-to-canvas,
-:is(.on-home, .on-report) :is(#collapse, #sidebar),
 .on-home #report-tools span {
   display: none;
 }
 :is(.on-home, .on-report) #shell {
-  --sidebar-width: 0px;
-
   min-height: 100dvh;
   background: var(--paper-grid);
 }
@@ -1021,18 +769,28 @@ body:has(#modal-error) #connection,
   height: var(--control);
   border-radius: 7px;
 }
-:is(.on-home, .on-report) #project-name button {
+#project-name button {
   display: flex;
+  width: auto;
   max-width: 100%;
+  min-width: 0;
   padding: 0 8px;
+  background: transparent;
+  color: var(--pencil);
+  font: inherit;
+  border: 0;
+  box-shadow: none;
   gap: 9px;
 }
-:is(.on-home, .on-report) #project-name span {
+#project-name button:hover {
+  background: var(--pale);
+}
+#project-name button > span {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-:is(.on-home, .on-report) #project-name svg:first-child {
+#project-name button > svg:first-child {
   color: var(--accent);
   fill: var(--active);
   width: 21px;
@@ -1056,40 +814,8 @@ body:has(#modal-error) #connection,
   padding: 0;
   color: var(--sub);
 }
-#project-menu {
-  position: fixed;
-  inset: 68px auto auto 16px;
-  width: min(17rem, 100% - 32px);
-  max-height: calc(100dvh - 86px);
-  padding: 6px;
-  margin: 0;
-  background: var(--panel);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 8px 32px #122d3221, var(--chrome);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-#project-menu div {
-  border-top: 1px solid var(--line);
-  padding-top: 4px;
-  margin-top: 4px;
-}
-#project-menu button {
-  display: flex;
-  width: 100%;
-  padding: 10px 12px;
-  gap: 12px;
-}
-#project-menu button:focus-visible {
-  outline-offset: -2px;
-}
-#project-menu svg {
-  color: var(--sub);
-}
 @media (min-width: 1160px) and (min-height: 661px) {
-  .on-home header:has(#open-projects:empty) {
+  .on-home header {
     position: absolute;
     top: 16px;
     inset-inline: 16px;
@@ -1097,10 +823,10 @@ body:has(#modal-error) #connection,
     pointer-events: none;
     padding: 0;
   }
-  .on-home header:has(#open-projects:empty) > * {
+  .on-home header > * {
     pointer-events: auto;
   }
-  .on-home header:has(#open-projects:empty) #project-name {
+  .on-home header #project-name {
     max-width: min(260px, calc(50% - 320px));
   }
   .on-home #shell:has(#error:not(:empty), #notice:not(:empty), .connection, .reconnected) header {
@@ -1166,9 +892,6 @@ body:has(#modal-error) #connection,
 .on-report #project-name {
   max-width: min(250px, 23%);
 }
-.on-report #open-projects {
-  max-width: max(0px, 50% - 496px);
-}
 .on-report main {
   --report-width: 75rem;
   --report-side: minmax(320px, 32%);
@@ -1178,17 +901,58 @@ body:has(#modal-error) #connection,
   margin-inline: auto;
   padding: 0 clamp(20px, 4vw, 64px) 40px;
 }
-.on-report #back-to-canvas {
-  display: inline-flex;
+#view-actions:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin: 4px 0 18px -6px;
-  padding-inline: 6px 10px;
+  gap: 4px 20px;
+  margin-bottom: var(--toolbar-gap);
   color: var(--sub);
   font-size: 0.9rem;
 }
-.on-report #back-to-canvas:hover {
+#view-actions > div {
+  display: flex;
+  gap: 4px;
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-inline: contain;
+}
+#view-actions button {
+  flex: none;
+  min-height: 38px;
+  gap: 6px;
+  outline-offset: -2px;
+}
+body:not(.on-report) #view-actions:has(+ .reading) {
+  max-width: 48rem;
+  margin-inline: auto;
+}
+body:not(.on-report) #back-to-canvas {
+  padding: 6px 10px;
+  margin-left: 0;
+  background: var(--leaf);
+  border: 1px solid var(--line);
+  box-shadow: var(--sheet-shadow);
+}
+#view-actions [aria-current="true"] {
+  background: var(--active);
   color: var(--accent);
+  font-weight: 600;
+}
+#back-to-canvas {
+  margin-left: -6px;
+  padding-inline-start: 6px;
+}
+#back-to-canvas:hover {
+  color: var(--accent);
+}
+@media (max-width: 800px) {
+  #view-actions button {
+    padding-inline: 8px;
+    min-height: 44px;
+  }
 }
 .on-report #content[data-report-view] {
   max-width: none;
@@ -1198,15 +962,6 @@ body:has(#modal-error) #connection,
   background: var(--paper);
 }
 @media (max-width: 1160px) {
-  .on-report header:has(#open-projects:not(:empty)) {
-    flex-wrap: wrap;
-  }
-  .on-report #open-projects {
-    order: 1;
-    flex-basis: 100%;
-    max-width: 100%;
-    margin: 0;
-  }
   .on-report #report-tools {
     top: 18px;
   }
@@ -1233,9 +988,6 @@ body:has(#modal-error) #connection,
   .on-report main {
     padding-inline: 16px;
   }
-  .on-report #back-to-canvas {
-    margin-block: 0 12px;
-  }
 }
 @media (max-width: 540px) {
   :is(.on-home, .on-report) header {
@@ -1250,10 +1002,10 @@ body:has(#modal-error) #connection,
     padding: 3px;
     border-radius: 10px;
   }
-  :is(.on-home, .on-report) #project-name {
+  #project-name {
     flex: 0 1 auto;
   }
-  :is(.on-home, .on-report) #project-name button {
+  #project-name button {
     padding-inline: 4px;
     gap: 4px;
   }
@@ -1272,18 +1024,15 @@ body:has(#modal-error) #connection,
     width: 22px;
     height: 22px;
   }
-  .on-home #project-name svg:first-child {
+  .on-home #project-name button > svg:first-child {
     display: none;
-  }
-  #project-menu {
-    inset: 56px auto auto 8px;
   }
 }
 @media (max-width: 360px) {
-  .on-home #project-name svg:first-child {
+  .on-home #project-name button > svg:first-child {
     display: block;
   }
-  .on-home #project-name :is(span, svg:last-child) {
+  .on-home #project-name button > :is(span, svg:last-child) {
     display: none;
   }
 }

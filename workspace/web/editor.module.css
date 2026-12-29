@@ -1,4 +1,5 @@
 .dialog {
+  --mark: var(--rose);
   --properties-width: max(16rem, 100% / 3);
   --column-inset: 24px;
   --focus-space: 4px;
@@ -40,8 +41,9 @@
   vertical-align: top;
   line-height: inherit;
   font-size: 0.8em;
-  color: var(--sub);
-  font-weight: 500;
+  color: var(--pencil);
+  font-weight: 600;
+  background: linear-gradient(transparent 61%, var(--mark) 61% 91%, transparent 91%);
   white-space: nowrap;
   margin-right: 9px;
 }
@@ -120,7 +122,7 @@
   flex: none;
 }
 .fields + .fields {
-  border-inline-start: 1px solid var(--ui-border);
+  border-inline-start: 1px dashed var(--border);
   padding-inline: var(--column-inset) var(--focus-space);
 }
 .status [data-slot="select-trigger"] {
@@ -140,7 +142,7 @@
   padding-block: 6px;
 }
 .section + .section {
-  border-top: 1px solid var(--ui-border);
+  border-top: 1px dashed var(--line);
   padding-top: 14px;
 }
 .section > button {
@@ -149,6 +151,8 @@
 .fields h3 {
   font-size: var(--ui-font-size);
   font-weight: 600;
+  color: var(--pencil);
+  letter-spacing: -0.01em;
 }
 .line > :first-child {
   margin-inline-end: auto;
@@ -398,11 +402,13 @@
   border: none;
   gap: 24px;
   box-shadow: none;
-  background: var(--panel);
+  background:
+    linear-gradient(to right, transparent max(0px, 50% - 38rem), var(--paper) max(0px, 50% - 36rem) min(100%, 50% + 36rem), transparent min(100%, 50% + 38rem)),
+    var(--paper-grid);
 }
 .sheet > :first-child {
   padding-bottom: 14px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px dashed var(--border);
 }
 .sheet .back {
   flex: none;
@@ -425,7 +431,7 @@
 .sheet .title small {
   font: 600 0.9rem/1.5 ui-monospace, monospace;
   vertical-align: baseline;
-  color: var(--accent);
+  color: var(--pencil);
 }
 .sheet .fields:first-child {
   font-size: 0.96rem;

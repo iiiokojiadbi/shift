@@ -35,6 +35,7 @@
   color: var(--sub);
 }
 .dialog {
+  --mark: var(--gold);
   width: min(72rem, calc(100% - 2rem));
   max-height: calc(100dvh - 2rem);
   overflow: auto;
@@ -69,7 +70,8 @@
   font: 14px/1.6 monospace;
   white-space: pre;
   tab-size: 2;
-  border-inline-start: 3px solid var(--accent);
+  border-inline-start: 3px solid var(--mark);
+  border-radius: 8px;
 }
 .pair > pre, .note {
   overflow: auto;

@@ -6,7 +6,7 @@ import { archiveCall } from '../../../storage/archive.mjs'
 import { test, workspace } from './fixture.mjs'
 
 test('nested notes share a heading and keep keyboard navigation across branches', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   const file = 'guide.md'
   await writeFixture(join(cwd, file), '# Guide\n## Settings\n### Read\nOpen\n### Save\nWrite\n## Other\n### Read\nInspect')
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["guide.md"]')
@@ -23,7 +23,6 @@ test('nested notes share a heading and keep keyboard navigation across branches'
     ],
   })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: file, exact: true }).click()
   const panel = page.locator('[data-shadow-hints]')
   const cards = panel.locator('button[aria-pressed]')
@@ -49,7 +48,7 @@ test('nested notes share a heading and keep keyboard navigation across branches'
 })
 
 test('Shadow Docs margin follows source blocks both ways, pauses for drafts and adapts to a phone', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   const file = 'notes.md'
   const original = '# A\n## Repeat\n\nFirst\n\n# B\n\n## Repeat B\n\nSecond\n\n'
   await writeFixture(join(cwd, file), original)
@@ -67,7 +66,6 @@ test('Shadow Docs margin follows source blocks both ways, pauses for drafts and 
     ],
   })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: file, exact: true }).click()
   const notes = page.locator('[data-shadow-hints]')
   const toggle = page.locator('[data-annotated] [aria-expanded]')
@@ -111,15 +109,13 @@ test('Shadow Docs margin follows source blocks both ways, pauses for drafts and 
   await notes.waitFor({ state: 'hidden' })
   await toggle.click()
   await notes.waitFor()
-  const sidebar = page.locator('#sidebar')
-  assert.ok((await notes.boundingBox()).x >= (await sidebar.boundingBox()).width)
+  assert.ok((await notes.boundingBox()).x >= 12)
   await page.mouse.click(120, 120)
   await notes.waitFor({ state: 'hidden' })
-  await page.locator('#collapse button').click()
   await toggle.click()
   await notes.waitFor()
   assert.ok(await notes.evaluate(node => node.matches(':modal')))
-  assert.ok((await notes.boundingBox()).x >= (await sidebar.boundingBox()).width)
+  assert.ok((await notes.boundingBox()).x >= 12)
   await page.keyboard.press('Escape')
   await notes.waitFor({ state: 'hidden' })
   await page.setViewportSize({ width: 1440, height: 700 })
@@ -165,7 +161,7 @@ test('Shadow Docs margin follows source blocks both ways, pauses for drafts and 
 })
 
 test('annotation lists and markers each take one Tab stop and restore keyboard focus', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   const file = 'notes.md'
   const summary = 'Long guidance including ' + 'an/unbroken/path/'.repeat(12)
   const source = '## Start\n\nFirst paragraph\n\n## Old\n\nWas here\n\n## Last\n\nRemember this line'
@@ -185,7 +181,6 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
   const updated = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-pin', section: 'Remember', lines: '11', text: '', revision: updated.revision })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: file, exact: true }).click()
   const notes = page.locator('[data-shadow-hints]')
   const cards = notes.locator('button[aria-pressed]')
@@ -248,7 +243,7 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
 })
 
 test('Escape and reopening a note keep the focused marker and long paragraphs in place', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   const file = 'guide.md'
   const paragraph = 'A paragraph of text that wraps as the page width changes. '.repeat(120)
   await writeFixture(join(cwd, file), paragraph + '\n\n## Middle\n\n' + paragraph)
@@ -256,9 +251,8 @@ test('Escape and reopening a note keep the focused marker and long paragraphs in
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file, prepare: true })).prepared
   await archiveCall(db, { action: 'shadow-write', file, revision, section: 'Middle passage', lines: '3', text: 'Check the passage' })
-  await page.setViewportSize({ width: 1190, height: 640 })
+  await page.setViewportSize({ width: 1280, height: 640 })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: file, exact: true }).click()
   const marker = page.locator('article button[aria-pressed]')
   await page.locator('[data-shadow-hints]').waitFor()
@@ -282,7 +276,7 @@ test('Escape and reopening a note keep the focused marker and long paragraphs in
 })
 
 test('a long margin follows the reading position and both kinds of table scroll on a phone', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   const file = 'guide.md'
   const hints = Array.from({ length: 40 }, (_, i) => ({ section: 'Note ' + i, lines: String(4 * i + 1), text: 'Advice ' + i }))
   const table = '| Action | Source | Consumer | Test |\n|---|---|---|---|\n| Change | Code | Reader | Check |'
@@ -298,7 +292,6 @@ test('a long margin follows the reading position and both kinds of table scroll 
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-annotate', revision, hints })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: file, exact: true }).click()
   const markers = page.locator('article button[aria-pressed]')
   const marker = markers.nth(20)

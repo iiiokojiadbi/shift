@@ -14,14 +14,14 @@ const executablePath = process.env.SHIFT_TEST_BROWSER
 export const test = browserTest.skipIf(!executablePath)
 const cli = fileURLToPath(new URL('../../cli.mjs', import.meta.url))
 
-// Exercise the existing sections with a project tab that last visited the board.
-// A fresh tab exercises the default landing page in home.test.mjs.
-export async function workspace(launch = {}) {
+// Restore the last full view for tests of its controls. Canvas navigation starts
+// with freshWorkspace and exercises a new tab without any saved selection.
+export async function workspace({ section = 'cases', ...launch } = {}) {
   const fixture = await freshWorkspace(launch)
-  await fixture.page.addInitScript(() => {
+  await fixture.page.addInitScript(key => {
     const id = new URLSearchParams(location.search).get('project')
-    if (id && !sessionStorage.getItem('open-projects')) sessionStorage.setItem('open-projects', JSON.stringify([[id, 'cases']]))
-  })
+    if (id && !sessionStorage.getItem('open-projects')) sessionStorage.setItem('open-projects', JSON.stringify([[id, key]]))
+  }, section)
   return fixture
 }
 

@@ -142,7 +142,7 @@ npm install -g @iiiokojiadbi/shift
 sft web
 ```
 
-Run it inside a started project to open that project, or elsewhere to browse the catalog. You can also read letters, inspect session context and manage ideas and cases. Run `sft` for the command map or `sft case list` to see the same cases in your terminal.
+Run it inside a started project to open that project. From elsewhere, it opens the [workspace](docs/workspace.md#open-a-project) with the last project you used or the first registered one. Select the project name in the header to switch. You can also read letters, inspect session context and manage ideas and cases. Run `sft` for the command map or `sft case list` to see the same cases in your terminal.
 
 The implementation changes frequently, and the project has no fixed development roadmap.
 

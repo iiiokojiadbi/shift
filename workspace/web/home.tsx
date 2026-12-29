@@ -30,14 +30,21 @@ function source(home: Home, section: Section) {
   return { read: rows, retry }
 }
 
+const fullViews = {
+  files: ['map', 'projectMap'],
+  notes: ['code', 'codeMap'],
+  cases: ['cases', 'cases'],
+  shifts: ['history', 'history'],
+  ideas: ['ideas', 'ideas'],
+  decisions: ['decisions', 'decisions'],
+} as const
+
 function Column(props: { section: Section; home: Home; source: ReturnType<typeof source>; select: Choose; query: string }) {
   const { section, home, source } = props
   const Drawing = drawings[section]
   const title = () => t(labels[section])
   const filtered = createMemo(() => source.read()?.filter(item => matches(item, props.query)) ?? [])
-  const page = { files: 'map', shifts: 'history', cases: null, ideas: 'ideas', decisions: 'decisions', notes: null } as const
-  const target = page[section]
-  const action = () => t(section === 'files' ? 'projectMap' : labels[section])
+  const [target, caption] = fullViews[section]
   const empty = () =>
     t(
       props.query
@@ -60,11 +67,9 @@ function Column(props: { section: Section; home: Home; source: ReturnType<typeof
           </button>
         </h2>
         <span>{filtered().length}</span>
-        {target && (
-          <button title={action()} aria-label={action()} onClick={() => run(() => home.show(target))}>
-            {icon('openFile')}
-          </button>
-        )}
+        <button data-page={target} title={t(caption)} aria-label={t(caption)} onClick={() => run(() => home.show(target))}>
+          {icon('openFile')}
+        </button>
       </div>
       <Show when={!filtered().length}>
         <p>{source.read() === undefined ? t('loadingLinks') : source.read() === null ? t('homeUnavailable') : empty()}</p>

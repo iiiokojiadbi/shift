@@ -1,5 +1,6 @@
 .canvas {
   background: var(--paper-grid);
+  background-attachment: fixed;
   color: var(--pencil);
   min-height: 0;
   display: flex;
@@ -32,14 +33,9 @@
   overscroll-behavior: contain;
   cursor: grab;
   container-type: size;
-  scroll-padding-block: 90px 88px;
-  background: radial-gradient(var(--dot) 1px, transparent 1.1px) 0 0 / 24px 24px var(--paper);
-  background-attachment: local;
-}
-@media (min-width: 801px) and (min-height: 661px) {
-  .viewport {
-    bottom: 72px;
-  }
+  scroll-padding-block: calc(60px * var(--zoom, 1) + 24px) 12px;
+  --edge: min(4.5%, 64px);
+  mask-image: linear-gradient(to right, #0004, #000 var(--edge), #000 calc(100% - var(--edge)), #0004);
 }
 .viewport[data-hand] button {
   cursor: grab;
@@ -54,11 +50,20 @@
   width: max-content;
   padding-bottom: 3rem;
 }
+@media (min-width: 801px) and (min-height: 661px) {
+  .viewport {
+    --clearance: calc(72px + max(12px, env(safe-area-inset-bottom)));
+    scroll-padding-bottom: var(--clearance);
+  }
+  .space {
+    padding-bottom: var(--clearance);
+  }
+}
 .scene {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: var(--column);
-  padding: 8px max(58px, 6cqw) 0;
+  padding-inline: max(58px, 6cqw);
   column-gap: 3.8cqw;
   zoom: var(--zoom, 1);
 }
@@ -73,7 +78,7 @@
 .next {
   position: absolute;
   z-index: 2;
-  top: 16px;
+  top: 6px;
   width: 36px;
   height: 36px;
   background: var(--panel);
@@ -86,10 +91,6 @@
 }
 .next {
   right: 12px;
-}
-.viewport {
-  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent), linear-gradient(to top, transparent, #000 28px);
-  mask-composite: intersect;
 }
 .canvas :where(button:not([data-slot])) {
   color: inherit;
@@ -112,7 +113,7 @@
   justify-content: center;
   align-items: center;
   gap: 12px;
-  margin: 16px auto;
+  margin: 16px auto 8px;
 }
 @media (min-width: 1160px) {
   .controlBar {
@@ -156,7 +157,7 @@
 .tools {
   position: absolute;
   z-index: 3;
-  bottom: max(18px, env(safe-area-inset-bottom));
+  bottom: max(12px, env(safe-area-inset-bottom));
   inset-inline: 0;
   margin-inline: auto;
   width: fit-content;
@@ -222,15 +223,17 @@
   z-index: 1;
   align-items: center;
   gap: 10px;
-  padding: 10px 0 14px;
+  padding: 6px 0 10px;
 }
 .heading::before {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: 0 -15px -2px;
-  background: linear-gradient(var(--paper) 85%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  inset: -2px -14px -22px;
+  pointer-events: none;
+  background: var(--paper-grid);
+  background-attachment: fixed;
+  mask-image: linear-gradient(#000 calc(100% - 23px), #000c calc(100% - 16px), transparent);
 }
 .sketch {
   width: 33px;
@@ -707,17 +710,16 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* The track handles movement. A translated control can snap to the next panel when focused. */
   .split {
-    animation: arrive 0.24s ease-out;
+    animation: arrive 0.16s ease-out;
   }
   @keyframes arrive {
     from {
       opacity: 0;
-      transform: translateX(22px);
     }
     to {
       opacity: 1;
-      transform: none;
     }
   }
 }

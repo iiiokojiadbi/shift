@@ -11,7 +11,7 @@
 
 ## Capture an idea
 
-Open **Ideas** in its own sidebar section below Archive. The page contains headings and bullet lists. Each existing idea keeps its ID, title and points. Groups appear in creation order. Type in **New group** at the bottom and press Enter to begin the list, or save just the heading. Enter after a plain point inserts the next point. Enter on an empty point takes you to the next group heading. Click **New point** under a group to add to it. Click any text to edit it in place. The visual editor supports Markdown formatting and slash commands. Search matches the group title and its points. On wide screens, the search field sits to the right of the first group. On narrower screens, it sits above the groups. Search and draft actions stay in view as you scroll.
+On the [Home canvas](workspace.md#open-a-project), use the arrow beside **Ideas** to open the editor. The page contains headings and bullet lists. Each existing idea keeps its ID, title and points. Groups appear in creation order. Type in **New group** at the bottom and press Enter to begin the list, or save just the heading. Enter after a plain point inserts the next point. Enter on an empty point takes you to the next group heading. Click **New point** under a group to add to it. Click any text to edit it in place. The visual editor supports Markdown formatting and slash commands. Search matches the group title and its points. On wide screens, the search field sits to the right of the first group. On narrower screens, it sits above the groups. Search and draft actions stay in view as you scroll.
 
 **Save** or Ctrl+Enter (Cmd+Enter on macOS) applies all edits together, including changes hidden by the search. You can restore a removed group or point until you save. If another window changed a group you edited, the whole save is rejected and the draft remains open. Copy the edits before reopening Ideas to see the new revision.
 
@@ -44,7 +44,7 @@ Run `sft` without arguments for a command map, `sft case` or `sft idea` for a gr
 
 ### Board and list views
 
-On [Home](workspace.md#open-a-project), select the **Cases** heading or tab to see the board. The canvas search matches case titles, IDs and translated status names. Clear the search to see all cases that pass the board filters. Use the project menu for **All cases** and **Archive**.
+On [Home](workspace.md#open-a-project), select the **Cases** heading or tab to see the board. The canvas search matches case titles, IDs and translated status names. Clear the search to see all cases that pass the board filters. Use the arrow beside **Cases** in the overview to open the full board. Choose **All cases** or **Archive** above the filters.
 
 Drag a case to another column. The destination changes color as you drag over it. The card shows **Moving…** while the server handles the request. Once confirmed, the card changes columns and both counts update together. To move a case with the keyboard, focus the card, press Enter, choose **Status** and save. You can use the same selector on a phone.
 

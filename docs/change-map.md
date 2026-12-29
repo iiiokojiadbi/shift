@@ -122,7 +122,7 @@ Resolve names before role and revision checks. The [CLI](../workspace/cli/comman
 
 Project settings, snapshots and the working view use the current format only. Check [archive tests](../storage/test/archive.test.mjs) and [backup round trips](../workspace/test/backup.test.mjs).
 
-Use [record labels](../workspace/web/record-labels.ts) for the sidebar, map, links, code search, size tree and activity log. Keep canonical keys for [working records](../core/src/records/working.ts), [history](../core/src/project/archive.ts), links and size targets. Check session tags, notices, batched reads, adapter schemas and [prepared instructions and files for both roles](../workspace/web/records.js). Check that copying numbered glossary reads and wrapped inline commands from the [reader](../workspace/web/components/reader.tsx) preserves their text.
+Use [record labels](../workspace/web/record-labels.ts) for the reader, map, links, code search, size tree and activity log. Keep canonical keys for [working records](../core/src/records/working.ts), [history](../core/src/project/archive.ts), links and size targets. Check session tags, notices, batched reads, adapter schemas and [prepared instructions and files for both roles](../workspace/web/records.js). Check that copying numbered glossary reads and wrapped inline commands from the [reader](../workspace/web/components/reader.tsx) preserves their text.
 
 **Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [role restrictions](../core/test/tools.test.ts), [context views](../workspace/test/browser/history.test.mjs).
 
@@ -182,7 +182,7 @@ Agent map in [`documents/address-map.ts`](../core/src/documents/address-map.ts),
 
 **Start with** [Visibility](../core/src/documents/access.ts), [index](../core/src/documents/scan.ts), [`documents/startup-map.ts`](../core/src/documents/startup-map.ts), [`context/session.ts`](../core/src/context/session.ts).
 
-Compare `sft map --startup` with the [role snapshot](../core/src/context/session.ts). Cross-check the sidebar, size preview, `shift_read` and full map after folding or hiding a file. Compare the complete list at the byte boundary with exact token counts in the size report. Include [annotation captions](../core/src/records/annotations.ts), manual paths and asset groups from the [map layout](../core/src/documents/map-layout.ts). Check a map with no document sources, a folder with relative names and a large set of marks under a small token budget.
+Compare `sft map --startup` with the [role snapshot](../core/src/context/session.ts). Cross-check the Home canvas, size preview, `shift_read` and full map after folding or hiding a file. Compare the complete list at the byte boundary with exact token counts in the size report. Include [annotation captions](../core/src/records/annotations.ts), manual paths and asset groups from the [map layout](../core/src/documents/map-layout.ts). Check a map with no document sources, a folder with relative names and a large set of marks under a small token budget.
 
 **Tests** — [`tools.test.ts`](../core/test/tools.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs).
 
@@ -242,7 +242,7 @@ Check direct and batched reads, own writes, fresh review warnings and [host chec
 
 **Start with** [Defaults](../workspace/settings.ts), [initial theme](../workspace/web/start.js), [header controls](../workspace/web/main.js) and [colors](../workspace/web/tokens.css).
 
-Check the [page](../workspace/index.html) before settings arrive, then switch between catalog and project. The [browser build](../scripts/build-web.mjs) keeps the early theme and the application in one script so running servers can serve it.
+Check the [page](../workspace/index.html) before settings arrive, then switch projects from the [header](../workspace/web/components/navigation.tsx). Compare the workspace root and an explicit project URL. Check settings, case editors, source previews and confirmations against the paper colors in both themes. The [browser build](../scripts/build-web.mjs) keeps the early theme and the application in one script so running servers can serve it.
 
 **Tests** — [Browser tests](../workspace/test/browser/navigation.test.mjs) for the initial frame, saved preferences and language.
 
@@ -274,13 +274,13 @@ The [project header](../workspace/web/main.js) opens Context size and the [activ
 
 ### Workspace navigation, controls and case views
 
-**Start with** [Sidebar](../workspace/web/main.js), [navigation and refresh](../workspace/web/view-lifecycle.js), [board](../workspace/web/board.tsx), [controls](../workspace/web/components/controls.tsx), [layout](../workspace/web/layout.css).
+**Start with** [Project views](../workspace/web/main.js), [navigation and refresh](../workspace/web/view-lifecycle.js), [board](../workspace/web/board.tsx), [controls](../workspace/web/components/controls.tsx), [layout](../workspace/web/layout.css).
 
-The [Home canvas](../workspace/web/home.tsx) shares [map rows](../workspace/navigation.ts) with the sidebar on standalone pages. Check [section lists and selected reads](../workspace/web/home-sections.ts) against the [horizontal tabs and preview](../workspace/web/home-browser.tsx). Keep document paths and shift keys intact. Check both edges of the overview, the bottom toolbar, late replies and the return from a tab. Check the project menu and [shared scrolling](../workspace/web/home.module.css) at desktop and phone widths. Compare [illustrations](../workspace/web/home-art.tsx) and the [shared palette](../workspace/web/tokens.css) in both themes. [Home tests](../workspace/test/browser/home.test.mjs) start with a fresh tab. Exercise the board separately with a remembered section.
+The [Home canvas](../workspace/web/home.tsx) uses the same [map rows](../workspace/navigation.ts) as the full project map. Check [section lists and selected reads](../workspace/web/home-sections.ts) against the [horizontal tabs and preview](../workspace/web/home-browser.tsx). Keep document paths and shift keys intact. Check both edges of the overview, the bottom toolbar, late replies and the return from a tab. Check the [project selector](../workspace/web/components/navigation.tsx), local view controls and [shared scrolling](../workspace/web/home.module.css) at desktop and phone widths. Keep scrolling text clear of the column headings and dock at each zoom level. Compare [illustrations](../workspace/web/home-art.tsx) and the [shared palette](../workspace/web/tokens.css) in both themes. [Home tests](../workspace/test/browser/home.test.mjs) start with a fresh tab. Exercise the board separately with a remembered section.
 
-Compare the Home board, standalone board, list and archive with [shared filters](../workspace/visibility.mjs). Check that a move, a save and a late poll keep the overview and board in sync. Check the list and [idea search](../workspace/web/ideas.module.css) with and without room for actions beside the page. Test the [case editor](../workspace/web/editor.tsx) from the overview and both boards. Check a drag and a keyboard status change in [case properties](../workspace/web/properties.tsx), including the phone switch. Follow a file from the map into a folded folder and back.
+Compare the Home board, standalone board, list and archive with [shared filters](../workspace/visibility.mjs). Check that a move, a save and a late poll keep the overview and board in sync. Check the list and [idea search](../workspace/web/ideas.module.css) with and without room for actions beside the page. Test the [case editor](../workspace/web/editor.tsx) from the overview and both boards. Check a drag and a keyboard status change in [case properties](../workspace/web/properties.tsx), including the phone switch. Follow a file from the canvas into the editor and back. Try switching projects with an unsaved draft.
 
-**Tests** — [View lifecycle tests](../workspace/test/view-lifecycle.test.mjs) and [browser tests](../workspace/test/browser/board.test.mjs) for delayed replies, counts, keyboard focus, collapsed previews and larger text. Compare [workspace screenshots](development.md#workspace-design-review).
+**Tests** — [View lifecycle tests](../workspace/test/view-lifecycle.test.mjs) and [browser tests](../workspace/test/browser/board.test.mjs) for delayed replies, counts, keyboard focus, blocked project switches and larger text. Compare [workspace screenshots](development.md#workspace-design-review).
 
 ## Extending the core
 

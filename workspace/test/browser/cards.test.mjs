@@ -8,13 +8,12 @@ async function formatText(field, text, key) {
 }
 
 test('ideas form one editable outline with keyboard entry, search and reversible removal', async () => {
-  const { page, run, url } = await workspace()
+  const { page, run, url } = await workspace({ section: 'ideas' })
   await page.goto(url)
   const button = name => page.getByRole('button', { name, exact: true })
   const point = page.locator('[name=point]')
   const capture = page.locator('[name=idea]')
   const save = button('Сохранить')
-  await page.locator('[data-page=ideas]').click()
   await capture.fill('Idea A')
   await capture.press('Enter')
   assert.ok(await point.evaluate(el => el === document.activeElement))
@@ -27,7 +26,7 @@ test('ideas form one editable outline with keyboard entry, search and reversible
   await page.keyboard.insertText('Idea B')
   await page.keyboard.press('Enter')
   await page.keyboard.insertText('Another')
-  await page.locator('[data-page=cases]').click()
+  await page.locator('#back-to-canvas').click()
   await page
     .locator('#error')
     .getByText(/Сохраните/)
@@ -86,12 +85,11 @@ test('ideas form one editable outline with keyboard entry, search and reversible
 })
 
 test('ideas keep existing Markdown and stable links when adding points with the mouse', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'ideas' })
   const { ideas } = await import('../../storage/ideas.mjs')
   const text = '## Legacy\n\nA **formatted** second paragraph'
   const first = await ideas(cwd, 'create', { text, points: ['> Existing'] })
   await page.goto(url)
-  await page.locator('[data-page=ideas]').click()
   const row = page.locator(`[data-idea="${first.id}"]`)
   await row.locator('strong').waitFor()
   await row.getByRole('button', { name: 'Новый пункт…' }).click()
@@ -111,10 +109,9 @@ test('ideas keep existing Markdown and stable links when adding points with the 
 })
 
 test('a conflict on one idea preserves the whole draft for recovery', async () => {
-  const { page, url, run } = await workspace()
+  const { page, url, run } = await workspace({ section: 'ideas' })
   const idea = run('idea', 'create', 'Original', '--point', 'Keep me')
   await page.goto(url)
-  await page.locator('[data-page=ideas]').click()
   await page.locator('[name=idea]').fill('Draft')
   await page.locator('[data-idea="1"] h2').click()
   await page.locator('[name=ideaText]').fill('Local')
@@ -265,10 +262,12 @@ test('a legacy server keeps ordinary card editing and reports unavailable ideas'
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   assert.deepEqual((await posted).postDataJSON().input, { id: row.id, revision: row.revision, title: 'Renamed' })
   await page.getByText('Renamed', { exact: true }).waitFor()
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=ideas]').click()
   await page.getByText(/перезапустите сервер/).waitFor()
   await page.reload()
   await page.getByText(/перезапустите сервер/).waitFor()
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=cases]').click()
   await page.getByText('Renamed', { exact: true }).waitFor()
 })
@@ -433,10 +432,9 @@ test('long titles and criteria wrap in place, checks do not duplicate text, and 
 })
 
 test('idea search shares the first heading row on wide screens and keeps drafts reachable', async () => {
-  const { page, run, url } = await workspace()
+  const { page, run, url } = await workspace({ section: 'ideas' })
   run('idea', 'create', 'Planning', ...Array.from({ length: 40 }, (_, i) => ['--point', 'Note ' + i]).flat())
   await page.goto(url)
-  await page.locator('[data-page=ideas]').click()
   const search = page.locator('[name=ideaSearch]')
   const heading = page.locator('[data-idea] h2').first()
   for (const width of [1406, 1280, 1024, 320]) {
@@ -466,9 +464,8 @@ test('idea search shares the first heading row on wide screens and keeps drafts 
 })
 
 test('the project prefix and idea search keep a thin visible focus ring in both themes', async () => {
-  const { page, url } = await workspace()
+  const { page, url } = await workspace({ section: 'ideas' })
   await page.goto(url)
-  await page.locator('[data-page=ideas]').click()
   for (const dark of [false, true]) {
     if (dark) await page.locator('#theme button').last().click()
     for (const name of ['ideaSearch', 'prefix']) {
@@ -498,12 +495,14 @@ test('empty case rows and idea headings keep their outer structure on repeated d
     await page.keyboard.press('Delete')
     await page.keyboard.insertText(value)
   }
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=ideas]').click()
   await replace(page.locator('[data-idea] h2').getByText('Group', { exact: true }), 'New group')
   await replace(page.locator('[data-idea] li').getByText('Point', { exact: true }), 'New point')
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await page.locator('[data-idea] h2').getByText('New group', { exact: true }).waitFor()
   await page.locator('[data-idea] li').getByText('New point', { exact: true }).waitFor()
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=cases]').click()
   await page.locator('.card').click()
   for (const field of ['criteria', 'decision']) {

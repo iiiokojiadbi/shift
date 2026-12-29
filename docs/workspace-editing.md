@@ -20,7 +20,7 @@ Editable documents and user decisions open directly in the visual editor. Cancel
 
 Selecting text and following links leave the record unchanged. Opening a section from the map keeps that section in view while editing. Save checks the full revision and preserves the surrounding text. The editor and agent share [document revisions](records.md#layout). If saving conflicts, reopen the full item and reconcile the draft with the latest text. A lock marks read-only blocks. Frontmatter stays at the top when you move other blocks. Use the project file or record tools for frontmatter, map hints and other protected blocks. When Shift generates the table of contents, edit the document headings to update its entries on save. Select Save or press Ctrl+Enter (Cmd+Enter on macOS) to write changes. Cancel asks before dropping unsaved edits.
 
-**Always in context** lists project files loaded in full for main. Open Markdown, MDX or TXT here to edit the file with a revision check. Other text files open for reading. These files stay outside the documentation budget and the worker preview.
+The **Documents** list on the canvas starts with project files loaded in full for main. Select a Markdown, MDX or TXT file and use **Open full view** to edit it with a revision check. Other text files open for reading. These files stay outside the documentation budget and the worker preview.
 
 Save writes the existing mapped document, or the working user or knowledge record in the project's configured store. Linked paths are unavailable for editing. The map reflects the latest saved text. Heading edits leave authored contents lists unchanged.
 

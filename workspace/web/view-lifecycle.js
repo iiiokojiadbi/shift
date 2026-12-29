@@ -2,7 +2,7 @@
 // a page selection compete for the same latest user action.
 export function viewLifecycle({ editor, hidden, editing, dragging, fetchView, publish }) {
   let generation = 0
-  let guard, locked, active, pending, timer
+  let guard, locked, loading, active, pending, timer
 
   function current() {
     const id = generation
@@ -13,6 +13,7 @@ export function viewLifecycle({ editor, hidden, editing, dragging, fetchView, pu
   // supersede a pending transition without loading a new view.
   function cancel() {
     generation++
+    loading = false
     if (locked) {
       locked.inert = false
       locked = null
@@ -23,6 +24,7 @@ export function viewLifecycle({ editor, hidden, editing, dragging, fetchView, pu
     cancel()
     if (replace && guard && !guard()) return
     const accepted = current()
+    loading = true
     locked = replace && editor()
     if (locked) locked.inert = true
     try {
@@ -31,8 +33,9 @@ export function viewLifecycle({ editor, hidden, editing, dragging, fetchView, pu
     } catch (error) {
       if (accepted()) throw error
     } finally {
-      if (accepted() && locked) {
-        locked.inert = false
+      if (accepted()) {
+        loading = false
+        if (locked) locked.inert = false
         locked = null
       }
     }
@@ -80,6 +83,9 @@ export function viewLifecycle({ editor, hidden, editing, dragging, fetchView, pu
     overlay: start => load(start, false),
     current,
     cancel,
+    cancelPending() {
+      if (loading) cancel()
+    },
     watch,
     refresh,
   }

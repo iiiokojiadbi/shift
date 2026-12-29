@@ -16,21 +16,21 @@ async function pauseClock(page) {
 
 for (const elapsed of [30000, 420000]) {
   test(`a reply delayed by ${elapsed} ms in a suspended tab does not postpone the return check`, async () => {
-    const { page, url } = await workspace()
+    const { page, url } = await workspace({ section: 'builtins' })
     await pauseClock(page)
     await page.goto(url)
     await page.locator('[data-page=instructions]').click()
     await page.locator('[data-page=instructions][aria-current=true]').waitFor()
     const received = Promise.withResolvers()
     const release = Promise.withResolvers()
-    await page.route('**/ideas', async route => {
+    await page.route('**/builtins', async route => {
       const response = await route.fetch()
       received.resolve()
       await release.promise
       await route.fulfill({ response })
     })
     try {
-      await page.locator('[data-page=ideas]').click()
+      await page.locator('[data-page=builtins]').click()
       await received.promise
       await visibility(page, 'hidden')
       await page.clock.fastForward(elapsed)
@@ -38,7 +38,7 @@ for (const elapsed of [30000, 420000]) {
     } finally {
       release.resolve()
     }
-    await page.locator('[data-page=ideas][aria-current=true]').waitFor()
+    await page.locator('[data-page=builtins][aria-current=true]').waitFor()
     const [health] = await Promise.all([page.waitForResponse('**/api/health'), page.clock.fastForward(1000)])
     assert.equal(health.status(), 200)
   })

@@ -1,5 +1,5 @@
 import '@ui-sdk/core/web.css'
-import { createSignal } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { NAMES, shiftLabel } from '../../core/src/layout'
 import { agentName } from '../../core/src/records/names'
 import { configure, t } from './i18n'
@@ -11,7 +11,7 @@ import { boardRows, renderBoard } from './board'
 import { renderCodeMap } from './components/code'
 import { mountConnection } from './components/controls'
 import { renderInstructions } from './components/instructions'
-import { languageSwitch } from './components/navigation'
+import { languageSwitch, projectSwitch } from './components/navigation'
 import { reader } from './components/reader'
 import { startDraft } from './draft'
 import { mountEditor } from './editor'
@@ -42,14 +42,9 @@ import {
 import { viewLifecycle } from './view-lifecycle'
 
 const content = $('content'),
-  nav = $('nav'),
   overlay = $('overlay')
 const opened = new Map(JSON.parse(sessionStorage.getItem('open-projects') || '[]'))
-const expandedGroups = new Map()
-const narrow = matchMedia('(max-width: 800px)')
-let known = [],
-  selected,
-  page,
+let page,
   filters = {}
 const mapPath = 'map?view=index'
 const recordTabs = new Map([
@@ -58,9 +53,10 @@ const recordTabs = new Map([
   [NAMES.board, ['tasks', 'projectBoard']],
 ])
 const boardPath = 'cases?view=board'
-const boards = ['cases', 'list', 'archive']
+const [known, setKnown] = createSignal([])
+const [selected, setSelected] = createSignal(null)
 const initialId = new URLSearchParams(location.search).get('project')
-const endpoint = section => `project/${selected}/${section}`
+const endpoint = section => `project/${selected()}/${section}`
 let preferences, currentSettings
 const [missingView, setMissingView] = createSignal(false)
 // A running 0.50 server reads newly installed assets from disk but lacks both settings routes.
@@ -85,7 +81,7 @@ function changeLanguage(value) {
   localStorage.setItem(preferenceKey('language'), value)
   appearance()
   translateLabels()
-  if (!selected) titleBar()
+  revealMode()
 }
 
 function appearance() {
@@ -94,9 +90,6 @@ function appearance() {
   const language = languages.includes(saved) ? saved : settings.ui.language
   preferences = configure({ ...settings, ui: { ...settings.ui, language } })
   $('notice').textContent = currentSettings === defaults ? t('legacyServer') : ''
-  translateLabels($('projects'))
-  nav.setAttribute('aria-label', t('sections'))
-  $('open-projects').setAttribute('aria-label', t('tabs'))
   // Adopt the first saved per-view choice when upgrading. Configured defaults
   // stay local to their view until the user clicks the theme button.
   const key = preferenceKey('theme')
@@ -106,35 +99,11 @@ function appearance() {
   theme()
   settingsButton.title = t('projectSettings')
   settingsButton.setAttribute('aria-label', settingsButton.title)
-  updateMenu()
 }
 
 function preferenceKey(name) {
-  return `${name}:${selected || 'overview'}`
+  return `${name}:${selected() || 'overview'}`
 }
-const toggle = tool(
-  t('collapse'),
-  () => {
-    document.body.classList.toggle(narrow.matches ? 'expanded' : 'collapsed')
-    updateMenu()
-    if (narrow.matches && document.body.classList.contains('expanded')) catalog.focus()
-  },
-  'left',
-)
-function updateMenu() {
-  clearPreview()
-  const closed = narrow.matches ? !document.body.classList.contains('expanded') : document.body.classList.contains('collapsed')
-  nav.toggleAttribute('data-compact', !narrow.matches && closed)
-  toggle.setAttribute('aria-expanded', String(!closed))
-  toggle.title = closed ? t('expand') : t('collapse')
-  toggle.setAttribute('aria-label', toggle.title)
-  const symbol = narrow.matches ? (closed ? 'menu' : 'close') : closed ? 'right' : 'left'
-  if (toggle.dataset.icon !== symbol) {
-    toggle.dataset.icon = symbol
-    toggle.replaceChildren(icon(symbol))
-  }
-}
-narrow.onchange = updateMenu
 const themeButton = tool(
   '',
   () => {
@@ -156,13 +125,7 @@ function theme() {
   themeButton.setAttribute('aria-label', themeButton.title)
 }
 
-function dismissMenu() {
-  if (projectMenu.matches(':popover-open')) projectMenu.hidePopover()
-  document.body.classList.remove('expanded')
-  updateMenu()
-}
 async function openSettings() {
-  dismissMenu()
   const path = endpoint('cases')
   const result = await views.overlay(() => api(`${path}?view=prefix`))
   if (!result) return
@@ -178,7 +141,7 @@ reportTools.id = 'report-tools'
 localize(reportTools, () => reportTools.setAttribute('aria-label', t('reports')))
 // These controls survive navigation. A superseded request must never disable
 // a shortcut on the new page. The view lifecycle accepts only the last choice.
-function reportLink(key, label, symbol) {
+function viewLink(key, label, symbol) {
   const link = el('button')
   link.onclick = () => run(() => show(key))
   link.append(
@@ -192,275 +155,97 @@ function reportLink(key, label, symbol) {
   return link
 }
 for (const key of reports) {
-  const link = reportLink(key, key, key)
+  const link = viewLink(key, key, key)
   link.dataset.report = key
   reportTools.append(link)
 }
-const returnHome = reportLink('home', 'backToCanvas', 'left')
+const returnHome = viewLink('home', 'backToCanvas', 'left')
 returnHome.id = 'back-to-canvas'
-content.before(returnHome)
+const modes = el('div')
+const actions = el('div')
+actions.hidden = true
+actions.id = 'view-actions'
+actions.append(returnHome, modes)
+new ResizeObserver(revealMode).observe(modes)
+content.before(actions)
 $('theme').before(reportTools)
-// Reports opened from Home share a compact header, including their drill-down views.
-function reportHeader(key, fromHome = document.body.matches('.on-home, .on-report')) {
-  const active = reports.includes(key) && fromHome
-  document.body.classList.toggle('on-report', active)
-  titleBar()
+
+let glossaryPath,
+  records = [],
+  knowledge = [],
+  always = [],
+  docs = []
+
+// Only offer other views of the open material. The canvas owns section changes.
+const caseModes = [
+  ['cases', 'cases', 'board'],
+  ['list', 'list', 'list'],
+  ['archive', 'archive', 'archive'],
+]
+const historyModes = [
+  ['history', 'history', 'history'],
+  ['contexts', 'contexts', 'chat'],
+  ['backup', 'backup', 'archive'],
+]
+const ruleModes = [
+  ['decisions', 'decisionPermanent', 'check'],
+  ['temporary', 'decisionTemporary', 'history'],
+  ['builtins', 'decisionBuiltIn', 'lock'],
+  ['instructions', 'instructions', 'instructions'],
+]
+const boards = caseModes.map(([name]) => name)
+const modesByPage = new Map()
+for (const group of [caseModes, historyModes, ruleModes]) {
+  for (const [name] of group) modesByPage.set(name, group)
+}
+function viewModes(key) {
+  if (recordTabs.has(key))
+    return records.map(({ name }) => {
+      const [symbol, label] = recordTabs.get(name)
+      return [name, label, symbol]
+    })
+  return modesByPage.get(key) ?? []
+}
+function viewHeader(key, detail = false) {
+  const report = reports.includes(key)
+  document.body.classList.toggle('on-report', report)
   for (const link of reportTools.children) {
-    if (active && link.dataset.report === key) link.setAttribute('aria-current', 'page')
+    if (link.dataset.report === key) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
-}
-const catalog = button(() => t('projects'), overview, 'projects')
-const projectMenu = el('nav')
-projectMenu.id = 'project-menu'
-projectMenu.popover = 'auto'
-document.body.append(projectMenu)
-projectMenu.addEventListener('beforetoggle', event => {
-  if (event.newState !== 'open') return
-  projectMenu.setAttribute('aria-label', t('sections'))
-  const projects = button(() => t('projects'), overview, 'projects')
-  projects.autofocus = true
-  projectMenu.replaceChildren(projects)
-  function group(items) {
-    const group = el('div')
-    for (const [key, label, symbol] of items) {
-      const link = button(
-        () => t(label),
-        () => show(key),
-        symbol,
-      )
-      link.dataset.destination = key
-      group.append(link)
-    }
-    projectMenu.append(group)
+  actions.hidden = !key || key === 'home'
+  const group = detail ? [] : viewModes(key)
+  if (modes.children.length !== group.length || group.some(([name], index) => modes.children[index].dataset.page !== name)) {
+    modes.replaceChildren(
+      ...group.map(([name, label, symbol]) => {
+        const link = viewLink(name, label, symbol)
+        link.dataset.page = name
+        if (recordTabs.has(name)) link.dataset.record = name
+        return link
+      }),
+    )
   }
-  group([
-    ['cases', 'cases', 'board'],
-    ['list', 'list', 'list'],
-    ['archive', 'archive', 'archive'],
-  ])
-  group([
-    ['contexts', 'contexts', 'chat'],
-    ['backup', 'backup', 'archive'],
-    ['code', 'codeMap', 'code'],
-  ])
-  group([
-    ['instructions', 'instructions', 'instructions'],
-    ['builtins', 'decisionBuiltIn', 'lock'],
-    ...records.map(({ name }) => {
-      const [symbol, label] = recordTabs.get(name)
-      return [name === NAMES.map ? 'map' : name, label, symbol]
-    }),
-  ])
-})
-function titleBar() {
-  // A user can reopen the picker while navigation is still waiting for data.
-  if (projectMenu.matches(':popover-open')) projectMenu.hidePopover()
-  const title = known.find(p => p.id === selected)?.name || t('projects')
-  const heading = $('project-name')
-  if (selected && document.body.matches('.on-home, .on-report')) {
-    const picker = el('button')
-    picker.popoverTargetElement = projectMenu
-    picker.append(icon('layers'), el('span', title), icon('down'))
-    localize(picker, () => picker.setAttribute('aria-label', t('sections') + ' — ' + title))
-    heading.replaceChildren(picker)
-  } else heading.textContent = title
-  heading.title = title
-  document.title = `${title} · Shift`
+  for (const link of modes.children) link.setAttribute('aria-current', String(link.dataset.page === key))
+  revealMode()
 }
+function revealMode() {
+  const active = modes.querySelector('[aria-current=true]')
+  if (active) modes.scrollLeft = active.offsetLeft - (modes.clientWidth - active.offsetWidth) / 2
+}
+
 function frame(settings) {
   currentSettings = settings
   setMissingView(false)
   appearance()
   translateLabels($('shell'))
-  titleBar()
-  document.body.classList.toggle('catalog', !selected)
-  history.replaceState(null, '', selected ? `/?project=${selected}` : '/')
-  const strip = $('open-projects')
-  strip.replaceChildren()
-  for (const id of opened.keys()) {
-    const item = known.find(p => p.id === id)
-    if (item && item.id !== selected) {
-      const tab = button(item.name, () => activate(id), 'folder')
-      tab.title = item.root
-      strip.append(tab)
-    }
-  }
-  if (!selected) {
-    nav.replaceChildren()
-    return
-  }
-  sidebar()
-}
-function markPage(path) {
-  const file = path && Array.from(nav.querySelectorAll('[data-document]')).find(tab => tab.dataset.document === path)
-  for (const tab of nav.querySelectorAll('[data-page], [data-document]')) {
-    tab.setAttribute('aria-current', String(file ? tab === file : tab.dataset.page === page))
+  settingsButton.hidden = !selected()
+  const project = known().find(item => item.id === selected())
+  document.title = project ? project.name + ' · Shift' : 'Shift'
+  if (project) {
+    history.replaceState(null, '', '/?project=' + encodeURIComponent(project.id))
+    localStorage.setItem('shift:last-project', project.id)
   }
 }
-let glossaryPath,
-  records = [],
-  knowledge = [],
-  always = [],
-  docs = [],
-  caseCount = 0
-function clearPreview() {
-  const current = nav.querySelector('.preview')
-  if (!current) return
-  current.classList.remove('preview', 'above')
-  current.style.removeProperty('--folder-top')
-  current.style.removeProperty('--folder-left')
-  current.style.removeProperty('--folder-width')
-}
-function previewGroup(target) {
-  if (narrow.matches || !document.body.classList.contains('collapsed')) return
-  const group = target.closest('.nav-group')
-  if (group?.classList.contains('preview')) return
-  const anchor = group?.firstElementChild.getBoundingClientRect()
-  clearPreview()
-  if (!group) return
-  // A folder reached through a folded parent must stay under the pointer when its parent closes.
-  if (group.parentElement.matches('[aria-expanded="false"] + .nav-items')) {
-    group.style.setProperty('--folder-top', `${anchor.top}px`)
-    group.style.setProperty('--folder-left', `${anchor.left}px`)
-    group.style.setProperty('--folder-width', `${anchor.width}px`)
-  }
-  group.classList.add('preview')
-  const list = group.querySelector(':scope > [aria-expanded="false"] + .nav-items')
-  if (list && anchor.bottom + list.offsetHeight + 8 > innerHeight && anchor.top > innerHeight / 2) group.classList.add('above')
-}
-nav.addEventListener('pointerover', event => previewGroup(event.target))
-nav.addEventListener('pointerleave', () => {
-  if (!nav.querySelector(':focus-visible')) clearPreview()
-})
-nav.addEventListener('focusin', event => {
-  if (event.target.matches(':focus-visible')) previewGroup(event.target)
-})
-nav.addEventListener('focusout', event => {
-  if (!nav.contains(event.relatedTarget)) clearPreview()
-})
-nav.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return
-  // Return focus to the visible trigger before a temporary list disappears.
-  const folded = event.target.closest('[aria-expanded="false"] + .nav-items')
-  const parent = folded?.parentElement.closest('[aria-expanded="false"] + .nav-items')
-  if (folded) (parent || folded).previousElementSibling.focus()
-})
-function group(key, caption, symbol, children) {
-  const folder = typeof caption === 'string'
-  const category = key === 'annotations'
-  const box = el('div', '', 'nav-group')
-  let expanded = expandedGroups.get(key) ?? !(folder || category)
-  const head = button(caption, toggleGroup, symbol, folder ? 'folder' : 'tree-head')
-  function toggleGroup() {
-    expanded = !expanded
-    expandedGroups.set(key, expanded)
-    head.setAttribute('aria-expanded', String(expanded))
-  }
-  if (folder) head.title = caption
-  if (category) head.classList.add('category')
-  head.append(icon('right'))
-  head.setAttribute('aria-expanded', String(expanded))
-  const items = el('div', '', 'nav-items')
-  items.append(...children)
-  box.append(head, items)
-  if (folder) return box
-  const section = el('div', '', 'tree')
-  section.append(box)
-  return section
-}
-function sidebar() {
-  if (!selected) return
-  function tab(key, title, symbol) {
-    const b = button(recordTabs.has(title) ? agentName(title) : () => t(title), () => show(key), symbol)
-    b.dataset.page = key
-    b.setAttribute('aria-current', String(page === key))
-    return b
-  }
-  let topics = $('project-topics')
-  if (!topics) {
-    const tasks = el('h3', () => `${t('tasks')} (${caseCount})`)
-    tasks.prepend(icon('tasks'))
-    const cases = el('div', '', 'nav-group')
-    cases.append(tasks, tab('cases', 'cases', 'board'), tab('list', 'list', 'list'), tab('archive', 'archive', 'archive'))
-    const ideas = el('div', '', 'tree')
-    ideas.append(tab('ideas', 'ideas', 'ideas'))
-    const history = el('div', '', 'tree')
-    history.append(
-      tab('history', 'history', 'history'),
-      tab('contexts', 'contexts', 'chat'),
-      tab('sizes', 'sizes', 'sizes'),
-      tab('journal', 'journal', 'journal'),
-      tab('backup', 'backup', 'archive'),
-    )
-    topics = el('div')
-    topics.id = 'project-topics'
-    nav.replaceChildren(tab('home', 'home', 'home'), cases, ideas, history, topics)
-  } else {
-    translateLabels(nav)
-    markPage()
-  }
-  function file(path, label) {
-    const row = button(label, () => open.document(path), 'file')
-    row.dataset.document = path
-    row.title = recordLabel(path)
-    return row
-  }
-  const folders = new Map()
-  for (const { path } of docs) {
-    const at = path.lastIndexOf('/'),
-      dir = path.slice(0, at + 1)
-    if (!folders.has(dir)) folders.set(dir, [])
-    folders.get(dir).push(file(path, path.slice(at + 1)))
-  }
-  const links = []
-  for (const [folder, items] of folders) {
-    if (!folder) {
-      links.push(...items)
-      continue
-    }
-    links.push(group(folder, folder.slice(0, -1), 'folder', items))
-  }
-  const entries = records.map(({ name }) => {
-    const [symbol, label] = recordTabs.get(name)
-    const item = tab(name === NAMES.map ? 'map' : name, name, symbol)
-    item.dataset.record = name
-    localize(item, () => {
-      item.title = t(label)
-    })
-    return item
-  })
-  const groups = [group('shift', () => 'Shift', 'layers', [tab('instructions', 'instructions', 'instructions'), ...entries])]
-  if (always.length)
-    groups.push(
-      group(
-        'always',
-        () => t('alwaysFiles') + ' (' + always.length + ')',
-        'folder',
-        always.map(({ path }) => file(path, recordLabel(path))),
-      ),
-    )
-  if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
-  if (knowledge.length) {
-    const buttons = knowledge.map(({ path }) => file(path, recordLabel(path)))
-    groups.push(group('annotations', () => `${t('annotations')} (${knowledge.length})`, 'folder', buttons))
-  }
-  topics.replaceChildren(
-    ...groups,
-    tab('code', 'codeMap', 'code'),
-    group('decisions', () => t('decisions'), 'shield', [
-      tab('builtins', 'decisionBuiltIn', 'lock'),
-      tab('decisions', 'decisionPermanent', 'check'),
-      tab('temporary', 'decisionTemporary', 'history'),
-    ]),
-  )
-}
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !currentDraft && !e.defaultPrevented && !projectMenu.matches(':popover-open')) {
-    if (document.body.classList.contains('expanded')) toggle.focus()
-    dismissMenu()
-  }
-})
 let dispose
 const views = viewLifecycle({
   editor: () => content.querySelector('[data-decision-editor]'),
@@ -473,7 +258,6 @@ const views = viewLifecycle({
       const model = view.board ?? view.home
       model.update(data)
       view.etag = etag
-      index(view.home ? 'cases' : page, model.data())
     } else if (view.signature === JSON.stringify(visibleRecords(page, data))) {
       view.etag = etag
     } else if (view.journal) {
@@ -497,7 +281,6 @@ function clearContent() {
   content.replaceChildren()
 }
 function loadView(start) {
-  dismissMenu()
   $('error').textContent = ''
   return views.load(start)
 }
@@ -527,7 +310,7 @@ function setDialog(draft, links, candidates) {
   currentDraft = draft
   watch()
   if (!draft) return
-  const project = selected,
+  const project = selected(),
     path = endpoint('cases'),
     row = draft.row
   disposeEditor = mountEditor(overlay, {
@@ -545,17 +328,10 @@ function setDialog(draft, links, candidates) {
         action: row ? 'update' : 'create',
         input: { ...changes, ...(row ? { id: row.id, revision: row.revision } : {}) },
       })
-      if (selected !== project || currentDraft !== draft) return
+      if (selected() !== project || currentDraft !== draft) return
       setDialog(null)
       const view = views.active
       if (view?.board || view?.home) await refreshVisible(true)
-      if (view === views.active && selected === project && view?.section !== boardPath) {
-        // The dialog has already closed. A later save can finish before this read.
-        const pending = api(`${path}?view=board`)
-        latestCaseRead = pending
-        const active = await pending
-        if (project === selected && latestCaseRead === pending) index('cases', active)
-      }
     },
   })
 }
@@ -563,32 +339,7 @@ function close() {
   setDialog(null)
   if (views.active) void run(refreshVisible)
 }
-async function overview(projects) {
-  const result = await loadView(() => Promise.all([projects ?? api('projects'), loadSettings('settings')]))
-  if (!result) return
-  const [items, settings] = result
-  setDialog(null)
-  resetView()
-  selected = undefined
-  reportHeader()
-  sizeReports.clear()
-  docs = []
-  always = []
-  knowledge = []
-  caseCount = 0
-  known = items
-  frame(settings)
-  for (const item of known) {
-    const b = button('', () => activate(item.id), 'folder', 'entry project')
-    const label = el('div')
-    label.append(el('strong', item.name), el('small', item.root))
-    b.append(label, icon('right'))
-    content.append(b)
-  }
-  if (!known.length) content.append(el('p', () => t('noProjects'), 'empty'))
-}
 const homePositions = new Map()
-let latestCaseRead
 let sizeRole = 'main'
 let journalFilters = { query: '', session: '' }
 const sizeReports = new Map()
@@ -601,62 +352,40 @@ function sectionPath(key) {
 }
 function remember(key) {
   page = key
-  opened.set(selected, document.body.classList.contains('on-report') ? 'home/' + key : key)
+  opened.set(selected(), key)
   sessionStorage.setItem('open-projects', JSON.stringify([...opened]))
 }
 async function activate(id) {
-  if (id === selected) {
-    dismissMenu()
-    return
-  }
-  const entry = opened.get(id)
-  const report = reports.find(key => entry === 'home/' + key)
-  const saved = report ?? entry
+  if (id === selected()) return
+  const saved = opened.get(id)
   const key =
-    saved &&
-    (recordTabs.has(saved) ||
-      boards.includes(saved) ||
-      [
-        'home',
-        'builtins',
-        'contexts',
-        'decisions',
-        'temporary',
-        'journal',
-        'sizes',
-        'instructions',
-        'ideas',
-        'settings',
-        'history',
-        'backup',
-        'code',
-        'usage',
-      ].includes(saved))
-      ? saved
-      : 'home'
+    recordTabs.has(saved) || modesByPage.has(saved) || reports.includes(saved) || ['ideas', 'code'].includes(saved) ? saved : 'home'
   const path = suffix => `project/${id}/${suffix}`
   // Do not change the active project or its handlers while the next view is loading.
   const section = sectionPath(key)
   const result = await loadView(() => {
-    const pending = viewRequest(path(section), key)
-    const forIndex = name => (name === section ? pending.then(result => result?.data) : api(path(name)).catch(() => null))
-    return Promise.all([loadSettings(path('settings')), pending, forIndex(mapPath), forIndex(boardPath)])
+    const pending = viewRequest(path(section), key, !selected())
+    const map = section === mapPath ? pending.then(result => result.data) : api(path(mapPath)).catch(() => null)
+    const rows = key === 'home' ? api(path(boardPath)).catch(() => null) : undefined
+    return Promise.all([loadSettings(path('settings')), pending, map, rows])
   })
   if (!result) return
   const [settings, view, map, active] = result
   setDialog(null)
   const board = boards.includes(key) && views.active?.board
   if (!board) resetView()
-  selected = id
+  // The page cache and settings read the project ID synchronously.
+  setSelected(id)
+  flush()
   sizeRole = 'main'
   journalFilters = { query: '', session: '' }
   sizeReports.clear()
   filters = {}
-  reportHeader(key, !!report)
   remember(key)
   readIndex(map)
-  caseCount = active?.length ?? 0
   frame(settings)
+  viewHeader(key)
+  if (view.error) throw view.error
   if (board) {
     window.scrollTo(0, 0)
     watch({ section, etag: view.etag, board })
@@ -673,18 +402,6 @@ function readIndex(data) {
   always = files.filter(item => item.always)
   docs = files.filter(item => !item.knowledge && !item.always)
 }
-function index(key, data) {
-  if (key === 'map' || key === 'home') readIndex(data)
-  else if (['cases', 'list'].includes(key)) {
-    latestCaseRead = undefined
-    if (caseCount !== data.length) {
-      caseCount = data.length
-      translateLabels(nav)
-    }
-    return
-  } else return
-  sidebar()
-}
 async function recordRequest(path) {
   try {
     return await request(`${path}${path.includes('?') ? '&' : '?'}view=edit`)
@@ -694,33 +411,44 @@ async function recordRequest(path) {
     return request(path)
   }
 }
-async function viewRequest(path, key) {
+async function viewRequest(path, key, entering) {
   // The size view loads its own report once navigation has been accepted.
   if (key === 'sizes') return {}
-  if (key === 'decisions' || key === 'temporary') return recordRequest(path)
   try {
+    if (key === 'decisions' || key === 'temporary') return await recordRequest(path)
     return await request(path)
   } catch (error) {
     // A failed index must not block access to the board and the other sections.
     if (key === 'home' && (error.status || error instanceof Disconnected)) return { data: null }
     if (
-      (key === 'backup' || key === 'ideas' || key === 'instructions' || key === 'builtins' || recordTabs.has(key)) &&
+      (key === 'backup' ||
+        key === 'ideas' ||
+        key === 'instructions' ||
+        key === 'builtins' ||
+        key === NAMES.glossary ||
+        key === NAMES.board) &&
       error.status === 404
     )
       return { data: null }
+    // A failed first view must not cut off its independently loaded siblings.
+    if (entering && error.status && (modesByPage.has(key) || key === 'map')) return { error }
     throw error
   }
 }
 async function show(key) {
   const section = sectionPath(key)
-  const result = await loadView(() => viewRequest(endpoint(section), key))
+  const result = await loadView(() => viewRequest(endpoint(section), key, !!views.active?.home))
   if (!result) return
+  if (result.error) {
+    resetView()
+    viewHeader(key)
+    throw result.error
+  }
   const { data, etag } = result
   const resume = key === 'home' && document.body.classList.contains('on-report')
-  reportHeader(key)
+  if (key === 'map' || key === 'home') readIndex(data)
+  viewHeader(key)
   remember(key)
-  markPage()
-  index(key, data)
   if (views.active?.board && boards.includes(key)) {
     window.scrollTo(0, 0)
     const { board } = views.active
@@ -749,9 +477,9 @@ function boardOptions() {
     preferences,
     open: edit,
     move: async (row, status) => {
-      const project = selected
+      const project = selected()
       const saved = await api(endpoint('cases'), { action: 'update', input: { id: row.id, revision: row.revision, status } })
-      if (project !== selected) return
+      if (project !== selected()) return
       const view = views.active
       if (view?.section !== boardPath) return
       const model = view.board ?? view.home
@@ -764,12 +492,8 @@ function boardOptions() {
 
 function render(key, section, data, etag, activeCases, resume = false) {
   if (key === 'home') {
-    const collapsed = document.body.classList.contains('collapsed')
-    document.body.classList.remove('collapsed')
     document.body.classList.add('on-home')
-    updateMenu()
-    titleBar()
-    if (!homePositions.has(selected)) homePositions.set(selected, { query: '', scroll: 0 })
+    if (!homePositions.has(selected())) homePositions.set(selected(), { query: '', scroll: 0 })
     const root = endpoint('')
     const rows = boardRows(activeCases ?? [])
     const [ready, setReady] = createSignal(activeCases ? 'ready' : 'loading')
@@ -804,7 +528,7 @@ function render(key, section, data, etag, activeCases, resume = false) {
       follow: followReference,
       document: open.document,
       unavailable: data === null,
-      position: homePositions.get(selected),
+      position: homePositions.get(selected()),
       documents: [...always, ...docs],
       notes: knowledge,
       history: api(endpoint('history')),
@@ -812,23 +536,18 @@ function render(key, section, data, etag, activeCases, resume = false) {
       shift: id => open.shift(id, 'home'),
       show,
     })
-    latestCaseRead = undefined
     dispose = () => {
       home()
       document.body.classList.remove('on-home')
-      titleBar()
-      document.body.classList.toggle('collapsed', collapsed)
-      updateMenu()
     }
     return
   }
   if (!boards.includes(key)) content.classList.add('reading')
-  const report = document.body.classList.contains('on-report')
-  if (report) content.dataset.reportView = key
+  if (reports.includes(key)) content.dataset.reportView = key
   if (section === 'contexts') {
     data = visibleRecords(key, data)
     const signature = JSON.stringify(data)
-    if (report && key === 'journal') {
+    if (key === 'journal') {
       const journal = renderJournal(content, data, journalFilters, id => open.context(id, key), views.cancel)
       watch({ section, etag, signature, journal })
       dispose = journal.dispose
@@ -859,7 +578,7 @@ function render(key, section, data, etag, activeCases, resume = false) {
     if (!sizeReports.has(role))
       sizeReports.set(
         role,
-        sizeReport(role, projectWrites(selected), () => api(path)),
+        sizeReport(role, projectWrites(selected()), () => api(path)),
       )
     dispose = renderSizes(content, sizeReports.get(role), {
       glossaryPath,
@@ -939,11 +658,9 @@ async function detail(key, path, render, label) {
     }
   })
   if (data === undefined) return
-  dismissMenu()
-  reportHeader(key)
+  viewHeader(key, true)
   resetView()
   page = key
-  markPage()
   const bar = detailBar(key, label)
   dispose = render(data, bar)
 }
@@ -952,7 +669,7 @@ function detailBar(key, label) {
   const bar = el('div', '', 'detail-nav')
   bar.append(
     button(
-      () => t('back'),
+      () => t(key === 'home' ? 'backToCanvas' : 'back'),
       () => show(key),
       'left',
       'back',
@@ -993,7 +710,6 @@ function sizeDocument(path, section, options) {
   return open.document(path, section, { ...options, back: 'sizes' })
 }
 function readDocument(data, path, section, anchor, bar) {
-  if (page === 'map' || page === 'home') markPage(path)
   const navigate = page === 'sizes' ? sizeDocument : open.document
   return reader(content, {
     ...workingCopy(data, path),
@@ -1022,27 +738,25 @@ const open = {
     return detail(
       back,
       path,
-      data => {
-        const current = views.current()
-        return renderShift(
+      data =>
+        renderShift(
           content,
           data,
           edit,
           reader,
           async () => {
+            const current = views.current()
             await api(target, { action: 'discard', input: { revision: data.cleanup } })
             if (current()) await show('history')
           },
           shiftCleanup,
-        )
-      },
+        ),
       shiftLabel(id),
     )
   },
   context: (id, key) => detail(key, `contexts?id=${encodeURIComponent(id)}`, data => renderContext(content, data, reader, glossaryPath)),
 }
 async function edit(id) {
-  dismissMenu()
   const result = await views.overlay(() => api(endpoint(`cases?view=editor${id ? `&id=${encodeURIComponent(id)}` : ''}`)))
   if (result === undefined) return
   // A running server from before hierarchies returns the case or the list directly.
@@ -1054,11 +768,30 @@ document.addEventListener('visibilitychange', () => {
   watch()
   void refreshVisible().catch(() => {})
 })
+let projectRequest
+async function loadProjects() {
+  const pending = api('projects')
+  projectRequest = pending
+  const projects = await pending
+  if (pending === projectRequest && JSON.stringify(projects) !== JSON.stringify(known())) setKnown(projects)
+  return projects
+}
 async function initialView() {
   try {
-    known = await api('projects')
-    if (initialId && known.some(p => p.id === initialId)) await activate(initialId)
-    else await overview(known)
+    const result = await views.load(async () => {
+      const projects = await loadProjects()
+      const last = localStorage.getItem('shift:last-project')
+      const target =
+        initialId !== null ? projects.find(item => item.id === initialId) : (projects.find(item => item.id === last) ?? projects[0])
+      return target ? { id: target.id } : { settings: await loadSettings('settings') }
+    })
+    if (!result) return
+    if (result.id) {
+      await activate(result.id)
+      return
+    }
+    frame(result.settings)
+    content.replaceChildren(el('p', () => t(initialId !== null ? 'missingProject' : 'noProjects'), 'empty'))
   } catch (error) {
     // A parallel request or health reply cannot restore the missing first view.
     if (!currentSettings && error instanceof Disconnected) setMissingView(true)
@@ -1073,12 +806,21 @@ mountConnection($('connection'), missingView, async () => {
 scheduleHealth()
 export const ready = run(initialView).finally(() => {
   // Wait for the first view's language before mounting shared controls. Keep navigation on errors.
+  projectSwitch(
+    $('project-name'),
+    known,
+    selected,
+    () => {
+      // Reopening the selector supersedes a pending switch, even if the user
+      // keeps the current value and the control emits no change.
+      views.cancelPending()
+      return loadProjects()
+    },
+    activate,
+  )
   $('project-name').hidden = false
+  settingsButton.hidden = !selected()
   if (!currentSettings) theme()
-  $('collapse').append(toggle)
   $('theme').append(settingsButton, themeButton)
-  $('projects').append(catalog)
-  translateLabels($('projects'))
   languageSwitch($('language'), changeLanguage)
-  updateMenu()
 })

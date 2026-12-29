@@ -5,9 +5,8 @@ import { writeFixture } from '../../../core/test/project-fixture.ts'
 import { archiveCall } from '../../../storage/archive.mjs'
 import { test, workspace } from './fixture.mjs'
 
-test('a free annotation opens from its one map entry and the sidebar, with no copy of its places', async () => {
-  const { page, url, cwd } = await workspace()
-  const path = '.shift/annotations/1.md'
+test('a free annotation opens from its one map entry and the canvas, with no copy of its places', async () => {
+  const { page, url, cwd } = await workspace({ section: 'map' })
   const input = {
     id: 'new',
     places: [],
@@ -19,7 +18,6 @@ test('a free annotation opens from its one map entry and the sidebar, with no co
   const preview = await call({ ...input, action: 'annotation-preview' })
   await call({ ...input, action: 'annotation-save', revision: preview.revision })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   const content = page.locator('#content')
   const open = content.getByRole('button', { name: '#1', exact: true })
   await open.waitFor()
@@ -27,11 +25,16 @@ test('a free annotation opens from its one map entry and the sidebar, with no co
   assert.doesNotMatch(await content.innerText(), /Private details/)
   await open.click()
   await content.getByText('Private details.', { exact: true }).waitFor()
-  assert.equal(await page.locator('[data-document="' + path + '"]').count(), 1)
+  await page.locator('#back-to-canvas').click()
+  const note = page.locator('[data-column=notes] button').filter({ hasText: 'Retry' })
+  await note.waitFor()
+  assert.equal(await note.count(), 1)
+  await note.click()
+  await page.locator('[data-preview]').getByText('Private details.', { exact: true }).waitFor()
 })
 
 test('a section link can open a sibling heading in the full document', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   await mkdir(join(cwd, 'docs'))
   await writeFixture(
     join(cwd, 'docs/guide.md'),
@@ -42,7 +45,6 @@ test('a section link can open a sibling heading in the full document', async () 
     '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Rules\n<!-- /shift:docs -->\n',
   )
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.getByRole('button', { name: 'Rules', exact: true }).click()
   const link = page.getByRole('link', { name: 'See examples' })
   await link.waitFor()
@@ -54,7 +56,7 @@ test('a section link can open a sibling heading in the full document', async () 
 })
 
 test('Shadow Docs opens a unique heading path and keeps private hints outside the document', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   const file = 'manual.md'
   const source = '# Auth\n## Users\n### Refresh\nUser guide\n## Devices\n### Refresh\nDevice guide\n\n# Next\n'
   await writeFixture(join(cwd, file), source)
@@ -71,7 +73,6 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
     text: 'Device help',
   })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
   await refresh.first().waitFor()
   assert.equal(await refresh.count(), 2)
@@ -98,7 +99,6 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
   assert.doesNotMatch(await hints.innerText(), /Auth →|Users →/)
   assert.doesNotMatch(await page.locator('article').innerText(), /Check rotation/)
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.getByRole('button', { name: 'Virtual range', exact: true }).click()
   await page.locator('article').getByText('Device guide').waitFor()
   await hints.getByText('Device help').click()
@@ -109,7 +109,7 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
 })
 
 test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   const mdx = 'import Card from "./card.jsx"\r\n\r\n## Example\r\n<Card label={1 + 2} />\n<Card label={1 + 2} />\r\n## Next\r\nKeep\r\n'
   const txt = '# Literal\rMore\r\n  Body  \r\nEnd\r\n'
   await writeFixture(join(cwd, 'page.mdx'), mdx)
@@ -120,7 +120,6 @@ test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', 
   const note = 'See body and compare the literal text in the second line with the original manual.'
   await call({ action: 'shadow-write', revision, section: 'Instructions', lines: '2', text: note })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: 'manual.txt', exact: true }).click()
   await page.setViewportSize({ width: 320, height: 640 })
   await page.locator('[data-annotated][data-narrow] [aria-expanded=false]').click()
@@ -137,7 +136,6 @@ test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', 
     ['manual.txt', 'Instructions', txt, 'Body', 'Details'],
   ]) {
     await page.goto(url)
-    await page.locator('[data-page=map]').click()
     await page.getByRole('button', { name: title, exact: true }).click()
     const field = page.locator('article textarea')
     const value = await field.inputValue()
@@ -166,8 +164,8 @@ test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', 
   }
 })
 
-test('Always opens in the sidebar and Shadow warnings filter only mapped sources', async () => {
-  const { page, cwd, url } = await workspace()
+test('Always opens on the canvas and Shadow warnings filter only mapped sources', async () => {
+  const { page, cwd, url } = await workspace({ section: 'home' })
   await writeFixture(join(cwd, 'extra.txt'), '# Plain\nDo not parse')
   await writeFixture(join(cwd, 'data.xml'), '<Card>Private text</Card>')
   await writeFixture(join(cwd, 'source.mdx'), '<Card>Visible text</Card>')
@@ -185,10 +183,16 @@ test('Always opens in the sidebar and Shadow warnings filter only mapped sources
   assert.equal((await fetch(api + 'document?id=extra.txt&view=worker')).status, 400)
   for (const endpoint of ['map?view=worker', 'sizes?id=worker'])
     assert.doesNotMatch(await (await fetch(api + endpoint)).text(), /extra.txt|Do not parse/)
-  await page.locator('#project-topics').getByRole('button', { name: 'data.xml', exact: true }).click({ timeout: 5000 })
+  const files = page.locator('[data-column=files]')
+  const open = async path => {
+    await files.getByText(path, { exact: true }).click()
+    await page.getByRole('button', { name: 'Открыть полностью' }).click()
+    await page.locator('.detail-nav').waitFor()
+  }
+  await open('data.xml')
   assert.equal(await page.locator('article pre').textContent({ timeout: 5000 }), '<Card>Private text</Card>')
-  const item = page.locator('#project-topics').getByRole('button', { name: 'extra.txt', exact: true })
-  await item.click({ timeout: 5000 })
+  await page.locator('.back').click()
+  await open('extra.txt')
   const field = page.locator('article textarea')
   assert.equal(await field.inputValue({ timeout: 5000 }), '# Plain\nDo not parse')
   await field.fill('Keep me')
@@ -196,7 +200,8 @@ test('Always opens in the sidebar and Shadow warnings filter only mapped sources
   await field.press('Control+Enter')
   assert.ok((await response).ok())
   assert.equal(await readFile(join(cwd, 'extra.txt'), 'utf8'), 'Keep me')
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('.back').click()
+  await page.locator('[data-report=sizes]').click()
   for (const key of ['sizeOver', 'sizeToc', 'sizeMissingDescription']) {
     await page.locator('[data-filter=' + key + ']').click()
     const list = await page.locator('[data-budget] ul').innerText()
@@ -253,7 +258,7 @@ test('the section picker keeps a literal trailing backslash in a document', asyn
 })
 
 test('Shadow Code opens only the verified selection with its explanation and checks old links again', async () => {
-  const { page, cwd, url, run } = await workspace()
+  const { page, cwd, url, run } = await workspace({ section: 'home' })
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   await writeFixture(join(cwd, 'guide.md'), '# Delivery\n\n## Retries\n\nStop retrying after a receipt.\n\n## Storage\nUnrelated topic')
   const source = join(cwd, 'deliver.ts')
@@ -295,7 +300,6 @@ test('Shadow Code opens only the verified selection with its explanation and che
   await writeFixture(join(cwd, 'trace.txt'), 'A different file')
   await writeFixture(join(cwd, 'example.ts'), 'export const other=0')
   await page.reload()
-  await page.locator('[data-page=code]').click()
   await route.getByText(/Переход недоступен/).waitFor()
   await page.getByText('trace.txt · ранее L2').waitFor()
   assert.equal((await get())[2].point, undefined)

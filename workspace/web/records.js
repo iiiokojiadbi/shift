@@ -110,14 +110,14 @@ export function renderRecords(content, key, data, open, reader) {
     if (data == null) content.append(el('p', () => t('recordUnavailable'), 'empty'))
     else if (!data.trim()) content.append(el('p', () => t('emptyRecord'), 'empty'))
     else return reader(content, { text: data, presentation: recordPresentation(key, data), follow: open.reference })
-  } else if (key === 'contexts' || key === 'journal') {
-    if (!data.length) content.append(el('p', () => t(key === 'journal' ? 'noEvents' : 'noContext'), 'empty'))
+  } else if (key === 'contexts') {
+    if (!data.length) content.append(el('p', () => t('noContext'), 'empty'))
     for (const item of data) {
       const b = button('', () => open.context(item.id, key), null, 'entry context')
       const label = displayPath(item.path, item.glossaryPath)
       const main = el('div')
       main.append(
-        el('strong', () => [item.kind === 'read' ? t('read') : t('context'), item.host, item.role].join(' · ')),
+        el('strong', () => [t('context'), item.host, item.role].join(' · ')),
         el('small', [item.session, label, item.heading].filter(Boolean).join(' · ')),
       )
       b.append(

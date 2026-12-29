@@ -194,6 +194,7 @@ test('visual Markdown formats short items and sends a formatted reply from the b
   const saved = run('case', 'show', item.id)
   assert.equal(saved.criteria, '- [ ] **Check**')
   assert.equal(saved.comments[1].text, '> *Note*\n\nReply')
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=ideas]').click()
   const capture = page.locator('[name=idea]')
   await capture.fill('Idea')
@@ -292,6 +293,7 @@ test('workspace Markdown edits a section in place, keeps drafts on conflict and 
   await writeFixture(join(cwd, '.shift/decisions'), '## Rules\n\n- First rule\n  Permanent\n- Next rule\n  Until tested')
   await page.goto(url)
   const button = name => page.locator('#content').getByRole('button', { name, exact: true })
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=map]').click()
   assert.equal(await button('Исходник').count(), 0)
   await button('Rules').click()
@@ -325,6 +327,7 @@ test('workspace Markdown edits a section in place, keeps drafts on conflict and 
   assert.equal(await readFixture(file), 'External change')
   await button('Отмена').click()
   await page.getByRole('button', { name: 'Не сохранять', exact: true }).click()
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=decisions]').click()
   await page.locator('article li').first().click()
   await editor
@@ -351,6 +354,7 @@ test('workspace Markdown offers blocks in ideas and points, with fixed rows and 
     await page.keyboard.insertText(text)
     return area
   }
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=ideas]').click()
   const capture = await write('idea', '/h2', 'Plan')
   await capture.locator('h2').waitFor()
@@ -361,6 +365,7 @@ test('workspace Markdown offers blocks in ideas and points, with fixed rows and 
   await point.locator('blockquote').waitFor()
   await button('Сохранить').click()
   await page.locator('li blockquote', { hasText: 'Try it' }).waitFor()
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=cases]').click()
   await page.locator('.card').click()
   for (const [name, text] of [
@@ -455,14 +460,13 @@ test('command lists scroll inside the frame and stop at the last command', async
 })
 
 test('the visual document keeps text in place and follows protected footnotes both ways', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'map' })
   await mkdir(join(cwd, 'docs'))
   const file = join(cwd, 'docs/guide.md')
   const source = '## Guide\n\nOpening\n\nText[^1]\n\n[^1]: Source'
   await writeFixture(file, source)
   await writeFixture(join(cwd, '.shift/map'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
   const text = page.locator('article p', { hasText: 'Opening' })
   const original = await textOrigin(text)
@@ -480,7 +484,7 @@ test('the visual document keeps text in place and follows protected footnotes bo
 })
 
 test('protected source stays locked and editing headings leaves the authored contents alone', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'map' })
   await mkdir(join(cwd, 'docs'))
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\ntoc = true\n')
   const file = join(cwd, 'docs/guide.md')
@@ -504,7 +508,6 @@ test('protected source stays locked and editing headings leaves the authored con
   await writeFixture(file, source)
   await writeFixture(join(cwd, '.shift/map'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
   const doc = page.locator('[name=record]')
   await doc.locator('li', { hasText: 'Slots' }).waitFor()
@@ -556,7 +559,7 @@ test('protected source stays locked and editing headings leaves the authored con
 })
 
 test('a live map replaces a stale heading and Backspace preserves the protected comment', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'map' })
   await mkdir(join(cwd, 'docs'))
   const file = join(cwd, 'docs/guide.md')
   const source = '---\ndescription: Example\n---\n\n## New\n<!-- shift:summary Keep this. -->\n\nText\n'
@@ -569,7 +572,6 @@ test('a live map replaces a stale heading and Backspace preserves the protected 
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('#content').getByRole('button', { name: 'New', exact: true }).waitFor()
   await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
   const doc = page.locator('[name=record]')

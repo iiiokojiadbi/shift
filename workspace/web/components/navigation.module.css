@@ -25,3 +25,34 @@
   font-weight: 700;
   cursor: default;
 }
+
+.projects {
+  width: min(23rem, 100vw - 24px);
+  max-height: min(70dvh, 30rem);
+  padding: 6px;
+  background: var(--leaf);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 10px 32px #10252721, var(--chrome);
+}
+.projects [role="option"] {
+  justify-content: space-between;
+  align-items: center;
+  border-radius: 9px;
+  white-space: normal;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  color: var(--pencil);
+}
+.projects [aria-selected="true"] {
+  color: var(--accent);
+  background: var(--active);
+}
+.projects small {
+  display: block;
+  font-weight: 400;
+  line-height: 1.4;
+  margin-top: 3px;
+  color: var(--writing);
+}

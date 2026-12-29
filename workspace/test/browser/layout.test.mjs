@@ -21,6 +21,7 @@ test('case views, decisions and document editors align their toolbars and conten
   const action = await top('.new-case')
   await page.locator('[data-page=list]').click()
   assert.equal(await top('.case-row'), canvas)
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=decisions]').click()
   const save = '#content button[data-variant=solid]'
   await page.locator('[data-decision-budget]').waitFor()
@@ -40,6 +41,7 @@ test('case views, decisions and document editors align their toolbars and conten
     assert.equal(box.x + box.width / 2, width / 2)
     normal.set(width, box)
   }
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: 'guide.md', exact: true }).click()
   const notes = page.locator('[data-shadow-hints]')
@@ -47,29 +49,25 @@ test('case views, decisions and document editors align their toolbars and conten
   const toggle = page.locator('[data-annotated] button[aria-expanded]')
   for (const width of widths) {
     await page.setViewportSize({ width, height: 800 })
-    for (const collapsed of [false, true]) {
-      if (collapsed) await page.locator('#collapse button').click()
-      const chip = await toggle.boundingBox()
-      const path = await page.locator('.detail-nav small').boundingBox()
-      assert.equal(chip.y, action)
-      assert.ok(Math.abs(chip.x - path.x - path.width - 12) < 1)
-      const open = await column()
-      if (!collapsed) assert.deepEqual(open, normal.get(width))
-      assert.equal(open.x + open.width / 2, width / 2)
-      assert.equal(open.y, canvas)
-      assert.ok((await notes.boundingBox()).x >= open.x + open.width + 16)
-      const saveBox = await page.locator(save).boundingBox()
-      assert.equal(saveBox.y, action)
-      await toggle.click()
-      await notes.waitFor({ state: 'hidden' })
-      assert.deepEqual(await column(), open)
-      assert.deepEqual(await toggle.boundingBox(), chip)
-      assert.deepEqual(await page.locator(save).boundingBox(), saveBox)
-      await toggle.click()
-      await notes.waitFor()
-      assert.deepEqual(await column(), open)
-      if (collapsed) await page.locator('#collapse button').click()
-    }
+    const chip = await toggle.boundingBox()
+    const path = await page.locator('.detail-nav small').boundingBox()
+    assert.equal(chip.y, action)
+    assert.ok(Math.abs(chip.x - path.x - path.width - 12) < 1)
+    const open = await column()
+    assert.deepEqual(open, normal.get(width))
+    assert.equal(open.x + open.width / 2, width / 2)
+    assert.equal(open.y, canvas)
+    assert.ok((await notes.boundingBox()).x >= open.x + open.width + 16)
+    const saveBox = await page.locator(save).boundingBox()
+    assert.equal(saveBox.y, action)
+    await toggle.click()
+    await notes.waitFor({ state: 'hidden' })
+    assert.deepEqual(await column(), open)
+    assert.deepEqual(await toggle.boundingBox(), chip)
+    assert.deepEqual(await page.locator(save).boundingBox(), saveBox)
+    await toggle.click()
+    await notes.waitFor()
+    assert.deepEqual(await column(), open)
   }
   await page.locator('.back').click()
   await page.locator('article').getByRole('button', { name: 'guide.md', exact: true }).waitFor()
@@ -77,7 +75,7 @@ test('case views, decisions and document editors align their toolbars and conten
 
 test('classic scrollbars keep the notes mode and the reading column stable beside a short page', async () => {
   // The usual headless browser hides scrollbars even for overflowing pages.
-  const { page, cwd, url } = await workspace({ ignoreDefaultArgs: ['--hide-scrollbars'] })
+  const { page, cwd, url } = await workspace({ section: 'map', ignoreDefaultArgs: ['--hide-scrollbars'] })
   await page.setViewportSize({ width: 1440, height: 800 })
   const file = 'guide.md'
   const hints = Array.from({ length: 12 }, (_, i) => ({ section: 'Note ' + i, text: 'Read here', lines: String(i + 1) }))
@@ -87,7 +85,6 @@ test('classic scrollbars keep the notes mode and the reading column stable besid
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-annotate', revision, hints })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: file, exact: true }).click()
   const notes = page.locator('[data-shadow-hints]')
   const paper = page.locator('article')
@@ -99,7 +96,6 @@ test('classic scrollbars keep the notes mode and the reading column stable besid
   assert.deepEqual(await paper.boundingBox(), open)
   await toggle.click()
   await notes.waitFor()
-  await page.locator('#collapse button').click()
   await page.setViewportSize({ width: 1280, height: 800 })
   // At 1280 the margin is exactly 240px before subtracting any scrollbar.
   const narrow = await page.evaluate(() => document.documentElement.clientWidth < innerWidth)
@@ -110,38 +106,41 @@ test('classic scrollbars keep the notes mode and the reading column stable besid
   assert.deepEqual(await paper.boundingBox(), before)
 })
 
-test('ideas, shifts, context, journal and documents share a viewport-centered reading column', async () => {
-  const { page, url, cwd } = await workspace()
+test('ideas, shifts, context and documents share a viewport-centered reading column', async () => {
+  const { page, url, cwd } = await workspace({ section: 'map' })
   await mkdir(join(cwd, 'docs'))
   await writeFixture(join(cwd, 'docs/guide.md'), `## Guide\n\n${'long'.repeat(80)}`)
   await writeFixture(join(cwd, '.shift/map'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   const resize = width => page.setViewportSize({ width, height: 800 })
-  const column = async (selector, centered = true) => {
+  const column = async selector => {
     const panel = page.locator(selector)
     await panel.waitFor()
     const { x, width } = await panel.boundingBox()
-    const rail = await page.locator('#sidebar').boundingBox()
     assert.ok(width <= 768)
-    assert.ok(x >= (rail?.width || 0) + 12)
+    assert.ok(x >= 12)
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-    if (centered) assert.equal(x + width / 2, page.viewportSize().width / 2)
+    assert.equal(x + width / 2, page.viewportSize().width / 2)
     return { x, width }
   }
   await resize(1920)
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   const map = await column('#content article')
-  for (const key of ['list', 'archive', 'ideas', 'history', 'contexts', 'journal']) {
+  for (const key of ['cases', 'ideas', 'history']) {
+    await page.locator('#back-to-canvas').click()
     await page.locator(`[data-page=${key}]`).click()
-    await page.locator(`[data-page=${key}][aria-current=true]`).waitFor()
-    assert.deepEqual(await column('#content'), map)
-    await page.locator('#collapse button').click()
-    assert.deepEqual(await column('#content'), map)
-    await page.locator('#collapse button').click()
-    await resize(320)
-    await column('#content')
-    await resize(1920)
+    await page.locator('#view-actions').waitFor()
+    for (const mode of key === 'cases' ? ['list', 'archive'] : key === 'history' ? ['history', 'contexts'] : ['ideas']) {
+      if (mode !== key) {
+        await page.locator(`[data-page=${mode}]`).click()
+        await page.locator(`[data-page=${mode}][aria-current=true]`).waitFor()
+      }
+      assert.deepEqual(await column('#content'), map)
+      await resize(320)
+      await column('#content')
+      await resize(1920)
+    }
   }
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=map]').click()
   await page.locator('article button', { hasText: 'guide.md' }).first().click()
   await page.locator('article h2', { hasText: 'Guide' }).waitFor()
@@ -151,22 +150,18 @@ test('ideas, shifts, context, journal and documents share a viewport-centered re
   const path = await page.locator('.detail-nav small').boundingBox()
   assert.ok(path.x >= back.x + back.width + 8)
   assert.equal(back.y + back.height / 2, path.y + path.height / 2)
-  const toggle = page.locator('#collapse button')
-  await toggle.click()
   assert.deepEqual(await column('article'), map)
   assert.equal(await page.getByRole('button', { name: 'Исходник', exact: true }).count(), 0)
   assert.deepEqual(await column('#content article'), map)
-  await toggle.click()
   await resize(1280)
   await column('#content article')
   await resize(1024)
-  await column('#content article', false)
-  await toggle.click()
   await column('#content article')
   await resize(320)
   await column('#content article')
   await column('article')
   await resize(1920)
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=cases]').click()
   await page.locator('.board').waitFor()
   assert.ok((await page.locator('.board').boundingBox()).width > map.width)
@@ -190,8 +185,10 @@ test('empty editors keep block controls beside the first line and reachable befo
     await page.locator('.md-popup:popover-open input').waitFor()
     await page.keyboard.press('Escape')
   }
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=ideas]').click()
   await check('idea')
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=cases]').click()
   await page.locator('.new-case').click()
   await check('description')
@@ -294,11 +291,10 @@ test('idea references align block actions with the underlined first line', async
 })
 
 test('idea, point and comment stay under the pointer on entry', async () => {
-  const { page, url, run } = await workspace()
+  const { page, url, run } = await workspace({ section: 'ideas' })
   const item = run('case', 'create', 'Case')
   run('case', 'comment', item.id, '**Remark**')
   await page.goto(url)
-  await page.locator('[data-page=ideas]').click()
   await page.locator('[name=idea]').fill('Idea A')
   await page.locator('[name=idea]').press('Control+Enter')
   const positions = []
@@ -313,6 +309,7 @@ test('idea, point and comment stay under the pointer on entry', async () => {
   await page.locator('[name=point]').fill('Record')
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await track(page.locator('[data-editable]').getByText('Record', { exact: true }), page.locator('[name=point] p'))
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=cases]').click()
   await page.locator('.card').click()
   await track(page.locator('[data-editable] strong'), page.locator('[name=comment] strong'))

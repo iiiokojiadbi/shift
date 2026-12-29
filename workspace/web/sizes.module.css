@@ -273,7 +273,6 @@
   color: var(--accent);
   font-size: 1.65rem;
   font-weight: 650;
-  min-width: 0;
 }
 :global(.on-report) .breakdown > ul > li > .row,
 :global(.on-report) .outside > ul > li > .row {

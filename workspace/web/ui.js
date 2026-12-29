@@ -24,7 +24,6 @@ export function el(tag, text, cls) {
   return node
 }
 const paths = {
-  home: 'M3 10L12 3 21 10V21H15V14H9V21H3Z',
   search: 'M17 17L21 21M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
   minus: 'M5 12h14',
   center: 'M8 4H4V8M16 4H20V8M8 20H4V16M16 20H20V16M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
@@ -59,11 +58,9 @@ const paths = {
   journal: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',
   history: 'M3 4v6h6 M3 10a9 9 0 1 1 2 8 M12 7v6l4 2',
   chat: 'M4 4h16v13H9l-5 4z M8 9h8 M8 13h5',
-  projects: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   left: 'M15 6l-6 6 6 6',
   right: 'M9 6l6 6-6 6',
   down: 'M6 9l6 6 6-6',
-  menu: 'M3 6h18 M3 12h18 M3 18h18',
   moon: 'M21 13a9 9 0 1 1-10-10 8 8 0 0 0 10 10z',
   sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1 1 M18 18l1 1 M5 19l1-1 M18 6l1-1',
   plus: 'M5 12h14 M12 5v14',

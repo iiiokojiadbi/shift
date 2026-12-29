@@ -3,268 +3,106 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeFixture } from '../../../core/test/project-fixture.ts'
-import { archiveCall } from '../../../storage/archive.mjs'
-import { test, workspace } from './fixture.mjs'
+import { freshWorkspace, test, workspace } from './fixture.mjs'
 
-test('the sidebar opens projects and leaves browser shortcuts alone', async () => {
+test('the project switcher works from the keyboard without taking browser shortcuts', async () => {
   const { page, url } = await workspace()
   await page.goto(url)
   const header = page.locator('header')
   const language = header.getByRole('button', { pressed: true })
-  await language.waitFor()
+  const projects = header.locator('#project-name button')
   assert.equal(await language.textContent(), 'RU')
-  const projects = page.locator('#sidebar #projects button')
-  await projects.waitFor()
-  assert.equal(await projects.textContent(), 'Проекты')
-  assert.equal(await page.getByRole('searchbox').count(), 0)
-  assert.equal(await header.locator('#projects').count(), 0)
-  await header.getByRole('button', { name: 'Свернуть меню' }).click()
+  assert.equal(await projects.getAttribute('title'), 'Проекты')
   for (const modifier of ['ctrlKey', 'metaKey']) {
-    const handled = await page.evaluate(
-      key => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', [key]: true, cancelable: true })),
-      modifier,
+    assert.ok(
+      await page.evaluate(
+        key => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', [key]: true, cancelable: true })),
+        modifier,
+      ),
     )
-    assert.ok(handled)
-    assert.ok(await projects.isVisible())
-    assert.equal(await header.locator('#collapse button').getAttribute('aria-expanded'), 'false')
   }
   await header.getByRole('button', { name: 'English' }).click()
-  assert.equal(await projects.textContent(), 'Projects')
-  assert.equal(await language.textContent(), 'EN')
+  assert.equal(await projects.getAttribute('title'), 'Projects')
   await page.setViewportSize({ width: 320, height: 640 })
-  assert.ok(await projects.isHidden())
   assert.ok(await header.evaluate(node => node.scrollWidth <= node.clientWidth))
-  await header.locator('#collapse button').click()
-  await projects.click()
-  await page.locator('.entry.project').waitFor()
-  assert.ok(await page.locator('#sidebar').isHidden())
-  assert.ok(await header.locator('#collapse').isHidden())
-  assert.ok(await language.evaluate(node => node.getBoundingClientRect().top < 30))
-  await header.locator('#open-projects button').click()
+  await projects.press('Enter')
+  await page.getByRole('option').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('option').waitFor({ state: 'hidden' })
+  assert.ok(await projects.evaluate(node => node === document.activeElement))
+  assert.equal(await page.locator('#project-menu, #nav, #sidebar, #collapse').count(), 0)
+  assert.equal(await page.locator('#open-projects, .entry.project').count(), 0)
   await page.locator('.board').waitFor()
   assert.equal(await language.textContent(), 'EN')
   await header.getByRole('button', { name: 'Русский' }).press('Enter')
-  assert.equal(await projects.textContent(), 'Проекты')
-  assert.equal(await language.textContent(), 'RU')
+  assert.equal(await projects.getAttribute('title'), 'Проекты')
   assert.ok(await language.evaluate(node => node === document.activeElement))
 })
 
-test('the sidebar toggle stays reachable while scrolling documents and ideas', async () => {
-  const { page, cwd, url, run } = await workspace()
-  await writeFixture(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(60))
-  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
-  const db = join(cwd, '.shift/history.db')
-  const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md', prepare: true })).prepared
-  await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Introduction', lines: '1', text: 'Note' })
+test('the canvas reaches all six full views and only shows modes for the current material', async () => {
+  const { page, url } = await freshWorkspace()
+  await page.setViewportSize({ width: 320, height: 640 })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
-  await page.locator('article').getByRole('button', { name: 'guide.md', exact: true }).click()
-  const notes = page.locator('[data-annotated] [aria-expanded]')
-  await notes.waitFor()
-  const toggle = page.locator('#collapse button')
-  // A locator click would scroll an offscreen button back into view.
-  const reachable = async control => {
-    const box = await control.boundingBox()
-    const { width, height } = page.viewportSize()
-    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height)
-    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-    assert.ok(await control.evaluate((node, p) => node.contains(document.elementFromPoint(p.x, p.y)), point))
-    return { ...point, width: box.width, height: box.height }
-  }
-  for (const width of [1280, 801, 800, 320]) {
-    await page.setViewportSize({ width, height: 640 })
-    // The media query change reaches the menu on the next rendering update.
-    await page.evaluate(async () => {
-      await new Promise(requestAnimationFrame)
-      scrollTo(0, 600)
-    })
-    for (const expanded of [width > 800, width <= 800]) {
-      assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded))
-      if (width > 800 || !expanded) await reachable(notes)
-      const button = await reachable(toggle)
-      if (width <= 800) {
-        assert.ok(button.width >= 44 && button.height >= 44)
-        assert.equal(await toggle.getAttribute('data-icon'), expanded ? 'close' : 'menu')
-      }
-      await page.mouse.click(button.x, button.y)
-      assert.equal(await toggle.getAttribute('aria-expanded'), String(!expanded))
-      assert.ok(await page.evaluate(() => scrollY > 300))
-    }
-  }
-
-  // With a second project open the tabs wrap onto another line on phones.
-  const other = join(cwd, 'other')
-  await mkdir(join(other, '.shift'), { recursive: true })
-  await writeFixture(join(other, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFixture(join(other, '.shift/board'), '# Other')
-  run('idea', 'create', 'Group', '--project', other, ...Array.from({ length: 40 }, (_, i) => ['--point', 'Point ' + i]).flat())
-  await page.goto(run('web', '--project', other, '--no-open').url)
-  await page.locator('#open-projects button').waitFor()
-  await page.locator('[data-column=ideas] button[title="Идеи"]').click()
-  await page.locator('[data-idea]').waitFor()
-  await page.evaluate(() => scrollTo(0, 600))
-  assert.ok(await page.evaluate(() => scrollY > 300))
-  await reachable(toggle)
-  await reachable(page.locator('[name=ideaSearch]'))
-})
-
-test('collapsed navigation previews the nearest group over the board without moving it', async () => {
-  const { page, url, cwd } = await workspace()
-  await mkdir(join(cwd, 'docs'))
-  await writeFixture(join(cwd, 'docs/guide.md'), '# Guide')
-  await writeFixture(join(cwd, '.shift/map'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
-  await page.goto(url)
-  const toggle = page.locator('#collapse button')
-  const rail = page.locator('#sidebar')
-  const list = page.locator('[data-page=list]')
-  await list.waitFor()
-  const full = await rail.boundingBox()
-  await toggle.click()
-  const compact = await rail.boundingBox()
-  const shortcut = await page.locator('#projects button').boundingBox()
-  assert.ok(shortcut.x + shortcut.width < (await toggle.boundingBox()).x)
-  const board = await page.locator('.board').boundingBox()
-  assert.ok(compact.width < full.width)
-  const reveal = async row => {
-    await row.scrollIntoViewIfNeeded()
-    const icon = row.locator('svg').first()
-    const before = await icon.boundingBox()
-    assert.ok((await row.boundingBox()).width < compact.width)
-    await icon.hover()
-    const open = await row.boundingBox()
-    assert.ok(open.x + open.width > board.x)
-    await page.mouse.move(open.x + open.width - 8, open.y + open.height / 2, { steps: 6 })
-    assert.deepEqual(await row.boundingBox(), open)
-    assert.deepEqual(await icon.boundingBox(), before)
-    assert.deepEqual(await page.locator('.board').boundingBox(), board)
-    assert.deepEqual(await rail.boundingBox(), compact)
-  }
-  await reveal(page.locator('#projects button'))
-  const folder = page.locator('#nav .folder')
-  const file = page.locator('#nav .folder + .nav-items button')
-  const map = page.locator('[data-page=map]')
-  const shift = page.locator('.tree-head', { hasText: 'SHIFT' })
-  await reveal(shift)
-  assert.equal((await map.boundingBox()).width, (await shift.boundingBox()).width)
-  await page.mouse.move(500, 20)
-  await reveal(folder)
-  assert.ok(await file.isVisible())
-  const corners = await folder.evaluate(el =>
-    [el, el.parentElement, el.nextElementSibling].map(node => getComputedStyle(node).borderRadius),
-  )
-  assert.notEqual(corners[0], '0px')
-  assert.deepEqual(corners, [corners[0], corners[0], corners[0]])
-  const siblings = page.locator('.tree-head').last()
-  const nextIcon = await siblings.locator('svg').first().boundingBox()
-  assert.ok((await file.boundingBox()).x > nextIcon.x + nextIcon.width)
-  assert.ok((await map.boundingBox()).width < compact.width)
-  assert.ok((await shift.boundingBox()).width < compact.width)
-  await file.hover()
-  await page.mouse.move(500, 20)
-  assert.ok(await file.isHidden())
-  await reveal(folder)
-  await page.mouse.down()
-  await page.mouse.up()
-  await file.waitFor()
-  await page.mouse.move(500, 20)
-  await reveal(file)
-  await reveal(list)
-  const archive = page.locator('[data-page=archive]')
-  for (const member of [archive, page.locator('#nav h3'), page.locator('[data-page=cases]')]) {
-    assert.equal((await member.boundingBox()).width, (await list.boundingBox()).width)
-  }
-  await page.mouse.down()
-  await page.mouse.up()
-  await page.locator('[data-page=list][aria-current=true]').waitFor()
-  await page.mouse.move(500, 20)
-  assert.ok((await list.boundingBox()).width < compact.width)
-  await list.focus()
-  await page.keyboard.press('Tab')
-  assert.ok(await archive.evaluate(node => node === document.activeElement))
-  assert.ok((await archive.boundingBox()).width > compact.width)
-  await page.keyboard.press('Tab')
-  const ideas = page.locator('[data-page=ideas]')
-  assert.ok(await ideas.evaluate(node => node === document.activeElement && !node.closest('.nav-group')))
-  assert.ok((await ideas.boundingBox()).width > compact.width)
-  assert.ok((await archive.boundingBox()).width < compact.width)
-  await toggle.click()
-  assert.deepEqual(await rail.boundingBox(), full)
-})
-
-test('a folded section can preview a folder and open a file without changing the layout', async () => {
-  const { page, url, cwd } = await workspace()
-  await mkdir(join(cwd, 'docs'))
-  await writeFixture(join(cwd, 'README.md'), '# Intro')
-  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version=4\n[docs]\nsources=["README.md","docs"]')
-  await writeFixture(join(cwd, 'docs/guide.md'), '## Example\n\nOpened from the folder')
-  await writeFixture(
-    join(cwd, '.shift/map'),
-    '# Map\n<!-- shift:docs — generated -->\n- `README.md` — Intro\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n',
-  )
-  await page.goto(url)
-  const docs = page.locator('.tree-head', { hasText: 'Документация' })
-  const intro = page.locator('#nav button[title="README.md"]')
-  const folder = page.locator('#nav .folder')
-  const file = page.locator('#nav .folder + .nav-items button')
-  await docs.click()
-  await page.locator('#collapse button').click()
-  await page.locator('[data-page=journal]').focus()
-  for (const row of [
-    page.locator('[data-page=backup]'),
-    page.locator('.tree-head').first(),
-    page.locator('[data-page=instructions]'),
-    page.locator('[data-page=map]'),
-    page.locator('[data-record="board"]'),
-    docs,
-    intro,
-    folder,
-    file,
+  const canvas = page.locator('[data-mode=overview]')
+  const actions = page.locator('#view-actions')
+  const back = page.locator('#back-to-canvas')
+  for (const [key, modes] of [
+    ['cases', ['cases', 'list', 'archive']],
+    ['history', ['history', 'contexts', 'backup']],
+    ['decisions', ['decisions', 'temporary', 'builtins', 'instructions']],
+    ['map', ['map', 'board']],
+    ['code', []],
+    ['ideas', []],
   ]) {
-    await page.keyboard.press('Tab')
-    assert.ok(await row.evaluate(node => node === document.activeElement))
+    await canvas.locator('[data-page=' + key + ']').press('Enter')
+    await actions.waitFor()
+    assert.equal(await page.locator('#project-menu, #nav, #sidebar, #collapse').count(), 0)
+    assert.deepEqual(await actions.locator('[data-page]').evaluateAll(links => links.map(link => link.dataset.page)), modes)
+    for (const mode of modes.slice(1)) {
+      const link = actions.locator('[data-page=' + mode + ']')
+      await link.press('Enter')
+      await actions.locator('[data-page=' + mode + '][aria-current=true]').waitFor()
+      assert.ok(
+        await link.evaluate(node => {
+          const row = node.parentElement.getBoundingClientRect()
+          const rect = node.getBoundingClientRect()
+          return rect.left >= row.left - 1 && rect.right <= row.right + 1 && row.height < 55
+        }),
+      )
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    }
+    await back.press('Enter')
+    await canvas.waitFor()
   }
-  await page.keyboard.press('Escape')
-  assert.ok(await docs.evaluate(node => node === document.activeElement))
-  assert.ok(await folder.isHidden())
-  await docs.hover()
-  const trigger = await folder.boundingBox()
-  await folder.hover()
-  assert.deepEqual(await folder.boundingBox(), trigger)
-  assert.ok(await intro.isHidden())
-  await file.click()
-  await page.getByText('Opened from the folder').waitFor()
-  assert.equal(await file.getAttribute('aria-current'), 'true')
-  assert.equal(await page.locator('#nav [aria-current=true]').count(), 1)
-  await page.locator('#collapse button').click()
-  assert.ok(await folder.isHidden())
-  await docs.click()
-  assert.ok(await folder.isVisible())
-  assert.ok(await file.isHidden())
-  const accent = await folder.evaluate(el => getComputedStyle(el).color)
-  await folder.click()
-  assert.ok(await file.isVisible())
-  assert.equal(await file.getAttribute('aria-current'), 'true')
-  assert.equal(await file.evaluate(el => getComputedStyle(el).color), accent)
-  assert.notEqual(await folder.evaluate(el => getComputedStyle(el).color), accent)
 })
 
-test('the catalog replaces project navigation and preserves the compact menu on return', async () => {
-  const { page, url } = await workspace()
+test('the project switcher remembers a full view and a report independently across projects', async () => {
+  const { page, cwd, run, url } = await freshWorkspace()
+  const other = join(cwd, 'second')
+  await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFixture(join(other, '.shift/settings.toml'), 'schema_version=4')
+  await writeFixture(join(other, '.shift/board'), '# Other')
+  run('web', '--project', other, '--no-open')
   await page.goto(url)
-  const toggle = page.locator('#collapse button')
-  await toggle.click()
-  await page.locator('#projects button').click()
-  await page.locator('.entry.project').waitFor()
-  assert.ok(await page.locator('#sidebar').isHidden())
-  assert.ok(await toggle.isHidden())
-  assert.equal((await page.locator('header').boundingBox()).x, 0)
-  await page.locator('#open-projects button').click()
-  await page.locator('.board').waitFor()
-  assert.ok(await page.locator('#sidebar').isVisible())
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  const picker = page.locator('#project-name button')
+  await page.locator('[data-report=journal]').click()
+  await page.locator('[data-report=journal][aria-current=page]').waitFor()
+  await picker.click()
+  await page.getByRole('option').filter({ hasText: 'second' }).click()
+  await page.locator('[data-page=cases]').click()
+  await page.locator('[data-page=list]').click()
+  await page.locator('[data-page=list][aria-current=true]').waitFor()
+  await picker.click()
+  await page.getByRole('option').filter({ hasNotText: 'second' }).click()
+  await page.locator('[data-report=journal][aria-current=page]').waitFor()
+  await picker.click()
+  await page.getByRole('option').filter({ hasText: 'second' }).click()
+  await page.locator('[data-page=list][aria-current=true]').waitFor()
+  await page.locator('#back-to-canvas').click()
+  await page.locator('[data-canvas]').waitFor()
 })
 
-test('the chosen theme paints before settings load and follows the user between a project and the catalog', async () => {
+test('the chosen theme paints before settings load and follows the user between the project URL and the workspace root', async () => {
   const { page, url } = await workspace()
   const toggle = page.locator('#theme button').last()
   const theme = () => page.locator('html').getAttribute('data-theme')
@@ -293,18 +131,18 @@ test('the chosen theme paints before settings load and follows the user between 
   assert.equal(await theme(), 'dark')
   await reload('dark')
   assert.equal(await toggle.getAttribute('aria-label'), 'Светлая тема')
-  await page.locator('#projects button').click()
-  await page.locator('.entry.project').waitFor()
+  await page.goto(new URL(url).origin)
+  await page.locator('.board').waitFor()
+  assert.equal(page.url(), url)
   assert.equal(await theme(), 'dark')
   await reload('dark')
   await toggle.click()
-  await page.locator('.entry.project').click()
   await page.locator('.board').waitFor()
   assert.equal(await theme(), 'light')
   await reload('light')
 })
 
-test('configured themes stay defaults and a previous project choice carries over to the catalog', async () => {
+test('configured themes stay defaults and a previous project choice carries over to the workspace root', async () => {
   const { page, url, cwd } = await workspace()
   const file = join(cwd, '.shift/workspace.toml')
   await writeFixture(file, 'schema_version=1\n[ui]\ntheme="dark"')
@@ -321,12 +159,13 @@ test('configured themes stay defaults and a previous project choice carries over
   await page.reload()
   await toggle.waitFor()
   assert.equal(await theme(), 'dark')
-  await page.locator('#projects button').click()
-  await page.locator('.entry.project').waitFor()
+  await page.goto(new URL(url).origin)
+  await page.locator('.board').waitFor()
+  assert.equal(page.url(), url)
   assert.equal(await theme(), 'dark')
 })
 
-test('reload shows the saved project language on the first visible frame and keeps the catalog independent', async () => {
+test('reload shows the saved project language on the first visible frame and keeps it on a visit to the workspace root', async () => {
   const { page, cwd, url } = await workspace()
   await writeFixture(join(cwd, '.shift/workspace.toml'), 'schema_version=1\n[ui]\nlanguage="en"')
   await page.addInitScript(() => {
@@ -337,10 +176,10 @@ test('reload shows the saved project language on the first visible frame and kee
         const node = document.querySelector(selector)
         return node?.checkVisibility() ? node.textContent : ''
       }
-      const title = label('#project-name')
+      const title = label('#project-name button')
       const language = label('#language [aria-pressed=true]')
       if (title || language) seen.add(`${title}/${language}`)
-      if (!document.querySelector('.board, .entry.project')) requestAnimationFrame(sample)
+      if (!document.querySelector('.board')) requestAnimationFrame(sample)
     }
     requestAnimationFrame(sample)
   })
@@ -352,7 +191,7 @@ test('reload shows the saved project language on the first visible frame and kee
   const check = async expected => {
     await page.locator('.board').waitFor()
     assert.equal(await language.textContent(), expected)
-    const name = await page.locator('#project-name').textContent()
+    const name = await page.locator('#project-name button').textContent()
     await page.waitForFunction(() => window.initialFrames.size > 0)
     assert.deepEqual(await page.evaluate(() => [...window.initialFrames]), [`${name}/${expected}`])
   }
@@ -361,11 +200,11 @@ test('reload shows the saved project language on the first visible frame and kee
   await page.locator('button[lang=ru]').click()
   await page.reload()
   await check('RU')
-  await page.locator('#projects button').click()
-  await page.locator('.entry.project').waitFor()
-  assert.equal(await language.textContent(), 'EN')
+  await page.goto(new URL(url).origin)
+  await page.locator('.board').waitFor()
+  assert.equal(page.url(), url)
+  assert.equal(await language.textContent(), 'RU')
   await page.reload()
-  await page.locator('.entry.project').click()
   await page.locator('.board').waitFor()
   assert.equal(await language.textContent(), 'RU')
 })
@@ -379,9 +218,7 @@ test('translations and case views keep shared controls mounted and never clear t
   page.on('request', req => {
     if (req.url().includes('/api/')) requests.push(req.url())
   })
-  const controls = await page.evaluateHandle(() => [
-    ...document.querySelectorAll('header button, #projects button, [data-page], .filters, .filters button'),
-  ])
+  const controls = await page.evaluateHandle(() => [...document.querySelectorAll('header button, [data-page], .filters, .filters button')])
   const card = await page.locator('.card').elementHandle()
   await page.locator('button[lang=en]').click()
   await page.getByRole('button', { name: 'New case' }).waitFor()
@@ -439,17 +276,18 @@ test('a superseded section cannot replace the current view or report a stale err
     const hold = new Promise(resolve => {
       release = resolve
     })
-    const ready = page.waitForRequest('**/history')
+    const ready = page.waitForRequest('**/cases?view=board&archive=true')
     await page.route(
-      '**/history',
+      '**/cases?view=board&archive=true',
       async route => {
         await hold
         await route.fulfill({ status, json: status === 200 ? [] : { error: 'Old request' } })
       },
       { times: 1 },
     )
-    const history = page.locator('[data-page=history]')
-    await history.click()
+    const archive = page.locator('[data-page=archive]')
+    const result = page.waitForResponse('**/cases?view=board&archive=true')
+    await archive.click()
     await ready
     try {
       await page.locator('[data-page=list]').click()
@@ -457,7 +295,7 @@ test('a superseded section cannot replace the current view or report a stale err
     } finally {
       release()
     }
-    await page.waitForFunction(() => !document.querySelector('[data-page=history]').disabled)
+    await (await result).finished()
     assert.equal(await page.locator('#error').textContent(), '')
     assert.ok(await page.locator('.filters').isVisible())
     await page.locator('[data-page=cases]').click()
@@ -466,10 +304,9 @@ test('a superseded section cannot replace the current view or report a stale err
 })
 
 test('language keeps the current document mounted without fetching it again', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'decisions' })
   await writeFixture(join(cwd, '.shift/decisions'), '## Rules\n\nA decision')
   await page.goto(url)
-  await page.locator('[data-page=decisions]').click()
   assert.equal(await page.getByRole('button', { name: 'Исходник', exact: true }).count(), 0)
   const source = await page.locator('#content article').elementHandle()
   await page.route('**/decisions', route => route.abort())
@@ -495,16 +332,16 @@ test('the current project stays visible until the next project is ready', async 
   run('case', 'create', 'Second project case', '--project', other)
   await page.goto(url)
   await page.locator('.card').waitFor()
-  await page.locator('#projects button').click()
-  await page.locator('.entry.project').filter({ hasText: 'other' }).click()
-  await page.locator('[data-canvas]').waitFor()
   await page.locator('#project-name button').click()
-  await page.locator('#project-menu [data-destination=cases]').click()
+  await page.getByRole('option').filter({ hasText: 'other' }).click()
+  await page.locator('[data-canvas]').waitFor()
+  await page.locator('[data-page=cases]').click()
+  await page.locator('.board').waitFor()
   await page.getByText('Second project case', { exact: true }).waitFor()
   assert.equal(await page.locator('.column').first().getAttribute('data-status'), 'To Do')
-  assert.equal(await page.locator('#projects button').textContent(), 'Projects')
+  assert.equal(await page.locator('#project-name button').getAttribute('title'), 'Projects')
   const mounted = await page.evaluateHandle(() => [
-    ...document.querySelectorAll('#theme button, #projects button, #language button, .filters, .filters button, [data-page=cases]'),
+    ...document.querySelectorAll('#theme button, #language button, .filters, .filters button, [data-page=cases]'),
   ])
   let resume
   const hold = new Promise(resolve => {
@@ -515,11 +352,12 @@ test('the current project stays visible until the next project is ready', async 
     await hold
     await route.continue()
   })
-  await page.locator('#open-projects button').click()
+  await page.locator('#project-name button').click()
+  await page.getByRole('option').filter({ hasNotText: 'other' }).click()
   await ready
   try {
     assert.equal(page.url(), second.url)
-    assert.equal(await page.locator('#project-name').textContent(), 'other')
+    assert.equal(await page.locator('#project-name button').textContent(), 'other')
     assert.ok(await page.getByText('Second project case', { exact: true }).isVisible())
   } finally {
     resume()
@@ -528,7 +366,7 @@ test('the current project stays visible until the next project is ready', async 
   assert.equal(page.url(), url)
   assert.ok(await mounted.evaluate(nodes => nodes.every(node => node.isConnected)))
   assert.equal(await page.locator('.column').first().getAttribute('data-status'), 'Hold')
-  assert.equal(await page.locator('#projects button').textContent(), 'Проекты')
+  assert.equal(await page.locator('#project-name button').getAttribute('title'), 'Проекты')
   assert.equal(await page.locator('[data-page=cases]').textContent(), 'Доска')
   assert.equal(await page.getByText('Second project case', { exact: true }).count(), 0)
 })
@@ -542,11 +380,141 @@ test('only a server without settings routes falls back to defaults after an upgr
   await page.getByText(row.title).waitFor()
   assert.match(await page.locator('#notice').textContent(), /sft web/)
   await page.goto(new URL(url).origin)
-  await page.locator('.entry.project').waitFor()
+  await page.locator('.board').waitFor()
   assert.match(await page.locator('#notice').textContent(), /sft web/)
   await page.unroute('**/settings', missing)
   await page.route('**/settings', route => route.fulfill({ status: 400, json: { error: 'Invalid workspace.toml' } }))
   await page.goto(url)
   await page.getByText('Invalid workspace.toml').waitFor()
   assert.equal(await page.locator('.board').count(), 0)
+})
+
+test('a missing link never selects a different project and the root recovers from an empty catalog', async () => {
+  const { page, url } = await freshWorkspace()
+  const origin = new URL(url).origin
+  await page.route('**/api/projects', route => route.fulfill({ json: [] }), { times: 1 })
+  await page.goto(origin)
+  await page.locator('#content .empty').waitFor()
+  assert.equal(await page.locator('[data-canvas]').count(), 0)
+  assert.ok(await page.locator('#project-settings').isHidden())
+  await page.locator('#project-name button').click()
+  await page.getByRole('option').click()
+  await page.locator('[data-canvas]').waitFor()
+  assert.equal(page.url(), url)
+  await page.goto(origin + '/?project=missing')
+  await page.getByText(/Проект из ссылки/).waitFor()
+  assert.equal(await page.locator('[data-canvas]').count(), 0)
+  assert.equal(page.url(), origin + '/?project=missing')
+  await page.goto(origin)
+  await page.locator('[data-canvas]').waitFor()
+  assert.equal(page.url(), url)
+})
+
+test('a failed project change keeps the selected project and its current view', async () => {
+  const { page, cwd, url, run } = await workspace()
+  await page.goto(url)
+  await page.locator('.board').waitFor()
+  const other = join(cwd, 'other')
+  await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFixture(join(other, '.shift/settings.toml'), 'schema_version=4')
+  await writeFixture(join(other, '.shift/board'), '# Other')
+  const id = new URL(run('web', '--project', other, '--no-open').url).searchParams.get('project')
+  await page.route('**/project/' + id + '/settings', route => route.fulfill({ status: 400, json: { error: 'Cannot read settings' } }))
+  const button = page.locator('#project-name button')
+  const original = await button.textContent()
+  await button.click()
+  await page.getByRole('option').filter({ hasText: 'other' }).click()
+  await page.locator('#error').getByText('Cannot read settings').waitFor()
+  assert.equal(await button.textContent(), original)
+  assert.equal(page.url(), url)
+  assert.ok(await page.locator('.board').isVisible())
+  await button.click()
+  assert.ok(await page.getByRole('option', { selected: true }).filter({ hasText: original }).isVisible())
+})
+
+test('an unsaved idea blocks a project switch without selecting the destination', async () => {
+  const { page, cwd, url, run } = await workspace({ section: 'ideas' })
+  const other = join(cwd, 'other')
+  await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFixture(join(other, '.shift/settings.toml'), 'schema_version=4')
+  await writeFixture(join(other, '.shift/board'), '# Other')
+  run('web', '--project', other, '--no-open')
+  await page.goto(url)
+  const field = page.locator('[name=idea]')
+  await field.fill('Unsaved')
+  const picker = page.locator('#project-name button')
+  const title = await picker.textContent()
+  await picker.click()
+  await page.getByRole('option').filter({ hasText: 'other' }).click()
+  await page
+    .locator('#error')
+    .getByText(/Сохраните/)
+    .waitFor()
+  assert.equal(await picker.textContent(), title)
+  assert.equal(page.url(), url)
+  assert.equal(await field.textContent(), 'Unsaved')
+})
+
+test('reopening the selector cancels a pending switch even when the current project is chosen again', async () => {
+  const { page, cwd, url, run } = await freshWorkspace()
+  const other = join(cwd, 'second')
+  await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFixture(join(other, '.shift/settings.toml'), 'schema_version=4')
+  await writeFixture(join(other, '.shift/board'), '# Second')
+  const id = new URL(run('web', '--project', other, '--no-open').url).searchParams.get('project')
+  await page.goto(url)
+  const pending = Promise.withResolvers()
+  const path = '**/project/' + id + '/settings'
+  await page.route(path, pending.resolve, { times: 1 })
+  const picker = page.locator('#project-name button')
+  await picker.click()
+  await page.getByRole('option').filter({ hasText: 'second' }).click()
+  const route = await pending.promise
+  await picker.click()
+  await page.getByRole('option', { selected: true }).click()
+  const response = page.waitForResponse(path)
+  await route.continue()
+  await (await response).finished()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(page.url(), url)
+  assert.ok(await page.locator('[data-canvas]').isVisible())
+  assert.doesNotMatch(await picker.textContent(), /second/)
+})
+
+test('a delayed reconnect on an unknown project cannot replace a new draft', async () => {
+  const { page, url } = await freshWorkspace()
+  const path = '**/api/settings'
+  await page.route(path, route => route.abort(), { times: 1 })
+  await page.goto(new URL('/?project=missing', url).href)
+  await page.locator('#connection button').waitFor()
+  const pending = Promise.withResolvers()
+  await page.route(path, pending.resolve, { times: 1 })
+  await page.locator('#connection button').click()
+  const route = await pending.promise
+  await page.locator('#project-name button').click()
+  await page.getByRole('option').click()
+  await page.locator('[data-page=ideas]').click()
+  const field = page.locator('[name=idea]')
+  await field.fill('Keep this draft')
+  const response = page.waitForResponse(path)
+  await route.continue()
+  await (await response).finished()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(page.url(), url)
+  assert.equal(await field.textContent(), 'Keep this draft')
+})
+
+test('a failed history read still offers session context and memory versions', async () => {
+  const { page, url } = await freshWorkspace()
+  await page.route('**/history', route => route.fulfill({ status: 400, json: { error: 'History unavailable' } }))
+  await page.goto(url)
+  await page.locator('[data-page=history]').click()
+  await page.locator('#error').getByText('History unavailable').waitFor()
+  for (const key of ['contexts', 'backup']) {
+    await page.locator('[data-page=' + key + ']').click()
+    await page.locator('[data-page=' + key + '][aria-current=true]').waitFor()
+    assert.equal(await page.locator('#error').textContent(), '')
+  }
+  await page.locator('#back-to-canvas').click()
+  await page.locator('[data-mode=overview]').waitFor()
 })

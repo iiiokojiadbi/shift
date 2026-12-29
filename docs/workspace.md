@@ -12,7 +12,7 @@ Agents maintain project knowledge while they work, even with the workspace close
 
 ## Open a project
 
-Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the global catalog. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
+Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the workspace at its root address. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
 
 The first visit to a project opens the **Home** canvas. Documents, shifts and annotations start in view on a wide screen. Scroll sideways or use the arrows to bring cases, ideas and decisions into view. Each arrow stops when the outermost list on its side is fully visible. Vertical scrolling moves the lists together. Search the canvas by path, number, title or description.
 
@@ -24,13 +24,20 @@ The two buttons next to project settings open [Context size](workspace-context.m
 
 On a large screen, drag the background to move the canvas. The toolbar at the bottom of the overview includes the hand tool for dragging over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the initial columns.
 
-Select the project name on Home or either report to open the project menu. It includes the standalone board, case archive, session context, memory versions, code map, instructions and project records. Select **Projects** to open the catalog in the same window. The catalog keeps open project tabs in the header.
+Use the arrow beside a heading in the overview to open its full view. **Back to canvas** returns to the overview. On a narrow screen, scroll the row of related views sideways.
 
-Standalone pages have a sidebar. Choose **Home** there to return to the canvas. On small screens, use the menu button in the pinned header. On desktop, use the arrow on the edge of the sidebar. The icons stay visible when the sidebar is collapsed. Hover over an icon or focus it with Tab to see its group over the current view. A document folder shows just that folder and its files. Select an item directly from the preview or press Escape to dismiss it. Previewing a folded section leaves it folded.
+| Heading | Full view and related actions |
+|---|---|
+| Cases | [Board, All cases and Archive](cases.md#board-and-list-views) |
+| Documents | [Project map, glossary and current goals](workspace-context.md#records-and-knowledge) |
+| Shifts | [Saved shifts](workspace-context.md#read-saved-shifts), session context and memory versions |
+| Annotations | [Code map](workspace-context.md#annotations-and-the-code-map) |
+| Ideas | Edit groups and points |
+| Decisions | [Permanent, temporary and built-in rules](workspace-editing.md#manage-decision-groups) and instructions |
 
-The project tabs remember the last section you visited. In the expanded sidebar, indentation groups files under their folders. Opening a document from the map marks its file in the sidebar. If the folder is closed, its name changes color until you open it. When you switch projects, the current view stays available while the next one loads. Finish or discard card edits before switching projects.
+Select the project name in the header to switch projects. Check the path if two names match. The current view stays available while the next project loads. Save or discard edits before switching. Each browser tab remembers the last full view or report you opened in each project.
 
-The default catalog address is `http://127.0.0.1:42583/`. The project URL includes its ID in `?project=...`. Bookmark either address and reopen it while the server is running. The terminal prints the same URL it opens in the browser. With `--json`, use the `url` field.
+The workspace root defaults to `http://127.0.0.1:42583/`. It opens the last project used at this address in this browser, or the first registered project if the previous one is missing. If the catalog is empty, run `sft web` in a started project. A project URL with `?project=...` always selects that ID. If the ID is unknown, use the project selector to choose another project. Bookmark either address and reopen it while the server is running. The terminal prints the same URL it opens in the browser. With `--json`, use the `url` field.
 
 The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session.
 
@@ -78,8 +85,8 @@ schema_version = 1
 language = "en"
 ```
 
-- Select RU or EN in the upper-right corner of the header to change the interface language. The switch updates labels in place and keeps your current filters and document view. The browser remembers the language separately for each project and for the catalog.
-- Choose a light or dark theme in the header. Your choice applies to the catalog and all projects in the same browser at this workspace address. The browser applies it before the page appears on reload. After an upgrade, the first project or catalog you open with a saved theme supplies the shared choice. Until you choose a theme, each view uses its configured default. Neither switch edits the settings files.
+- Select RU or EN in the upper-right corner of the header to change the interface language. The switch updates labels in place and keeps your current filters and document view. The browser remembers the language separately for each project.
+- Choose a light or dark theme in the header. Your choice applies to all projects in the same browser at this workspace address. The browser applies it before the page appears on reload. After an upgrade, the first project you open with a saved theme supplies the shared choice. Until you choose a theme, each view uses its configured default. Neither switch edits the settings files.
 - `cases.language` tells an agent reading `sft settings --json` which language to write in. It does not translate existing content or enforce the language of text entered by a user.
 - Include every status once when reordering columns. The IDs above correspond to the stored and CLI values `Hold`, `To Do`, `In Progress` and `Done`. Existing cards retain their status. An explicit new case status takes precedence over `default_status`.
 

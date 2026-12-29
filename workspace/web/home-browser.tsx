@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, flush, For, onSettled, Show } from 'solid-js'
 import { Board } from './board'
 import { article } from './components/reader'
 import { Bulb, Change, Checklist, Folder, Pencil, Seal } from './home-art'
@@ -224,6 +224,8 @@ export function browser(home: Home, query: () => string, sources: Sources) {
     if (first) returnTo = document.activeElement as HTMLElement
     clearTimeout(timer)
     changeSection(page, key)
+    // Measure and snap only after the new panel is mounted and no longer inert.
+    flush()
     track.scrollTo({ left: track.clientWidth * sections.indexOf(page), behavior: first || reduced.matches ? 'instant' : 'smooth' })
     requestAnimationFrame(() => {
       if (active() === page) focusTab(page)

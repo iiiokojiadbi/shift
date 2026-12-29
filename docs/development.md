@@ -47,7 +47,7 @@ Build and serve the current checkout for each capture. Reuse the same sample and
 )
 ```
 
-Check that the report includes a rendered page. A fresh project tab opens the [Home canvas](workspace.md#open-a-project). Open the menu to reach the board. Open a document separately to inspect the selected passage and note side by side, then try the mobile sheet. Check the sidebar labels and board drop targets at narrow widths and with larger text. Use the [browser tests](#tests) for interactions.
+Check that the report includes a rendered page. A fresh project tab opens the [Home canvas](workspace.md#open-a-project). Select **Cases** to reach the board. Use the arrow beside the heading to check the full board, list and archive. Open a document separately to inspect the selected passage and note side by side, then try the mobile sheet. Check the project selector, local view controls and board drop targets at narrow widths and with larger text. Use the [browser tests](#tests) for interactions.
 
 Verify findings against the screen. A draggable card can be taller than a toolbar button. For a follow-up comparison, reuse the directory and URL and replace `--before` with `--kept`. Open `$review/.hallmark/compare.html`. The comparison exits with code 1 for any `FAIL` or `REFLEX` finding, including missing Hallmark stamps in unchanged CSS. Keep review notes in the report and leave the stylesheets unmarked.
 

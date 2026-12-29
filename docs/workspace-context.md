@@ -13,21 +13,21 @@
 
 ## Read the context
 
-Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) (Full or Full + Exp) or a worker’s instructions with read access, shared edits or no tools. **On request** opens with `shift_guide()`, the same main instructions without the startup wrapper. Look there for the record formats. The four topics cover document controls, advanced edits, recovery and saved history, and project upgrades. Use **Source text** to see the original text, including any message wrapper.
+Use the arrow beside **Decisions** on the canvas and select **Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) (Full or Full + Exp) or a worker’s instructions with read access, shared edits or no tools. **On request** opens with `shift_guide()`, the same main instructions without the startup wrapper. Look there for the record formats. The four topics cover document controls, advanced edits, recovery and saved history, and project upgrades. Use **Source text** to see the original text, including any message wrapper.
 
 The Full + Exp preview shows a host with continuation support. OMP offers only the requested wait. The selectors change only the preview. For the block prepared for a particular session, open **Session context**. For the start after a particular shift, open **Shifts**.
 
 ## Records and knowledge
 
-The **Shift** group also lists readable project records. Links to the working letter or user decisions are excluded. `map` opens the interactive map, `glossary` defines project terms and `board` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit user rules. **Documentation** lists mapped documents.
+Use the arrow beside **Documents** to open the interactive project map. The related views show the project glossary and the agent’s goals and current focus. These are the read-only records `map`, `glossary` and `board`. The working letter stays with the agent. Open **Decisions** to read or edit user rules.
 
-Open **Annotations** for Markdown shared in this project. The sidebar and current map use the same ID. A title can change without moving the record.
+Select **Annotations** on the canvas to read the shared notes. Each note has the same ID on the canvas and the project map. A title can change without moving the record.
 
 ## Annotations and the code map
 
 Use `shift_read(name="#42")` for the explanation and `shift_read(annotation="#42")` for the full list of places alongside the text. [Skills](knowledge.md#supplement-an-installed-skill) remain in their client locations.
 
-**Code map** lists [selected starting points](source-checks.md#starting-points). A navigation-only entry shows the route without a verified excerpt. Check a broken route separately from changes to the evidence. Search by file, symbol, topic or note. A lost line route shows the former selection, marked as historical. Open a point to read the selected source beside its explanation, then choose **Open record** to visit the full record. The record also lists its own starting points below the text. Closing a preview there returns you to the same place. On a phone the explanation appears above the code. Scroll the code horizontally to read long lines.
+Use the arrow beside **Annotations** to open **Code map**. It lists [selected starting points](source-checks.md#starting-points). A navigation-only entry shows the route without a verified excerpt. Check a broken route separately from changes to the evidence. Search by file, symbol, topic or note. A lost line route shows the former selection, marked as historical. Open a point to read the selected source beside its explanation, then choose **Open record** to visit the full record. The record also lists its own starting points below the text. Closing a preview there returns you to the same place. On a phone the explanation appears above the code. Scroll the code horizontally to read long lines.
 
 The preview checks the binding again when you open it. A verified move shows the current lines. If the explanation or any dependency needs review, Shift withholds the excerpt and line numbers. Source text stays in the working tree.
 
@@ -43,9 +43,9 @@ Compare `sft map --startup main` and `sft map --startup worker` for the current 
 
 ## Read saved shifts
 
-Ideas, shifts, session context, the activity log, project records, documents and decisions share a reading column. It stays centered in the window when there is room for the sidebar and adapts to the available space on narrower screens.
+Open the full **Shifts** view from the canvas to browse letters. Select **Session context** to inspect a prepared block or **Memory versions** to inspect the local backup. The reader stays centered and adapts to the width of the window.
 
-The browser renders tables, lists and code, skips embedded HTML and shows image descriptions without fetching images. Glossary fields appear on separate lines with bold labels in SHIFT, session context, the activity log and saved shifts. Numbered glossary reads keep the original Markdown, line numbers and blank lines when copied. Long inline commands can wrap at punctuation without adding characters. New snapshots keep the glossary path from the time of capture. Older snapshots use the default path and the current glossary setting. This formatting leaves the Markdown sent to the agent unchanged. The generated map and historical snapshots are read-only. Use the CLI for exact Markdown, including frontmatter and map hints. Relative Markdown links in a project document use the same mapped-file reader as the CLI. The working map includes headings, named passages and pinned advice. Open a path or use `sft document PATH HEADING` to read the mapped source.
+The browser renders tables, lists and code, skips embedded HTML and shows image descriptions without fetching images. Glossary fields appear on separate lines with bold labels in project records, session context, the activity log and saved shifts. Numbered glossary reads keep the original Markdown, line numbers and blank lines when copied. Long inline commands can wrap at punctuation without adding characters. New snapshots keep the glossary path from the time of capture. Older snapshots use the default path and the current glossary setting. This formatting leaves the Markdown sent to the agent unchanged. The generated map and historical snapshots are read-only. Use the CLI for exact Markdown, including frontmatter and map hints. Relative Markdown links in a project document use the same mapped-file reader as the CLI. The working map includes headings, named passages and pinned advice. Open a path or use `sft document PATH HEADING` to read the mapped source.
 
 **Shifts** marks snapshots taken at native history replacement as **Host shift**. Open one to read the saved letter. This is the archive copy. Its existence says nothing about later prompt delivery.
 

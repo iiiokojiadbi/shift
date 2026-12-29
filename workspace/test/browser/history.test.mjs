@@ -5,7 +5,7 @@ import { archiveCall } from '../../../storage/archive.mjs'
 import { test, textOrigin, workspace } from './fixture.mjs'
 
 test('SHIFT lists current records, keeps the map interactive and leaves DECISIONS in Decisions', async () => {
-  const { page, cwd, url, run } = await workspace()
+  const { page, cwd, url, run } = await workspace({ section: 'map' })
   const put = (name, text) => writeFixture(join(cwd, '.shift', name), text)
   await put('decisions', '## Rules\n\n- Ours\n  Permanent')
   await writeFixture(join(cwd, 'README.md'), '# Intro')
@@ -15,11 +15,9 @@ test('SHIFT lists current records, keeps the map interactive and leaves DECISION
   await put('glossary', glossary)
   await put('map', '# Map\n<!-- shift:docs — generated -->\n- `terms.md` — Terms\n- `README.md` — Intro\n<!-- /shift:docs -->\n')
   await page.goto(url)
-  const items = page.locator('#nav [data-record]')
+  const items = page.locator('#view-actions [data-record]')
   await items.first().waitFor()
-  assert.deepEqual(await items.allTextContents(), ['map', 'glossary', 'board'])
-  assert.equal(await page.locator('#nav button[title="terms.md"]').count(), 0)
-  assert.equal(await page.locator('#nav button[title="README.md"]').count(), 1)
+  assert.deepEqual(await items.evaluateAll(nodes => nodes.map(n => n.dataset.record)), ['map', 'glossary', 'board'])
   const terms = page.locator('[data-record="glossary"]')
   await terms.click()
   await page.locator('article strong', { hasText: 'current' }).waitFor()
@@ -38,11 +36,11 @@ test('SHIFT lists current records, keeps the map interactive and leaves DECISION
   await put('letter', '## Next\n\nResume here')
   await page.locator('[data-page=map]').click()
   await page.locator('article button', { hasText: 'README.md' }).waitFor()
-  assert.deepEqual(await items.allTextContents(), ['map', 'glossary', 'board'])
+  assert.deepEqual(await items.evaluateAll(nodes => nodes.map(n => n.dataset.record)), ['map', 'glossary', 'board'])
   assert.throws(() => run('records', 'letter'), /Unknown Shift record/)
   assert.deepEqual(
     run('records').map(row => row.name),
-    await items.allTextContents(),
+    await items.evaluateAll(nodes => nodes.map(n => n.dataset.record)),
   )
   const root = new URL(url)
   const api = `${root.origin}/api/project/${root.searchParams.get('project')}/records`
@@ -58,7 +56,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves DECISION
 })
 
 test('built-in instructions separate startup profiles from the main guide without opening a project record', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'decisions' })
   await writeFixture(join(cwd, '.shift/decisions'), 'Private decision')
   await writeFixture(join(cwd, '.shift/letter'), 'Private letter')
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\nknowledge = "split"\n[docs]\nsources = ["docs"]\n')
@@ -152,7 +150,7 @@ test('built-in instructions separate startup profiles from the main guide withou
 })
 
 test('context polls reuse unchanged lists and accept a new tag even when only the other view changed', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'home' })
   const write = event =>
     archiveCall(join(cwd, '.shift/history.db'), {
       action: 'context-put',
@@ -163,7 +161,7 @@ test('context polls reuse unchanged lists and accept a new tag even when only th
     })
   await write({ kind: 'read', source: 'shift-read', path: 'one.md', text: 'First' })
   await page.goto(url)
-  await page.locator('[data-page=journal]').click()
+  await page.locator('[data-report=journal]').click()
   const entries = page.locator('.entry.context')
   await entries.filter({ hasText: 'one.md' }).waitFor()
   const original = await entries.elementHandle()
@@ -187,7 +185,7 @@ test('context polls reuse unchanged lists and accept a new tag even when only th
 })
 
 test('the journal separates reads from prepared context on open, back and refresh', async () => {
-  const { page, url } = await workspace()
+  const { page, url } = await workspace({ section: 'home' })
   const meta = { at: new Date().toISOString(), host: 'pi', role: 'main', session: 'example' }
   const rows = [
     { ...meta, id: 'c-1', doctrine: 'Legacy snapshot' },
@@ -199,9 +197,17 @@ test('the journal separates reads from prepared context on open, back and refres
     return route.fulfill({ json: id ? rows.find(row => row.id === id) : rows })
   })
   await page.goto(url)
+  await page.locator('[data-mode=overview]').waitFor()
   const go = async key => {
-    await page.locator(`[data-page=${key}]`).click()
-    await page.locator(`[data-page=${key}][aria-current=true]`).waitFor()
+    if (!(await page.locator('[data-mode=overview]').count())) await page.locator('#back-to-canvas').click()
+    if (key === 'contexts') {
+      await page.locator('[data-page=history]').click()
+      await page.locator('[data-page=contexts]').click()
+      await page.locator('[data-page=contexts][aria-current=true]').waitFor()
+    } else {
+      await page.locator('[data-report=journal]').click()
+      await page.locator('[data-report=journal][aria-current=page]').waitFor()
+    }
   }
   const events = page.locator('.entry.context')
   await go('contexts')
@@ -214,7 +220,7 @@ test('the journal separates reads from prepared context on open, back and refres
   await page.locator('.back').click()
   await events.first().waitFor()
   assert.equal(await events.count(), 1)
-  assert.equal(await page.locator('[data-page=journal]').getAttribute('aria-current'), 'true')
+  assert.equal(await page.locator('[data-report=journal]').getAttribute('aria-current'), 'page')
   rows.push({ ...meta, id: 'c-4', kind: 'read', path: 'docs/new.md' })
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await events.filter({ hasText: 'docs/new.md' }).waitFor()
@@ -225,7 +231,7 @@ test('the journal separates reads from prepared context on open, back and refres
 })
 
 test('a native snapshot shows its saved letter without claiming prompt delivery', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'history' })
   const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
   const id = await call({
     action: 'begin',
@@ -241,7 +247,6 @@ test('a native snapshot shows its saved letter without claiming prompt delivery'
     limit: 10,
   })
   await page.goto(url)
-  await page.locator('[data-page=history]').click()
   const row = page.locator('.entry.shift')
   await row.getByText(/Сдвиг клиента/).waitFor()
   await row.click()
@@ -251,7 +256,7 @@ test('a native snapshot shows its saved letter without claiming prompt delivery'
 })
 
 test('shift details expose the observed start only and keep references in the delivered letter', async () => {
-  const { page, cwd, run, url } = await workspace()
+  const { page, cwd, run, url } = await workspace({ section: 'history' })
   const { id: card } = run('case', 'create', 'From the delivered letter')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
   const files = {
@@ -312,7 +317,6 @@ test('shift details expose the observed start only and keep references in the de
     continuation,
   })
   await page.goto(url)
-  await page.locator('[data-page=history]').click()
   const row = page.locator('.entry.shift')
   assert.match(await row.innerText(), /\bs-1\b/)
   const pending = page.waitForResponse(r => r.url().endsWith('/history?id=' + id))
@@ -331,7 +335,7 @@ test('shift details expose the observed start only and keep references in the de
   await content.getByRole('button', { name: 'К продолжению' }).click()
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Продолжение после сдвига')
   await call({ action: 'received', id, session: 'reader', limit: 10 })
-  await page.locator('[data-page=history]').click()
+  await page.locator('.back').click()
   await page.locator('.entry.shift').click()
   await content.getByText(/Адаптер подтвердил получение письма · reader/).waitFor()
   await content.getByText('Open case').click()
@@ -350,7 +354,7 @@ async function copyArticle(page, article) {
 }
 
 test('long inline commands wrap between arguments and copy with their punctuation', async () => {
-  const { page, url } = await workspace()
+  const { page, url } = await workspace({ section: 'instructions' })
   const command = 'shift_guide(section="editing")'
   const path = 'shift_read(path="docs/workspace/long-file-name.md", section="Details")'
   await page.route('**/instructions', async route => {
@@ -359,7 +363,6 @@ test('long inline commands wrap between arguments and copy with their punctuatio
     await route.fulfill({ json: data })
   })
   await page.goto(url)
-  await page.locator('[data-page=instructions]').click()
   const article = page.locator('#content article')
   for (const width of [320, 1180]) {
     await page.setViewportSize({ width, height: 880 })
@@ -391,7 +394,7 @@ test('long inline commands wrap between arguments and copy with their punctuatio
 })
 
 test('glossary fields look the same in SHIFT, session files, reads and retained shifts', async () => {
-  const { page, url, cwd, run } = await workspace()
+  const { page, url, cwd, run } = await workspace({ section: 'map' })
   const labels = ['Variants:', 'Means:', 'Avoid:', 'Where:', 'Unconfirmed:']
   const glossary = [
     '~~~',
@@ -451,12 +454,24 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   assert.deepEqual(await fields.allTextContents(), labels)
   assert.equal(run('glossary'), glossary)
   assert.equal((await page.locator('#content article pre').textContent()).trim(), 'Means: literal')
+  await page.locator('#back-to-canvas').click()
+  await page.locator('[data-page=history]').click()
   await page.locator('[data-page=contexts]').click()
   await page.locator('.entry.context', { hasText: 'c-1' }).waitFor()
 
   await page.goto(url)
   for (const row of rows) {
-    await page.locator(`[data-page=${row.kind === 'read' ? 'journal' : 'contexts'}]`).click()
+    if (row.kind === 'read') {
+      if (!(await page.locator('body.on-report').count())) await page.locator('#back-to-canvas').click()
+      await page.locator('[data-report=journal]').click()
+    } else {
+      if (await page.locator('.back').count()) await page.locator('.back').click()
+      if (await page.locator('body.on-report').count()) {
+        await page.locator('#back-to-canvas').click()
+        await page.locator('[data-page=history]').click()
+      }
+      await page.locator('[data-page=contexts]').click()
+    }
     await page.locator('.entry.context', { hasText: row.id }).click()
     await page.locator('#content article', { hasText: 'Stretch' }).waitFor()
     if (row.text?.includes(numbered)) {
@@ -480,6 +495,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
       }
     } else assert.deepEqual(await fields.allTextContents(), ['c-5', 'c-6'].includes(row.id) ? [] : labels)
   }
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=history]').click()
   await page.locator('.entry.shift').click()
   await page.locator('#content article', { hasText: 'Means: plain text' }).waitFor()
@@ -488,7 +504,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
 })
 
 test('workspace Markdown shows immutable context and saved files without source controls', async () => {
-  const { page, url } = await workspace()
+  const { page, url } = await workspace({ section: 'history' })
   const context = '<file path=".shift/decisions">\n## Inside\n\n**Text**\n</file>'
   const snap = {
     id: 'c-1',
@@ -526,6 +542,7 @@ test('workspace Markdown shows immutable context and saved files without source 
   assert.equal(await controls.locator('article').count(), 3)
   assert.equal(await button('Изменить').count(), 0)
   assert.equal(await button('Исходник').count(), 0)
+  await page.locator('.back').click()
   await page.locator('[data-page=history]').click()
   const row = page.locator('.entry.shift', { hasText: 'A saved shift' })
   assert.doesNotMatch(await row.textContent(), /description:|---/)
@@ -541,7 +558,7 @@ test('workspace Markdown shows immutable context and saved files without source 
 })
 
 test('an explicit Markdown case link in a retained letter opens the matching card', async () => {
-  const { page, url, run } = await workspace()
+  const { page, url, run } = await workspace({ section: 'history' })
   const { id } = run('case', 'create', 'From letter')
   const snap = {
     id: 's-1',
@@ -551,24 +568,22 @@ test('an explicit Markdown case link in a retained letter opens the matching car
   }
   await page.route('**/history*', route => route.fulfill({ json: route.request().url().includes('?') ? snap : [snap] }))
   await page.goto(url)
-  await page.locator('[data-page=history]').click()
   await page.locator('.entry.shift').click()
   await page.getByText('Open card').click()
   await page.getByRole('dialog').getByText('From letter', { exact: true }).waitFor()
 })
 
 test('ambiguous history metadata cannot hide the cleanup action behind a native letter', async () => {
-  const { page, url } = await workspace()
+  const { page, url } = await workspace({ section: 'history' })
   const snap = { id: 's-1', state: 'pending', about: '---\nafter: wait\nafter: native\n---\n', cleanup: 'token' }
   await page.route('**/history*', route => route.fulfill({ json: route.request().url().includes('?') ? snap : [snap] }))
   await page.goto(url)
-  await page.locator('[data-page=history]').click()
   await page.locator('.entry.shift', { hasText: snap.id }).click()
   await page.locator('#content').getByRole('button', { name: 'Удалить снимок' }).waitFor()
 })
 
 test('history cleanup requires confirmation and only removes an interrupted snapshot', async () => {
-  const { page, cwd, url } = await workspace()
+  const { page, cwd, url } = await workspace({ section: 'history' })
   const path = join(cwd, '.shift/history.db')
   const add = key =>
     archiveCall(path, { action: 'begin', key, about: `---\ndescription: ${key}\nafter: wait\n---`, files: { board: 'BOARD', letter: key } })
@@ -582,19 +597,28 @@ test('history cleanup requires confirmation and only removes an interrupted snap
     limit: 10,
   })
   await page.goto(url)
-  await page.locator('[data-page=history]').click()
   const button = name => page.getByRole('button', { name, exact: true })
   await page.getByText('Completed example', { exact: true }).click()
   await page.getByText('Точный снимок старта для этого сдвига недоступен.').waitFor()
   assert.equal(await page.getByText('Another shift', { exact: true }).count(), 0)
   assert.equal(await button('Удалить снимок').count(), 0)
-  await page.locator('[data-page=history]').click()
+  await page.locator('.back').click()
   await page.getByText('Interrupted example', { exact: true }).click()
+  await page.locator('#project-name button').click()
+  await page.getByRole('option', { selected: true }).waitFor()
+  await page.keyboard.press('Escape')
   await button('Удалить снимок').click()
   await button('Отмена').click()
   assert.equal((await archiveCall(path, { action: 'read', id })).state, 'pending')
   await button('Удалить снимок').click()
+  const pending = Promise.withResolvers()
+  await page.route('**/history?id=' + id, pending.resolve, { times: 1 })
   await page.getByRole('dialog').getByRole('button', { name: 'Удалить снимок' }).click()
+  const request = await pending.promise
+  await page.locator('#project-name button').click()
+  await page.getByRole('option', { selected: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await request.continue()
   await page.getByText('Completed example', { exact: true }).waitFor()
   assert.equal(await page.getByText('Interrupted example', { exact: true }).count(), 0)
   assert.deepEqual(
@@ -604,7 +628,7 @@ test('history cleanup requires confirmation and only removes an interrupted snap
 })
 
 test('memory versions show local status and open an individual commit as plain text', async () => {
-  const { page, run, cwd, url } = await workspace()
+  const { page, run, cwd, url } = await workspace({ section: 'history' })
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n')
   await writeFixture(join(cwd, '.shift/board'), '## Goal\n\n- Verify\n\n## Current focus\n\nTest')
   assert.equal(run('backup', 'enable').state, 'local')

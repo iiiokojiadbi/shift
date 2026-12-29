@@ -6,7 +6,7 @@ import { archiveCall } from '../../../storage/archive.mjs'
 import { saveRecord, test, workspace } from './fixture.mjs'
 
 test('context size opens before the count finishes and reuses only the active project and role', async () => {
-  const { page, url, cwd, run } = await workspace()
+  const { page, url, cwd, run } = await workspace({ section: 'home' })
   const other = join(cwd, 'other')
   await mkdir(join(other, '.shift'), { recursive: true })
   await writeFixture(join(other, '.shift/settings.toml'), 'schema_version = 4')
@@ -29,7 +29,7 @@ test('context size opens before the count finishes and reuses only the active pr
     await route.fulfill({ json: { role, total, method: 'estimate', included: [], outside: [] } })
   })
   await page.goto(url)
-  const sizes = page.locator('[data-page=sizes]')
+  const sizes = page.locator('[data-report=sizes]')
   const loading = page.locator('#content [role=status][data-calculating]')
   const total = page.locator('#content h2 strong')
   const heading = async () => {
@@ -49,14 +49,14 @@ test('context size opens before the count finishes and reuses only the active pr
     return positions
   }
   const away = async () => {
-    await page.locator('[data-page=cases]').click()
-    await page.locator('.board').waitFor()
+    await page.locator('#back-to-canvas').click()
+    await page.locator('[data-canvas]').waitFor()
   }
   try {
     await sizes.click()
     await loading.waitFor()
     const initial = await heading()
-    assert.equal(await sizes.getAttribute('aria-current'), 'true')
+    assert.equal(await sizes.getAttribute('aria-current'), 'page')
     await away()
     await sizes.click()
     await loading.waitFor()
@@ -74,12 +74,9 @@ test('context size opens before the count finishes and reuses only the active pr
     await loading.waitFor()
     assert.equal(await total.textContent(), '')
     assert.deepEqual(await heading(), initial)
-    await page.locator('#projects button').click()
-    await page.locator('.entry.project').filter({ hasText: 'other' }).click()
-    await page.locator('[data-canvas]').waitFor()
     await page.locator('#project-name button').click()
-    await page.locator('#project-menu [data-destination=cases]').click()
-    await page.locator('.board').waitFor()
+    await page.getByRole('option').filter({ hasText: 'other' }).click()
+    await page.locator('[data-canvas]').waitFor()
     assert.equal(page.url(), second.url)
     await sizes.click()
     await total.getByText('≈ 444').waitFor()
@@ -96,7 +93,7 @@ test('context size opens before the count finishes and reuses only the active pr
 })
 
 test('context size ignores counts started before a save for both roles', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'home' })
   await writeFixture(join(cwd, '.shift/decisions'), '## Rules\n\n- One\n  Permanent')
   const before = { main: Promise.withResolvers(), worker: Promise.withResolvers() }
   const reply = (route, role, total) => route.fulfill({ json: { role, total, method: 'estimate', included: [], outside: [] } })
@@ -106,17 +103,19 @@ test('context size ignores counts started before a save for both roles', async (
     await page.route(path, before[role].resolve, { times: 1 })
   }
   await page.goto(url)
-  const sizes = page.locator('[data-page=sizes]')
+  const sizes = page.locator('[data-report=sizes]')
   const total = page.locator('#content h2 strong')
   await sizes.click()
   const main = await before.main.promise
   await page.getByText('Worker', { exact: true }).click()
   const worker = await before.worker.promise
+  await page.locator('#back-to-canvas').click()
   await page.locator('[data-page=decisions]').click()
   await page.locator('[name=record] li').first().click()
   await page.keyboard.press('End')
   await page.keyboard.insertText(' updated')
   await saveRecord(page)
+  await page.locator('#back-to-canvas').click()
   await sizes.click()
   await total.getByText('≈ 333').waitFor()
   await reply(worker, 'worker', 111)
@@ -149,8 +148,8 @@ test('context size keeps a pending count when a save in the previous project fin
   const save = await moved.promise
   const response = await save.fetch()
   assert.equal(response.status(), 200)
-  await page.locator('#projects button').click()
-  await page.locator('.entry.project').filter({ hasText: 'other' }).click()
+  await page.locator('#project-name button').click()
+  await page.getByRole('option').filter({ hasText: 'other' }).click()
   await page.locator('[data-canvas]').waitFor()
   await page.locator('[data-report=sizes]').click()
   const count = await pending.promise
@@ -164,11 +163,11 @@ test('context size keeps a pending count when a save in the previous project fin
 })
 
 test('context size offers a retry after a failed count and aligns bars across nested rows', async () => {
-  const { page, url } = await workspace()
+  const { page, url } = await workspace({ section: 'home' })
   await page.route('**/sizes?id=main', route => route.fulfill({ status: 500, json: { error: 'Unavailable' } }), { times: 1 })
   await page.setViewportSize({ width: 1440, height: 800 })
   await page.goto(url)
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('[data-report=sizes]').click()
   await page.getByRole('button', { name: 'Повторить расчет' }).click()
   const session = page.locator('[data-size=session]')
   await session.waitFor()
@@ -193,7 +192,7 @@ test('context size offers a retry after a failed count and aligns bars across ne
 })
 
 test('the size report distinguishes startup, overflow and full navigation and opens grouped files', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'home' })
   await mkdir(join(cwd, 'docs'))
   const settings = 'schema_version = 4\n[docs]\nsources=["docs"]\nstartup_tokens=64\nexclude=["docs/hidden.md"]'
   await writeFixture(join(cwd, '.shift/settings.toml'), settings)
@@ -207,7 +206,7 @@ test('the size report distinguishes startup, overflow and full navigation and op
   for (let i = 0; i < 12; i++) await writeFixture(join(cwd, 'docs', 'guide-' + i + '.md'), '## Start\nUse this document.\n## Details')
   await page.goto(url)
   const response = page.waitForResponse(r => r.url().endsWith('/sizes?id=main'))
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('[data-report=sizes]').click()
   const { documents } = await (await response).json()
   assert.equal(documents.rows.length, 14)
   assert.equal(documents.estimated, false)
@@ -237,11 +236,11 @@ test('the size report distinguishes startup, overflow and full navigation and op
 })
 
 test('a worker sees instructions but not a private owner file in the size tree', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'home' })
   await writeFixture(join(cwd, 'USER.md'), '- Hidden project rule\n  Permanent')
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways=["USER.md"]\n')
   await page.goto(url)
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('[data-report=sizes]').click()
   const view = page.locator('#content')
   const response = page.waitForResponse('**/sizes?id=worker')
   await view.getByText('Worker', { exact: true }).click()
@@ -251,7 +250,7 @@ test('a worker sees instructions but not a private owner file in the size tree',
 })
 
 test('context size separates worker, previews and on-demand files and opens files beside the tree', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'home' })
   await mkdir(join(cwd, 'docs'))
   await writeFixture(join(cwd, 'docs/guide.md'), '## Example\n\nOnly visible on opening')
   await writeFixture(join(cwd, '.shift/letter'), 'Private draft text')
@@ -265,7 +264,7 @@ test('context size separates worker, previews and on-demand files and opens file
   await page.goto(url)
   const view = page.locator('#content')
   const result = page.waitForResponse(r => r.url().endsWith('/sizes?id=main'))
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('[data-report=sizes]').click()
   const tree = await (await result).json()
   assert.equal(tree.method, 'o200k_base')
   assert.equal(
@@ -309,7 +308,7 @@ test('context size separates worker, previews and on-demand files and opens file
 })
 
 test('the size map opens the right whole document across identical filenames', async () => {
-  const { cwd, page, url } = await workspace()
+  const { cwd, page, url } = await workspace({ section: 'home' })
   const source = folder => `# Run
 
 ## Alpha
@@ -337,7 +336,7 @@ Stop.
   const shared = 'schema_version = 4\n[docs]\nsources=["docs"]\n'
   await writeFixture(settings, shared)
   await page.goto(url)
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('[data-report=sizes]').click()
   const view = page.locator('#content')
   const button = name => view.getByRole('button', { name, exact: true })
   const preview = () => button('Открыть map').click()
@@ -403,7 +402,7 @@ Stop.
 })
 
 test('saving an addressed excerpt keeps a passage ending on the blank line before the next section', async () => {
-  const { cwd, page, url } = await workspace()
+  const { cwd, page, url } = await workspace({ section: 'map' })
   const file = 'guide.md'
   await writeFixture(join(cwd, file), '## A\n\nIntro\n\nA sufficiently long unique passage.\n\n## B\n\nSibling.')
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
@@ -411,7 +410,6 @@ test('saving an addressed excerpt keeps a passage ending on the blank line befor
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-write', revision, section: 'Passage', lines: '5-6', text: 'Read this part' })
   await page.goto(url)
-  await page.locator('[data-page=map]').click()
   const view = page.locator('#content')
   await view.getByRole('button', { name: 'A', exact: true }).click()
   const note = view.locator('[data-shadow-hints]').getByText('Read this part')
@@ -425,25 +423,25 @@ test('saving an addressed excerpt keeps a passage ending on the blank line befor
 })
 
 test('both size previews open the live annotation by ID without parsing its title', async () => {
-  const { cwd, url, page } = await workspace()
+  const { cwd, url, page } = await workspace({ section: 'home' })
   const request = { settings: 'schema_version = 4', id: 'new', replacement: 'A → B\n\nOpen the right record.', places: [], detach: [] }
   const call = fields => archiveCall(join(cwd, '.shift/history.db'), fields)
   const { revision } = await call({ ...request, action: 'annotation-preview' })
   await call({ ...request, action: 'annotation-save', revision })
   await page.goto(url)
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('[data-report=sizes]').click()
   const content = page.locator('#content')
   for (const role of ['main', 'worker']) {
     if (role === 'worker') await content.getByText('Worker', { exact: true }).click()
     await content.getByRole('button', { name: 'Открыть map', exact: true }).click()
     await content.getByRole('button', { name: '#1', exact: true }).click()
     await content.getByText('Open the right record.', { exact: true }).waitFor()
-    await page.locator('[data-page=sizes]').click()
+    await page.locator('[data-report=sizes]').click()
   }
 })
 
 test('letter estimates open the last completion and handle archived letters expiring while the report is visible', async () => {
-  const { page, url, cwd } = await workspace()
+  const { page, url, cwd } = await workspace({ section: 'home' })
   const db = join(cwd, '.shift/history.db')
   const add = key =>
     archiveCall(db, { action: 'begin', key, about: `---\ndescription: ${key}\nafter: wait\n---`, files: { board: 'BOARD', letter: key } })
@@ -452,7 +450,7 @@ test('letter estimates open the last completion and handle archived letters expi
   for (const id of [prior, latest])
     await archiveCall(db, { action: 'finish', id, state: 'complete', about: '---\ndescription: Completed\nafter: wait\n---', limit: 10 })
   await page.goto(url)
-  await page.locator('[data-page=sizes]').click()
+  await page.locator('[data-report=sizes]').click()
   await page.locator('[data-size=estimate] [aria-label]').click()
   await page.locator('#content').getByText('Last completed', { exact: true }).waitFor()
   await page.locator('.back').click()
