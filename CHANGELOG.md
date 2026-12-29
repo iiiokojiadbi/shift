@@ -2,6 +2,24 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.96.0
+
+### Upgrade note
+
+- To use the new workspace, [update the CLI](docs/install.md#workspace-cli) and reload any open workspace tabs. Projects on 0.95.x need no conversion. For 0.94.0 or earlier, [prepare a separate project](docs/upgrade.md#upgrading-an-existing-project) before switching.
+
+### Added
+
+- The [Home canvas](docs/workspace.md#open-a-project) brings cases, documents, shifts, annotations, ideas and decisions together. Search across the lists, select a heading to browse a section, or open a row to read it beside the list. The arrow beside each heading opens the full view.
+- Drag from a row or the background to move the canvas freely. On larger screens, use the toolbar to zoom or return to the starting position.
+- Open the [case board](docs/cases.md#board-and-list-views) right on Home. Edit a case alongside its properties or switch between the text and properties on a phone.
+
+### Changed
+
+- Select the project name in the header to switch projects. Outside a project, `sft web` opens the last project used in that browser or the first registered project.
+- Open [Context size](docs/workspace-context.md#context-size) and the [Activity log](docs/workspace-context.md#session-context-and-activity) from the header. Search the log and filter by session, then return to your selection on Home.
+- Long lists render the rows near the screen. Use the canvas search to find entries beyond the rows available to the browser's Find command.
+
 ## 0.95.3
 
 ### Upgrade note
