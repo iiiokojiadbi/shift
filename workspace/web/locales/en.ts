@@ -1,6 +1,10 @@
 export default {
   home: 'Home',
   homeOverview: 'Overview',
+  reports: 'Project reports',
+  backToCanvas: 'Back to canvas',
+  caseProperties: 'Properties',
+  caseContent: 'Content',
   homeFull: 'Open full view',
   homeList: 'Show list',
   homeLetter: 'Letter',

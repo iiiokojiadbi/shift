@@ -7,7 +7,7 @@ import './tokens.css'
 import './layout.css'
 import { defaults, languages } from '../options'
 import { renderBackup } from './backup'
-import { renderBoard } from './board'
+import { boardRows, renderBoard } from './board'
 import { renderCodeMap } from './components/code'
 import { mountConnection } from './components/controls'
 import { renderInstructions } from './components/instructions'
@@ -171,6 +171,43 @@ async function openSettings() {
 }
 const settingsButton = tool('', openSettings, 'settings')
 settingsButton.id = 'project-settings'
+const reports = ['sizes', 'journal']
+const reportTools = el('nav')
+reportTools.id = 'report-tools'
+localize(reportTools, () => reportTools.setAttribute('aria-label', t('reports')))
+// These controls survive navigation. A superseded request must never disable
+// a shortcut on the new page. The view lifecycle accepts only the last choice.
+function reportLink(key, label, symbol) {
+  const link = el('button')
+  link.onclick = () => run(() => show(key))
+  link.append(
+    icon(symbol),
+    el('span', () => t(label)),
+  )
+  localize(link, () => {
+    link.title = t(label)
+    link.setAttribute('aria-label', link.title)
+  })
+  return link
+}
+for (const key of reports) {
+  const link = reportLink(key, key, key)
+  link.dataset.report = key
+  reportTools.append(link)
+}
+const returnHome = reportLink('home', 'backToCanvas', 'left')
+returnHome.id = 'back-to-canvas'
+$('collapse').after(returnHome)
+$('theme').before(reportTools)
+// Reports opened from Home share a compact header, including their drill-down views.
+function reportHeader(key, fromHome = document.body.matches('.on-home, .on-report')) {
+  const active = reports.includes(key) && fromHome
+  document.body.classList.toggle('on-report', active)
+  for (const link of reportTools.children) {
+    if (active && link.dataset.report === key) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
+  }
+}
 const catalog = button(() => t('projects'), overview, 'projects')
 function titleBar() {
   const title = known.find(p => p.id === selected)?.name || t('projects')
@@ -182,6 +219,7 @@ function frame(settings) {
   currentSettings = settings
   setMissingView(false)
   appearance()
+  translateLabels($('project-name').parentElement)
   titleBar()
   document.body.classList.toggle('catalog', !selected)
   history.replaceState(null, '', selected ? `/?project=${selected}` : '/')
@@ -378,10 +416,11 @@ const views = viewLifecycle({
   dragging: () => !!document.querySelector('.drop'),
   fetchView: (section, options) => request(endpoint(section), undefined, options),
   publish(view, { data, etag }) {
-    if (view.board) {
-      view.board.update(data)
+    if (view.board || view.home) {
+      const model = view.board ?? view.home
+      model.update(data)
       view.etag = etag
-      index(page, data)
+      index(view.home ? 'cases' : page, model.data())
     } else if (view.signature === JSON.stringify(visibleRecords(page, data))) {
       view.etag = etag
     } else {
@@ -434,6 +473,7 @@ function setDialog(draft, links, candidates) {
     row = draft.row
   disposeEditor = mountEditor(overlay, {
     draft,
+    back: views.active?.home ? (homePositions.get(project).section === 'cases' ? 'cases' : 'back') : undefined,
     preferences,
     close,
     links,
@@ -448,8 +488,9 @@ function setDialog(draft, links, candidates) {
       })
       if (selected !== project || currentDraft !== draft) return
       setDialog(null)
-      if (views.active?.board) await refreshVisible(true)
-      if (!['cases', 'list'].includes(page)) {
+      const view = views.active
+      if (view?.board || view?.home) await refreshVisible(true)
+      if (view === views.active && selected === project && view?.section !== boardPath) {
         // The dialog has already closed. A later save can finish before this read.
         const pending = api(`${path}?view=board`)
         latestCaseRead = pending
@@ -470,6 +511,7 @@ async function overview(projects) {
   setDialog(null)
   resetView()
   selected = undefined
+  reportHeader()
   sizeReports.clear()
   docs = []
   always = []
@@ -487,7 +529,7 @@ async function overview(projects) {
   if (!known.length) content.append(el('p', () => t('noProjects'), 'empty'))
 }
 const homePositions = new Map()
-let refreshHomeCases, latestCaseRead
+let latestCaseRead
 let sizeRole = 'main'
 const sizeReports = new Map()
 function sectionPath(key) {
@@ -499,7 +541,7 @@ function sectionPath(key) {
 }
 function remember(key) {
   page = key
-  opened.set(selected, key)
+  opened.set(selected, document.body.classList.contains('on-report') ? 'home/' + key : key)
   sessionStorage.setItem('open-projects', JSON.stringify([...opened]))
 }
 async function activate(id) {
@@ -507,7 +549,9 @@ async function activate(id) {
     dismissMenu()
     return
   }
-  const saved = opened.get(id)
+  const entry = opened.get(id)
+  const report = reports.find(key => entry === 'home/' + key)
+  const saved = report ?? entry
   const key =
     saved &&
     (recordTabs.has(saved) ||
@@ -547,6 +591,7 @@ async function activate(id) {
   sizeRole = 'main'
   sizeReports.clear()
   filters = {}
+  reportHeader(key, !!report)
   remember(key)
   readIndex(map)
   caseCount = active?.length ?? 0
@@ -571,7 +616,6 @@ function index(key, data) {
   if (key === 'map' || key === 'home') readIndex(data)
   else if (['cases', 'list'].includes(key)) {
     latestCaseRead = undefined
-    refreshHomeCases?.(data)
     if (caseCount !== data.length) {
       caseCount = data.length
       translateLabels(nav)
@@ -611,6 +655,8 @@ async function show(key) {
   const result = await loadView(() => viewRequest(endpoint(section), key))
   if (!result) return
   const { data, etag } = result
+  const resume = key === 'home' && document.body.classList.contains('on-report')
+  reportHeader(key)
   remember(key)
   markPage()
   index(key, data)
@@ -623,7 +669,7 @@ async function show(key) {
     return
   }
   resetView()
-  render(key, section, data, etag)
+  render(key, section, data, etag, undefined, resume)
   return true
 }
 function visibleRecords(key, data) {
@@ -631,7 +677,31 @@ function visibleRecords(key, data) {
   if (key === 'contexts') return data.filter(item => item.kind !== 'read')
   return data
 }
-function render(key, section, data, etag, activeCases) {
+function boardOptions() {
+  return {
+    get filters() {
+      return filters
+    },
+    remember: next => {
+      filters = next
+    },
+    preferences,
+    open: edit,
+    move: async (row, status) => {
+      const project = selected
+      const saved = await api(endpoint('cases'), { action: 'update', input: { id: row.id, revision: row.revision, status } })
+      if (project !== selected) return
+      const view = views.active
+      if (view?.section !== boardPath) return
+      const model = view.board ?? view.home
+      model.moved(saved)
+      // The server counts archived children too. Refresh the aggregate after a move.
+      if (row.parent) await refreshVisible(true)
+    },
+  }
+}
+
+function render(key, section, data, etag, activeCases, resume = false) {
   if (key === 'home') {
     const collapsed = document.body.classList.contains('collapsed')
     document.body.classList.remove('collapsed')
@@ -648,14 +718,35 @@ function render(key, section, data, etag, activeCases) {
     title.replaceChildren(picker)
     if (!homePositions.has(selected)) homePositions.set(selected, { query: '', scroll: 0 })
     const root = endpoint('')
+    const rows = boardRows(activeCases ?? [])
+    const [ready, setReady] = createSignal(activeCases ? 'ready' : 'loading')
+    const view = {
+      section: boardPath,
+      home: {
+        ...rows,
+        update(data) {
+          rows.update(data)
+          setReady('ready')
+        },
+      },
+    }
+    watch(view)
+    async function loadCases() {
+      setReady('loading')
+      try {
+        await refreshVisible(true)
+      } catch {
+        if (views.active === view) setReady('failed')
+      }
+    }
+    if (!activeCases) void loadCases()
     const home = renderHome(content, {
       root,
-      activeCases,
+      resume,
+      board: boardOptions(),
+      cases: () => (ready() === 'ready' ? rows.data() : ready() === 'failed' ? null : undefined),
+      loadCases,
       cancel: views.cancel,
-      listen: update => {
-        latestCaseRead = undefined
-        refreshHomeCases = update
-      },
       edit,
       follow: followReference,
       document: open.document,
@@ -669,8 +760,8 @@ function render(key, section, data, etag, activeCases) {
       show,
       dismissMenu,
     })
+    latestCaseRead = undefined
     dispose = () => {
-      refreshHomeCases = undefined
       home()
       title.textContent = project
       document.body.classList.remove('on-home')
@@ -683,26 +774,14 @@ function render(key, section, data, etag, activeCases) {
   if (section === 'contexts') {
     data = visibleRecords(key, data)
     watch({ section, etag, signature: JSON.stringify(data) })
+    if (key === 'journal' && document.body.classList.contains('on-report')) {
+      const heading = el('h2', () => t('journal'), 'heading')
+      heading.append(el('span', String(data.length), 'count'))
+      content.append(heading)
+    }
   }
   if (boards.includes(key)) {
-    const board = renderBoard(content, {
-      page: key,
-      data,
-      filters,
-      remember: next => {
-        filters = next
-      },
-      preferences,
-      open: edit,
-      move: async (row, status) => {
-        const id = selected
-        const saved = await api(`project/${id}/cases`, { action: 'update', input: { id: row.id, revision: row.revision, status } })
-        if (selected !== id || views.active?.board !== board) return
-        board.moved(saved)
-        // The server counts archived children too. Refresh the aggregate after a move.
-        if (row.parent) await refreshVisible(true)
-      },
-    })
+    const board = renderBoard(content, { ...boardOptions(), page: key, data })
     watch({ section, etag, board })
     dispose = board.dispose
   } else if (key === 'backup') {
@@ -805,6 +884,7 @@ async function detail(key, path, render, label) {
   })
   if (data === undefined) return
   dismissMenu()
+  reportHeader(key)
   resetView()
   page = key
   markPage()

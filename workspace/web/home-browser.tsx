@@ -1,14 +1,27 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { Board } from './board'
 import { article } from './components/reader'
 import { Bulb, Change, Checklist, Folder, Pencil, Seal } from './home-art'
-import { type Home, type Item, labels, matches, openItem, type Preview, readItem, type Section, sections } from './home-sections'
+import {
+  caseItem,
+  type Home,
+  type Item,
+  labels,
+  matches,
+  openItem,
+  type Preview,
+  type ReadableSection,
+  readItem,
+  type Section,
+  sections,
+} from './home-sections'
 import { locale, t } from './i18n'
 import { icon, run } from './ui'
 import styles from './home.module.css'
 
 export const drawings = { files: Folder, shifts: Change, notes: Pencil, cases: Checklist, ideas: Bulb, decisions: Seal }
 
-function ReadItem(props: { home: Home; section: Section; item: Item; list: () => void }) {
+function ReadItem(props: { home: Home; section: ReadableSection; item: Item; list: () => void }) {
   const { item, section, home } = props
   const [result, setResult] = createSignal<Preview | null>()
   function load() {
@@ -28,7 +41,7 @@ function ReadItem(props: { home: Home; section: Section; item: Item; list: () =>
           {icon('openFile')}
         </button>
       </div>
-      {(section === 'cases' || section === 'ideas') && <h2>{item.title}</h2>}
+      {section === 'ideas' && <h2>{item.title}</h2>}
       <Show when={result() === undefined}>
         <p>{t('loadingLinks')}</p>
       </Show>
@@ -54,7 +67,39 @@ function ReadItem(props: { home: Home; section: Section; item: Item; list: () =>
   )
 }
 
-function Panel(props: { home: Home; section: Section; initial?: string; query: string; rows?: Item[] | null; retry: () => void }) {
+function CaseBoard(props: { home: Home; query: string }) {
+  const { home } = props
+  const [filters, setFilters] = createSignal(home.board.filters)
+  const items = createMemo(() => {
+    const rows = home.cases() ?? []
+    return props.query ? rows.filter(row => matches(caseItem(row, home.board.preferences), props.query)) : rows
+  })
+  return (
+    <div class={styles.kanban}>
+      <Show when={home.cases() == null}>
+        <div class={styles.blank}>
+          <p>{t(home.cases() === null ? 'homeUnavailable' : 'loadingLinks')}</p>
+          {home.cases() === null && <button onClick={home.loadCases}>{t('homeRetry')}</button>}
+        </div>
+      </Show>
+      <Show when={home.cases() != null}>
+        <Board
+          {...home.board}
+          page="cases"
+          data={items()}
+          filters={filters()}
+          remember={next => {
+            home.cancel()
+            home.board.remember(next)
+            setFilters(next)
+          }}
+        />
+      </Show>
+    </div>
+  )
+}
+
+function Panel(props: { home: Home; section: ReadableSection; initial?: string; query: string; rows?: Item[] | null; retry: () => void }) {
   const { home, section } = props
   const [key, setKey] = createSignal(props.initial)
   const [list, showList] = createSignal(false)
@@ -82,6 +127,7 @@ function Panel(props: { home: Home; section: Section; initial?: string; query: s
                 onClick={() => {
                   home.cancel()
                   setKey(row.key)
+                  home.position.item = row.key
                   showList(false)
                 }}
                 ref={button => {
@@ -121,8 +167,8 @@ type Sources = Record<Section, { read: () => Item[] | null | undefined; retry: (
 // The track owns horizontal movement. A panel only reads the current item,
 // even when a tab click travels past several other panels.
 export function browser(home: Home, query: () => string, sources: Sources) {
-  const [active, setActive] = createSignal<Section>()
-  const [initial, setInitial] = createSignal<string>()
+  const [active, setActive] = createSignal<Section | undefined>(home.resume ? home.position.section : undefined)
+  const [initial, setInitial] = createSignal<string | undefined>(home.resume ? home.position.item : undefined)
   let track!: HTMLDivElement
   let tabs!: HTMLDivElement
   let returnTo: HTMLElement | undefined
@@ -134,10 +180,17 @@ export function browser(home: Home, query: () => string, sources: Sources) {
     if (focus) tab.focus({ preventScroll: true })
     tabs.scrollLeft = tab.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2
   }
+  function changeSection(page?: Section, key?: string) {
+    home.position.section = page
+    home.position.item = key
+    setInitial(key)
+    setActive(page)
+  }
+  if (!home.resume) changeSection()
   function back() {
     home.cancel()
     clearTimeout(timer)
-    setActive(undefined)
+    changeSection()
     requestAnimationFrame(() => returnTo?.focus({ preventScroll: true }))
   }
   function select(page: Section, key?: string) {
@@ -146,8 +199,7 @@ export function browser(home: Home, query: () => string, sources: Sources) {
     const first = overview()
     if (first) returnTo = document.activeElement as HTMLElement
     clearTimeout(timer)
-    setInitial(key)
-    setActive(page)
+    changeSection(page, key)
     track.scrollTo({ left: track.clientWidth * sections.indexOf(page), behavior: first || reduced.matches ? 'instant' : 'smooth' })
     requestAnimationFrame(() => {
       if (active() === page) focusTab(page)
@@ -159,8 +211,7 @@ export function browser(home: Home, query: () => string, sources: Sources) {
       const page = sections[Math.round(track.scrollLeft / track.clientWidth)]
       if (page && active() && active() !== page) {
         home.cancel()
-        setInitial(undefined)
-        setActive(page)
+        changeSection(page)
         focusTab(page, tabs.contains(document.activeElement))
       }
     }, 110)
@@ -185,6 +236,11 @@ export function browser(home: Home, query: () => string, sources: Sources) {
     function resize() {
       const page = active()
       if (page) track.scrollLeft = track.clientWidth * sections.indexOf(page)
+    }
+    const page = active()
+    if (page) {
+      resize()
+      focusTab(page)
     }
     window.addEventListener('resize', resize)
     return () => {
@@ -246,14 +302,18 @@ export function browser(home: Home, query: () => string, sources: Sources) {
             data-section={section}
           >
             <Show when={active() === section}>
-              <Panel
-                home={home}
-                section={section}
-                initial={initial()}
-                query={query()}
-                rows={sources[section].read()}
-                retry={sources[section].retry}
-              />
+              {section === 'cases' ? (
+                <CaseBoard home={home} query={query()} />
+              ) : (
+                <Panel
+                  home={home}
+                  section={section}
+                  initial={initial()}
+                  query={query()}
+                  rows={sources[section].read()}
+                  retry={sources[section].retry}
+                />
+              )}
             </Show>
           </section>
         ))}

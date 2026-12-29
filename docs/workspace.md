@@ -16,7 +16,9 @@ Install the shared npm package globally to expose `sft`. Run `sft web` from a pr
 
 The first visit to a project opens the **Home** canvas. Documents, shifts and annotations start in view on a wide screen. Scroll sideways or use the arrows to bring cases, ideas and decisions into view. Each arrow stops when the outermost list on its side is fully visible. Vertical scrolling moves the lists together. Search the canvas by path, number, title or description.
 
-Select a heading to read the first matching item or select a row to start there. The list moves to the right of the reader. On a phone, use **Show list** to switch items. Scroll horizontally between sections or use the left and right arrow keys on the tabs. Select the active tab again, choose **Overview** or press Escape to return to the canvas.
+Select **Cases** to open the [board](cases.md#board-and-list-views). Select a case in the overview or on the board to open its editor. Search filters both views. The other headings open the first matching item with its list on the right. Select a row to start there. On a phone, use **Show list** to switch items. Scroll horizontally between sections or use the left and right arrow keys on the tabs. Select the active tab again, choose **Overview** or press Escape to return to the canvas.
+
+The two buttons next to project settings open [Context size](workspace-context.md#context-size) and the [Activity log](workspace-context.md#session-context-and-activity) on a separate screen. Switch reports in the header. Choose **Back to canvas** to return to the current section and search.
 
 **Shifts** lists saved descriptions with local times, newest first. The reader shows the archived letter. Open [the full shift](workspace-context.md#read-saved-shifts) to check what the client prepared and whether it confirmed delivery. Use **Open full view** for existing tools such as editing and source checks.
 

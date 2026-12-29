@@ -1,7 +1,7 @@
 import { render } from '@solidjs/web'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { browser, drawings } from './home-browser'
-import { cards, type Home, type Item, labels, loadSection, matches, type Section, sections } from './home-sections'
+import { caseItem, type Home, type Item, labels, loadSection, matches, type Section, sections } from './home-sections'
 import { locale, t } from './i18n'
 import { api, icon, run } from './ui'
 import styles from './home.module.css'
@@ -9,20 +9,19 @@ import styles from './home.module.css'
 type Choose = (section: Section, key?: string) => void
 
 function source(home: Home, section: Section) {
+  if (section === 'cases') {
+    const read = createMemo(() => {
+      const rows = home.cases()
+      return rows ? rows.toReversed().map(row => caseItem(row, home.board.preferences)) : rows
+    })
+    return { read, retry: home.loadCases }
+  }
   const [rows, setRows] = createSignal<Item[] | null>()
-  let requested = 0
-  async function load() {
-    const version = ++requested
+  const load = async () => {
     setRows(undefined)
-    const result = await loadSection(home, section).catch(() => null)
-    if (version === requested) setRows(result)
+    setRows(await loadSection(home, section).catch(() => null))
   }
   void load()
-  if (section === 'cases')
-    home.listen(updated => {
-      requested++
-      setRows(cards(updated))
-    })
   function retry() {
     if (section === 'files' || section === 'notes') return run(() => home.show('home'))
     if (section === 'shifts') home.history = api(home.root + 'history')
@@ -36,9 +35,9 @@ function Column(props: { section: Section; home: Home; source: ReturnType<typeof
   const Drawing = drawings[section]
   const title = () => t(labels[section])
   const filtered = createMemo(() => source.read()?.filter(item => matches(item, props.query)) ?? [])
-  const page = { files: 'map', shifts: 'history', cases: 'cases', ideas: 'ideas', decisions: 'decisions', notes: null } as const
+  const page = { files: 'map', shifts: 'history', cases: null, ideas: 'ideas', decisions: 'decisions', notes: null } as const
   const target = page[section]
-  const action = () => t(section === 'files' ? 'projectMap' : section === 'cases' ? 'cases' : labels[section])
+  const action = () => t(section === 'files' ? 'projectMap' : labels[section])
   const empty = () =>
     t(
       props.query
@@ -72,7 +71,10 @@ function Column(props: { section: Section; home: Home; source: ReturnType<typeof
       </Show>
       <For each={filtered()}>
         {row => (
-          <button class={section === 'shifts' ? styles.message : styles.row} onClick={() => props.select(section, row.key)}>
+          <button
+            class={section === 'shifts' ? styles.message : styles.row}
+            onClick={() => (section === 'cases' ? run(() => home.edit(row.key)) : props.select(section, row.key))}
+          >
             {section === 'shifts' ? (
               <span class={styles.messageBody}>
                 <span>

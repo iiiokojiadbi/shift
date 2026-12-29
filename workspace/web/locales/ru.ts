@@ -1,6 +1,10 @@
 export default {
   home: 'Главная',
   homeOverview: 'Обзор',
+  reports: 'Отчеты проекта',
+  backToCanvas: 'К полотну',
+  caseProperties: 'Свойства',
+  caseContent: 'Текст',
   homeFull: 'Открыть полностью',
   homeList: 'К списку',
   homeLetter: 'Письмо',

@@ -2,7 +2,7 @@ import { render } from '@solidjs/web'
 import { createSignal, flush, onSettled, Show } from 'solid-js'
 import { CaseList } from './case-list-editor'
 import { type CommentRequest, Comments } from './comments'
-import { Action, Confirmation, Modal, TextField } from './components/controls'
+import { Action, Confirmation, Modal, Segments, TextField } from './components/controls'
 import { type Case, changedFields, type Draft, type FieldName, type Values } from './draft'
 import { type configure, t } from './i18n'
 import { MarkupField } from './markup'
@@ -23,6 +23,7 @@ interface Patch extends Partial<Values> {
 
 export interface EditorProps {
   draft: Draft
+  back?: 'cases' | 'back'
   preferences: ReturnType<typeof configure>
   close: () => void
   links?: Pick<Case, 'kind' | 'id' | 'title' | 'status' | 'archived'>[]
@@ -37,6 +38,7 @@ function Editor(props: EditorProps) {
   const { draft } = props
   const { row } = draft
   const [values, setValues] = createSignal(draft.values)
+  const [panel, setPanel] = createSignal('content')
   const [confirmClose, setConfirmClose] = createSignal(false)
   const original = row?.sources ?? (row?.source ? [row.source] : [])
   const [sources, setSources] = createSignal(original)
@@ -200,10 +202,11 @@ function Editor(props: EditorProps) {
           </span>
         }
         close={close}
-        class={styles.dialog || ''}
+        class={props.back ? styles.dialog + ' ' + styles.sheet : styles.dialog || ''}
         initialFocus={row ? 'content' : 'textarea[name=title]'}
         actions={
           <>
+            {props.back && <Action class={styles.back} symbol="left" label={t(props.back)} action={close} disabled={busy()} />}
             {row ? (
               <Action
                 class={styles.secondary}
@@ -213,19 +216,30 @@ function Editor(props: EditorProps) {
                 action={() => persist({ archived: !row.archived })}
               />
             ) : (
-              <Action label={t('cancel')} action={close} disabled={busy()} />
+              !props.back && <Action label={t('cancel')} action={close} disabled={busy()} />
             )}
             <Action primary symbol="check" label={t(row ? 'save' : 'create')} action={save} disabled={busy()} />
-            <Action compact symbol="close" label={t('close')} action={close} disabled={busy()} />
+            {!props.back && <Action compact symbol="close" label={t('close')} action={close} disabled={busy()} />}
           </>
         }
       >
+        {props.back && (
+          <div class={styles.panelSwitch}>
+            <Segments
+              label={t('tasks')}
+              options={{ content: t('caseContent'), properties: t('caseProperties') }}
+              value={panel()}
+              change={setPanel}
+            />
+          </div>
+        )}
         <div
           ref={element => {
             container = element
           }}
           inert={busy()}
           class={styles.columns}
+          data-panel={props.back ? panel() : undefined}
         >
           <fieldset class={styles.fields} disabled={busy()}>
             {section('description', t('description'))}
@@ -240,7 +254,7 @@ function Editor(props: EditorProps) {
               </Show>
             )}
           </fieldset>
-          <fieldset class={styles.fields} disabled={busy()}>
+          <fieldset class={styles.fields} disabled={busy()} aria-label={t('caseProperties')}>
             <Properties
               {...props}
               sources={original}

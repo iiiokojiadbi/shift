@@ -5,7 +5,7 @@ import { Action, Choice, Segments } from './components/controls'
 import { type configure, date, locale, t } from './i18n'
 import { icon, run } from './ui.js'
 
-interface Card {
+export interface Card {
   id: string
   revision: number
   title: string
@@ -19,7 +19,7 @@ interface Card {
   parent?: string
 }
 type Filters = Partial<Record<'status' | 'criteria' | 'order' | 'state', string>>
-interface BoardProps {
+export interface BoardProps {
   page: 'cases' | 'list' | 'archive'
   data: Card[]
   preferences: ReturnType<typeof configure>
@@ -49,7 +49,7 @@ function outline(rows: Card[], group: boolean) {
   return { roots, children }
 }
 
-function Board(props: BoardProps) {
+export function Board(props: BoardProps) {
   const board = () => props.page === 'cases'
   const filters = () => props.filters
   const names = createMemo(() => props.preferences.names)
@@ -225,8 +225,42 @@ function Board(props: BoardProps) {
     </>
   )
 }
+// The board and the canvas index must keep the same card after a move or a late poll.
+export function boardRows(initial: Card[]) {
+  const [data, setData] = createSignal(initial)
+  return {
+    data,
+    replace: setData,
+    moved(saved: Pick<Card, 'id' | 'revision' | 'status' | 'updatedAt'>) {
+      setData(rows =>
+        rows.map(row =>
+          row.id === saved.id && row.revision < saved.revision
+            ? { ...row, status: saved.status, revision: saved.revision, updatedAt: saved.updatedAt }
+            : row,
+        ),
+      )
+    },
+    update(next: Card[]) {
+      // Keep identity for Solid's For. A poll started before a move may contain an older
+      // revision of that card and still carry newer data for other cards.
+      setData(rows => {
+        const previous = new Map(rows.map(row => [row.id, row]))
+        const merged = next.map(row => {
+          const known = previous.get(row.id)
+          if (!known || row.revision > known.revision) return row
+          // Child edits change the totals without changing the epic revision.
+          if (known.revision === row.revision && (known.cases?.done !== row.cases?.done || known.cases?.total !== row.cases?.total))
+            return row
+          return known
+        })
+        return rows.length === merged.length && rows.every((row, i) => row === merged[i]) ? rows : merged
+      })
+    },
+  }
+}
+
 export function renderBoard(content: HTMLElement, props: BoardProps) {
-  const [data, setData] = createSignal(props.data)
+  const model = boardRows(props.data)
   const [page, setPage] = createSignal(props.page)
   const [preferences, setPreferences] = createSignal(props.preferences)
   const [filters, setFilters] = createSignal(props.filters)
@@ -235,7 +269,7 @@ export function renderBoard(content: HTMLElement, props: BoardProps) {
       <Board
         {...props}
         page={page()}
-        data={data()}
+        data={model.data()}
         preferences={preferences()}
         filters={filters()}
         remember={next => {
@@ -252,34 +286,11 @@ export function renderBoard(content: HTMLElement, props: BoardProps) {
     switchProject(key: BoardProps['page'], next: Card[], settings: BoardProps['preferences']) {
       // Case IDs and revision numbers are local to a project.
       setPage(key)
-      setData(next)
+      model.replace(next)
       setPreferences(settings)
       setFilters({})
       for (const list of content.querySelectorAll('.cards')) list.scrollTop = 0
     },
-    moved(saved: Pick<Card, 'id' | 'revision' | 'status' | 'updatedAt'>) {
-      setData(rows =>
-        rows.map(row =>
-          row.id === saved.id && row.revision < saved.revision
-            ? { ...row, status: saved.status, revision: saved.revision, updatedAt: saved.updatedAt }
-            : row,
-        ),
-      )
-    },
-    update(next: Card[]) {
-      // Keep identity for Solid's For. A poll started before a move may contain an older
-      // revision of that card and still carry newer data for other cards.
-      setData(rows => {
-        const previous = new Map(rows.map(row => [row.id, row]))
-        return next.map(row => {
-          const known = previous.get(row.id)
-          if (!known || row.revision > known.revision) return row
-          // Child edits change the totals without changing the epic revision.
-          if (known.revision === row.revision && (known.cases?.done !== row.cases?.done || known.cases?.total !== row.cases?.total))
-            return row
-          return known
-        })
-      })
-    },
+    ...model,
   }
 }

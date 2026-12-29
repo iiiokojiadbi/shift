@@ -969,6 +969,94 @@ body:has(#modal-error) #connection,
   }
 }
 
+#report-tools,
+#back-to-canvas,
+.on-report #collapse,
+.on-report #sidebar,
+.on-home #report-tools span {
+  display: none;
+}
+.on-report #shell {
+  --sidebar-width: 0px;
+}
+.on-report header {
+  padding-inline: 16px;
+}
+.on-report #back-to-canvas {
+  display: inline-flex;
+  flex: none;
+  padding-inline-start: 4px;
+  color: var(--accent);
+}
+:is(.on-home, .on-report) #report-tools {
+  display: flex;
+  margin-left: auto;
+  flex: none;
+  gap: 2px;
+}
+:is(.on-home, .on-report) #theme {
+  margin-left: 0;
+}
+#report-tools button {
+  min-height: 36px;
+  min-width: 36px;
+  justify-content: center;
+  color: var(--sub);
+  font-weight: 550;
+}
+#report-tools button[aria-current] {
+  background: var(--active);
+  color: var(--accent);
+}
+.on-home #report-tools button {
+  padding: 0;
+}
+@media (max-width: 900px) {
+  .on-report #report-tools {
+    order: 2;
+    width: 100%;
+    justify-content: center;
+  }
+  .on-report header {
+    flex-wrap: wrap;
+    padding: 4px 10px;
+    height: auto;
+    gap: 4px;
+  }
+  .on-report #theme {
+    margin-left: auto;
+  }
+  .on-report #project-name {
+    flex: 1 1 0;
+  }
+  .on-report #open-projects:not(:empty) {
+    order: 1;
+    flex-basis: 100%;
+    margin: 0;
+    max-width: 100%;
+  }
+}
+@media (max-width: 800px) {
+  :root:has(.on-report) {
+    --sticky-header: 88px;
+  }
+  :root:has(.on-report #open-projects:not(:empty)) {
+    --sticky-header: 128px;
+  }
+}
+@media (max-width: 420px) {
+  .on-home header {
+    gap: 2px;
+    padding-inline: 6px;
+  }
+  .on-report #project-name {
+    display: none;
+  }
+  #report-tools button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
 /* On the canvas the existing menu opens above the drawing at every width. */
 .on-home #shell {
   --chrome: 0 2px 5px #14292b16;
@@ -1033,6 +1121,20 @@ body:has(#modal-error) #connection,
     display: none;
   }
 }
+@media (max-width: 420px) {
+  .on-home #project-name button {
+    padding-inline: 2px;
+    gap: 2px;
+  }
+}
+@media (max-width: 360px) {
+  .on-home #project-name svg:first-child {
+    display: block;
+  }
+  .on-home #project-name :is(span, svg:last-child) {
+    display: none;
+  }
+}
 @media (min-width: 1160px) and (min-height: 661px) {
   .on-home header:has(#open-projects:empty) {
     position: absolute;
@@ -1045,7 +1147,7 @@ body:has(#modal-error) #connection,
     gap: 0;
     border: none;
   }
-  .on-home header:has(#open-projects:empty) > :is(#collapse, #project-name, #theme, #language) {
+  .on-home header:has(#open-projects:empty) > :is(#collapse, #project-name, #report-tools, #theme, #language) {
     pointer-events: auto;
     background: var(--panel);
     height: 44px;
@@ -1060,7 +1162,7 @@ body:has(#modal-error) #connection,
     padding-inline: 4px;
     margin-left: 8px;
   }
-  .on-home header:has(#open-projects:empty) #language {
+  .on-home header:has(#open-projects:empty) :is(#theme, #language) {
     margin-left: 8px;
   }
   .on-home.expanded #sidebar {

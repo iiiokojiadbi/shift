@@ -1,12 +1,13 @@
 import { shiftLabel } from '../../core/src/layout'
 import { shiftMetadata } from '../../core/src/shift/about'
 import { decisionPage } from '../decisions'
-import { statusValues } from '../options'
+import type { BoardProps, Card } from './board'
 import { t } from './i18n'
 import { api } from './ui'
 
 export const sections = ['cases', 'files', 'shifts', 'notes', 'ideas', 'decisions'] as const
 export type Section = (typeof sections)[number]
+export type ReadableSection = Exclude<Section, 'cases'>
 export const labels = {
   files: 'homeFiles',
   shifts: 'history',
@@ -26,11 +27,6 @@ interface Snapshot {
   id: string
   state: string
 }
-interface Card {
-  id: string
-  status: string
-  title: string
-}
 interface Idea {
   id: number
   text: string
@@ -39,17 +35,19 @@ interface Idea {
 export interface Home {
   root: string
   unavailable: boolean
-  position: { query: string; scroll: number; center?: Section }
+  position: { query: string; scroll: number; center?: Section; section?: Section; item?: string }
+  resume: boolean
   documents: Row[]
   notes: Row[]
-  activeCases?: Card[]
-  listen: (update: (rows: Card[]) => void) => void
+  cases: () => Card[] | null | undefined
+  loadCases: () => Promise<void>
+  board: Omit<BoardProps, 'data' | 'page'>
   cancel: () => void
   history: Promise<Snapshot[]>
   open: (path: string) => Promise<void>
   shift: (id: string) => Promise<void>
   show: (page: string) => Promise<void>
-  edit: (id: string) => Promise<void>
+  edit: (id: string | null) => Promise<void>
   follow: (href: string) => Promise<void>
   document: (path: string, section?: string, options?: { anchor?: string }) => Promise<void>
   dismissMenu: () => void
@@ -110,20 +108,18 @@ function decisions(source: string): Item[] {
   return rows
 }
 
-export function cards(rows: Card[]): Item[] {
-  const names = new Map(Object.entries(statusValues).map(([key, value]) => [String(value), key as keyof typeof statusValues]))
-  return rows.toReversed().map(row => ({
+export function caseItem(row: Card, preferences: BoardProps['preferences']): Item {
+  return {
     key: row.id,
     title: row.title,
     label: row.id,
     get description() {
-      const status = names.get(row.status)
-      return status ? t(status) : row.status
+      return preferences.names[row.status] ?? row.status
     },
-  }))
+  }
 }
 
-export async function loadSection(home: Home, section: Section): Promise<Item[]> {
+export async function loadSection(home: Home, section: ReadableSection): Promise<Item[]> {
   switch (section) {
     case 'files':
     case 'notes':
@@ -142,10 +138,6 @@ export async function loadSection(home: Home, section: Section): Promise<Item[]>
     }
     case 'decisions':
       return decisions(await api(home.root + 'decisions'))
-    case 'cases': {
-      const rows: Card[] = home.activeCases ?? (await api(home.root + 'cases?view=board'))
-      return cards(rows)
-    }
   }
 }
 
@@ -158,7 +150,7 @@ export interface Preview {
   caseIds?: string[]
   path?: string
 }
-export async function readItem(home: Home, section: Section, item: Item): Promise<Preview> {
+export async function readItem(home: Home, section: ReadableSection, item: Item): Promise<Preview> {
   const id = encodeURIComponent(item.key)
   switch (section) {
     case 'files':
@@ -168,30 +160,18 @@ export async function readItem(home: Home, section: Section, item: Item): Promis
       const saved = await api(home.root + 'history?id=' + id + '&view=letter')
       return { text: saved.letter ?? '', caseIds: saved.caseIds }
     }
-    case 'cases': {
-      const row = await api(home.root + 'cases?id=' + id)
-      const fields = ['description', 'criteria', 'decision', 'summary'] as const
-      return {
-        text: fields
-          .filter(key => row[key])
-          .map(key => '## ' + t(key) + '\n\n' + row[key])
-          .join('\n\n'),
-      }
-    }
     default:
       return { text: item.text ?? '' }
   }
 }
 
-export function openItem(home: Home, section: Section, item: Item) {
+export function openItem(home: Home, section: ReadableSection, item: Item) {
   switch (section) {
     case 'files':
     case 'notes':
       return home.open(item.key)
     case 'shifts':
       return home.shift(item.key)
-    case 'cases':
-      return home.edit(item.key)
     case 'ideas':
       return home.follow('#idea/' + item.key)
     case 'decisions':
