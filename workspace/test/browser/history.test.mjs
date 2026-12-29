@@ -270,8 +270,10 @@ test('shift details expose the observed start only and keep references in the de
     session: 'reader',
     wait: true,
   })
+  assert.equal(run('history', 's-1').id, id)
+  assert.equal(run('history', id).id, id)
   const continuation = [
-    '<shift id="' + id + '">',
+    '<shift id="s-1">',
     'Work continues.',
     '',
     '<shift-record name="board">',
@@ -282,8 +284,15 @@ test('shift details expose the observed start only and keep references in the de
     '- Earlier description',
     '</shifts>',
     '',
-    '<letter shift="' + id + '">',
+    '<letter shift="s-1">',
     '## Next',
+    '',
+    '```',
+    '<shift id="s-7">',
+    '<letter shift="s-7">',
+    '</letter>',
+    '</shift>',
+    '```',
     '',
     '[Open case](#case/' + card + ')',
     '</letter>',
@@ -304,13 +313,18 @@ test('shift details expose the observed start only and keep references in the de
   })
   await page.goto(url)
   await page.locator('[data-page=history]').click()
+  const row = page.locator('.entry.shift')
+  assert.match(await row.innerText(), /\bs-1\b/)
   const pending = page.waitForResponse(r => r.url().endsWith('/history?id=' + id))
   await page.locator('.entry.shift').click()
   const data = await (await pending).json()
+  assert.equal(data.id, id)
   assert.equal(data.start.continuation, continuation)
   assert.doesNotMatch(JSON.stringify(data), /Only in archive|Old board|Old letter|private settings/)
   const content = page.locator('#content')
   await content.getByText('Fresh board', { exact: true }).waitFor()
+  assert.doesNotMatch(await content.innerText(), /<shift id="s-1">|s-0000000000000001/)
+  assert.match(await content.innerText(), /<shift id="s-7">\n<letter shift="s-7">\n<\/letter>\n<\/shift>/)
   assert.match(await content.innerText(), /Prepared instructions[\s\S]*#1 An archived note[\s\S]*Earlier description/)
   await content.getByText('Что подготовил Shift').waitFor()
   await content.getByText('Нет подтверждения доставки письма.').waitFor()

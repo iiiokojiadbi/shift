@@ -148,7 +148,7 @@ export const commands = {
     'document docs/guide.md "Getting started"',
   ],
   contexts: ['[ID]', 'Inspect prepared blocks and successful Shift document reads', 0, 1, 'contexts --json'],
-  history: ['[SHIFT-ID]', 'Read saved shifts or one snapshot', 0, 1, 'history s-0000000000000001'],
+  history: ['[SHIFT-ID]', 'Read saved shifts or one snapshot', 0, 1, 'history s-1'],
 }
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {

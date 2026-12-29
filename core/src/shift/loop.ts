@@ -1,7 +1,6 @@
 import { type GaugeKeeper, offerHint, takeHint } from '../context/hint'
 import type { ShiftStart } from '../context/observations'
-import { NAMES } from '../layout'
-import { basename } from '../paths'
+import { NAMES, shiftLabel } from '../layout'
 import { archiveCall, deliveryStatus, isNotice, isSaved, noticeId, readSaved, retention, type SavedEntry } from '../project/archive'
 import type { Project } from '../project/load'
 import {
@@ -223,7 +222,7 @@ async function letGoShift(
   aborted: boolean,
 ): Promise<Settled | undefined> {
   const before = await harness.fill().catch(() => undefined)
-  const name = basename(shift.dir)
+  const name = shiftLabel(shift.dir)
   if (aborted) {
     const why = 'the turn was aborted'
     loop.tell(await shiftNotMade(project, shift, why, before), 'warning')
@@ -465,7 +464,7 @@ const WAIT_STEP = 250
 export async function archivedWait(project: Project, id: string, saved?: SavedEntry) {
   const entry = saved ?? (await readSaved(project, id, NAMES.letter, 'delivery'))
   const letter = entry.files[NAMES.letter]
-  if (!letter) throw new Error(`Missing letter in saved shift ${id}.`)
+  if (!letter) throw new Error(`Missing letter in saved shift ${shiftLabel(id)}.`)
   const render = readAbout(entry.about).after === 'continue' ? continuePrompt : waitContext
   return sinceLetter(render(letter, await handBack(project, id, project.actor)), entry.newer)
 }
@@ -580,8 +579,9 @@ export async function waitingNote(
     attachments: attachmentsOf(note?.held ?? []),
     delivered: async () => {
       // Only this note: one parked since is newer, and waits for the next message.
-      await confirmDelivery(loop, project, note?.dir ?? id, note ? current => sameNote(current, note) : undefined)
-      if (note?.dir || id) loop.tell(DELIVERED(note?.files.length ? note.files : [NAMES.letter], note?.dir ?? id), 'info')
+      const delivered = note?.dir ?? id
+      await confirmDelivery(loop, project, delivered, note ? current => sameNote(current, note) : undefined)
+      if (delivered) loop.tell(DELIVERED(note?.files.length ? note.files : [NAMES.letter], shiftLabel(delivered)), 'info')
     },
   }
 }

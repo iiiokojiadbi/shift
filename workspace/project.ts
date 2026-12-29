@@ -9,9 +9,9 @@ import { workerAccess } from '../core/src/documents/access'
 import { presentedMap } from '../core/src/documents/map-render'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
-import { BOARD, DECISIONS, GLOSSARY, MAP, NAMES } from '../core/src/layout'
+import { BOARD, DECISIONS, GLOSSARY, MAP, NAMES, savedShiftId } from '../core/src/layout'
 import { isInside, normalize, stripDotPrefix } from '../core/src/paths'
-import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
+import { archiveCall, readSaved, savedEntries } from '../core/src/project/archive'
 import { keepRecordsOut } from '../core/src/project/privacy'
 import { startupRole } from '../core/src/project/role'
 import { textCounts } from '../core/src/records/decision-budget'
@@ -230,13 +230,23 @@ export function instructionPreview({ settings }: Project) {
   }
 }
 
-export function discardShift(project: Project, id: string, revision: string) {
-  if (!isSaved(id) || !revision || typeof revision !== 'string') throw Error('Invalid shift ID')
+export { shiftLabel } from '../core/src/layout'
+
+function historyKey(label: string) {
+  const id = savedShiftId(label)
+  if (!id) throw Error('Invalid shift ID')
+  return id
+}
+
+export function discardShift(project: Project, label: string, revision: string) {
+  const id = historyKey(label)
+  if (!revision || typeof revision !== 'string') throw Error('Invalid shift ID')
   return archiveCall(project, { action: 'discard', id, revision })
 }
 
 // The archive is for recovery. Only the adapter can say what it prepared at startup.
-export async function shiftView(project: Project, id: string, letterOnly: boolean) {
+export async function shiftView(project: Project, label: string, letterOnly: boolean) {
+  const id = historyKey(label)
   const entry = await readSaved(project, id, NAMES.letter, 'cleanup')
   if (letterOnly) return { letter: entry.files[NAMES.letter] }
   const { initial, about, state, receipt, cleanup } = entry
@@ -263,7 +273,7 @@ export async function projectView(project: Project, section: string, key?: strin
   if (section === 'settings') return workspaceSettings(root)
   if (section === 'history')
     return key
-      ? readSaved(project, key, undefined, 'cleanup')
+      ? readSaved(project, historyKey(key), undefined, 'cleanup')
       : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }))
   if (section === 'document' && key) return readMapped(project, key, heading, role)
   if (section === 'contexts')

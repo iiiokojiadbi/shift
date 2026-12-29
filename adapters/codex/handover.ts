@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { type DeliveryPhase, expectedLetter, isSaved } from '../../core/src'
+import { type DeliveryPhase, expectedLetter, isSaved, savedShiftId, shiftLabel } from '../../core/src'
 import { contextBody, shiftContext } from './protocol'
 
 export type Handover = { root: string; dir: string; offset: number | null; phase: DeliveryPhase }
@@ -38,16 +38,17 @@ export function readyHandover(db: Database, row: Pick<Handover, 'root' | 'dir'>)
 
 const wake = expectedLetter('the shift ID below')
 export function wakeInput(dir: string, root: string) {
-  return shiftContext(`${wake}\n${dir}\n${createHash('sha256').update(root).digest('hex')}`)
+  return shiftContext(`${wake}\n${shiftLabel(dir)}\n${createHash('sha256').update(root).digest('hex')}`)
 }
 
 export function queuedShift(prompt: string) {
   const body = contextBody(prompt)
   if (body === prompt) return null
-  const [, dir] = body.split('\n')
-  // An obsolete or damaged envelope can never select a waiting letter.
-  if (!dir || !isSaved(dir)) return null
-  return { dir, matches: (root: string) => prompt === wakeInput(dir, root) }
+  const [instruction, label] = body.split('\n')
+  const dir = savedShiftId(label)
+  // Reject a malformed wake instead of treating it as an ordinary user turn.
+  if (!dir && instruction !== wake) return null
+  return { dir, matches: (root: string) => !!dir && prompt === wakeInput(dir, root) }
 }
 
 // A client may restart after replacing history but before the MCP process

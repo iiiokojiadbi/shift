@@ -1,7 +1,21 @@
 // The mod's name: the tag its texts in the model's context are wrapped in name it.
 export const MOD = 'shift'
 
+// Reserve zero for the size report's prospective shift. It cannot be opened.
+export const NEXT_SAVED = 's-0000000000000000'
 export const isSaved = (id: string) => /^s-[a-f0-9]{16}$/.test(id)
+
+// Use the exact padded key for storage, ordering and delivery receipts.
+// Never parse a counter as a number or repair a partially padded ID.
+export function shiftLabel(id: string): string {
+  return isSaved(id) ? id.replace(/^s-0+(?=[a-f0-9])/, 's-') : id
+}
+
+export function savedShiftId(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value === NEXT_SAVED) return
+  if (isSaved(value)) return value
+  if (/^s-[1-9a-f][a-f0-9]{0,14}$/.test(value)) return 's-' + value.slice(2).padStart(16, '0')
+}
 
 export const TOOL = 'shift'
 

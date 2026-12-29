@@ -145,7 +145,8 @@ async function unfinishedWait() {
       }),
     ),
   )
-  return { root, id }
+  expect(id).toBe('s-0000000000000001')
+  return { root, id: 's-1' }
 }
 
 test('an unfinished wait adds one status note to the first main prompt outside the system prefix', async () => {
@@ -643,7 +644,8 @@ test('one accepted wait parks a fresh block across the terminal flush', async ()
   expect(seen.systemPrompt.join('')).toContain('New owner rule')
   expect(seen.message?.content).toContain('You shifted and waited')
   const entry = await h.record()
-  expect(seen.message?.content).toContain(entry.id)
+  expect(entry.id).toBe('s-0000000000000001')
+  expect(seen.message?.content).toContain('<letter shift="s-1">')
   const start = JSON.parse(
     await nodeStore.archive!(h.ctx.cwd, JSON.stringify({ action: 'context-start', shift: entry.id, initial: entry.initial })),
   )
@@ -911,7 +913,7 @@ test('a parallel todo can still be waiting on an earlier call when shift reads a
   await h.end()
   expect(h.sent).toHaveLength(0)
   await h.parked()
-  expect(await h.note()).toContain('s-0000000000000001')
+  expect(await h.note()).toContain('<letter shift="s-1">')
 })
 
 test.each(['stop', 'escape'])('local input without a prompt does not invent an owner message on %s', async outcome => {
@@ -1140,9 +1142,9 @@ test('manual restore clears a rewound copy only after the transcript records its
   h.entries.splice(cut)
   await h.emit('session_tree')
   let text = ''
-  const id = (await h.record()).id
+  expect((await h.record()).id).toBe('s-0000000000000001')
   const second = host(h.ctx.cwd, 'tui', 'main', async prompt => {
-    expect(prompt).toContain(id)
+    expect(prompt).toContain('matches s-1.')
     expect(prompt).toContain('owner words')
     const message = (await second.prepare(prompt))!.message!
     text = message.content

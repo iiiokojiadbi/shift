@@ -562,7 +562,7 @@ test("wait: the letter rides along with the user's next prompt, once", async ($,
   expect(contexts[0] ?? []).toEqual([])
   expect(String(contexts[0])).not.toContain('<letter')
   expect(String(contexts[1])).toContain('fixing tests')
-  expect(String(contexts[1])).toContain(`<shift id="${ID}">`)
+  expect(String(contexts[1])).toContain('<shift id="s-1">')
   expect(String(contexts[1])).toContain('<letter shift=')
   expect(String(contexts[1])).toContain('<shift-record name="board">')
   expect(String(contexts[1]).trimEnd().endsWith('</shift>')).toBe(true)
@@ -875,7 +875,7 @@ test('the history and guide tools answer', async ($, on) => {
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   const history = await $.tool.call({ tool: 'mcp__shift__shift_history' })
-  expect(String(history.result)).toContain('s-0000000000000001')
+  expect(String(history.result)).toContain('s-1 ·')
   expect(String(history.result)).toContain('fixing tests')
 })
 
@@ -1000,13 +1000,13 @@ test('/unshift hands the last saved letter and current board to a fresh session'
   expect(archive.waiting.sess).toBe(ID)
   const run = await unshift('')
   expect(archive.waiting.sess).toBeUndefined()
-  expect(run.text).toContain('s-0000000000000001')
+  expect(run.text).toContain('s-1')
   expect(run.context?.[0]).toContain('fixing tests')
   expect(run.context?.[0]).toContain('## Goal')
   expect(run.context?.[0]).not.toContain('.shift/tasks/')
   await clock.advance(200)
   expect(submitted).toEqual([expect.stringContaining('report the missing letter')])
-  expect(submitted[0]).toContain(ID)
+  expect(submitted[0]).toContain('matches s-1.')
   expect(run.context?.[0]).toContain('Skip completed steps')
 
   // The owner's words typed with the command go after the letter, as their own.
@@ -1028,7 +1028,7 @@ test('/unshift hands the last saved letter and current board to a fresh session'
   archive.entries.push({ ...archive.entries[0]!, id: newest })
   await unshift('')
   await clock.advance(200)
-  expect(submitted.slice(before)).toEqual([expect.stringContaining(newest)])
+  expect(submitted.slice(before)).toEqual([expect.stringContaining('matches s-2.')])
 })
 
 test('a shift accepted before the restore timer suppresses the wake but keeps typed arguments', async ($, on) => {

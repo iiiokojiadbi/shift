@@ -52,6 +52,7 @@ async function setUp(after: 'wait' | 'continue' = 'wait') {
   if ('deny' in accepted) throw new Error(accepted.deny)
   await holdShift(loop, accepted.shift)
 
+  expect(accepted.result).toContain('Shift accepted (s-1)')
   expect(accepted.result).toContain(after === 'wait' ? 'complete final answer to the user now' : 'one-line final answer')
   expect(accepted.result).toContain('No progress messages, tool calls or further work this turn')
   return { project, loop, kept, rows, dir: accepted.shift.dir }
@@ -82,7 +83,7 @@ test('a delayed end from an aborted shift cannot claim the retry', async () => {
   expect(prompts).toEqual([])
   await afterTurn(project, loop, host, false, retry.shift.dir)
   expect(prompts).toHaveLength(0)
-  expect((await waitingNote(loop))?.context).toContain(`<letter shift="${retry.shift.dir}">`)
+  expect((await waitingNote(loop))?.context).toContain('<letter shift="s-2">')
 })
 
 test('an aborted turn lets nothing go; a failed let-go is told as an error; both are written down', async () => {
@@ -145,6 +146,7 @@ test('one confirmed continuation resumes without a reminder, including after dup
   let calls = 0
   const host = harness(async instructions => {
     calls++
+    expect(instructions).toContain('saved letter (s-1)')
     expect(instructions).toContain('HOLD-THIS')
     expect(instructions).not.toContain('wait for the next user message')
     return completed(instructions)
@@ -152,7 +154,7 @@ test('one confirmed continuation resumes without a reminder, including after dup
   await Promise.all([afterTurn(project, loop, host, false, dir), afterTurn(project, loop, host, false, dir)])
   expect(calls).toBe(1)
   expect(sent).toHaveLength(1)
-  expect(sent[0]?.split(`<letter shift="${dir}">`)).toHaveLength(2)
+  expect(sent[0]?.split('<letter shift="s-1">')).toHaveLength(2)
   expect(sent[0]).toContain('HOLD-THIS')
   expect(await waitingNote(loop, project)).toBeNull()
 })
@@ -209,7 +211,8 @@ test('a failed automatic submission leaves one recoverable letter and never retr
   await afterTurn(project, loop, host, false)
   expect(starts).toBe(1)
   const note = await waitingNote(loop, project)
-  expect(note?.context).toContain(`<letter shift="${dir}">`)
+  expect(note?.dir).toBe(dir)
+  expect(note?.context).toContain('<letter shift="s-1">')
   await note?.delivered()
   expect(await waitingNote(loop, project)).toBeNull()
 })

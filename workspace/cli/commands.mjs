@@ -23,6 +23,7 @@ import {
   readableMap,
   recordFile,
   saveSources,
+  shiftLabel,
   skillNotes,
   sourceInventory,
   sourcePath,
@@ -393,5 +394,6 @@ export async function execute() {
       throw Error('Use sft contexts --kind read or --kind prepared without an ID.')
     result = (await projectView(project, key)).filter(row => row.kind === values.kind)
   } else result = await projectView(project, key, rest[0], rest[1])
+  if (key === 'history' && !values.json && !rest.length) result = result.map(row => ({ ...row, id: shiftLabel(row.id) }))
   return output(result, values.json)
 }

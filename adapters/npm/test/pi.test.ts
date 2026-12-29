@@ -585,6 +585,8 @@ test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the origi
   await resumed.on('session_start')
   const delivered = await ownerPrompt(resumed)
   expect(delivered).toContain('BRANCH A ONLY')
+  expect(delivered).toContain('<letter shift="s-1">')
+  expect(delivered).not.toContain(id)
   expect(delivered).toContain(after === 'wait' ? 'You shifted and waited' : 'Resume the unfinished task')
   expect(getWait()).toBe(id)
   resumed.saved.push({ type: 'custom_message', customType: 'shift', content: 'Another message' })

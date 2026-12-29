@@ -1,8 +1,8 @@
 import { activeCases } from '../context/tasks'
 import { docsReport } from '../documents/upkeep'
-import { ABOUT_MAX, BOARD, HOLD, LETTER, LETTER_SECTIONS, NAMES } from '../layout'
+import { ABOUT_MAX, BOARD, HOLD, LETTER, LETTER_SECTIONS, NAMES, shiftLabel } from '../layout'
 import { formatK, frontmatter, openingParagraph, sections } from '../markdown'
-import { basename, resolvePath } from '../paths'
+import { resolvePath } from '../paths'
 import {
   archiveCall,
   deliveryStatus,
@@ -117,12 +117,12 @@ export async function resumeShift(
     const waiting = status.id
     const saved = status.saved ?? (await readSaved(project, waiting || newest?.id || '', NAMES.letter, 'delivery'))
     const letter = saved.files[NAMES.letter]
-    if (letter === undefined) throw new Error(`Missing letter in saved shift ${saved.id}.`)
+    if (letter === undefined) throw new Error(`Missing letter in saved shift ${shiftLabel(saved.id)}.`)
     const about = readAbout(saved.about)
     return {
       restored: saved.id,
       initial: saved.initial,
-      text: `Picking up shift ${saved.id}.`,
+      text: `Picking up shift ${shiftLabel(saved.id)}.`,
       ...(waiting ? { waiting } : receipt),
       prompt:
         (warning ? `${warning}\n\n` : '') +
@@ -150,7 +150,7 @@ export async function handBack(project: Project, dir: string, actor?: string, pr
 
 // The harness did not let the history go: about says why, the row tells the owner — even when about fails.
 export async function shiftNotMade(project: Project, shift: PendingShift, why: string, tokensBefore: number | undefined): Promise<string> {
-  const row = NOT_MADE(basename(shift.dir), why)
+  const row = NOT_MADE(shiftLabel(shift.dir), why)
 
   return recordFailure(project, shift, renderAbout({ ...shift, tokensBefore, result: OUTCOME.notShifted(why) }), row, 'failed')
 }
@@ -158,7 +158,7 @@ export async function shiftNotMade(project: Project, shift: PendingShift, why: s
 // Until the host supplies evidence, protect the snapshot without advancing the delivery baseline.
 export async function shiftUnconfirmed(project: Project, shift: PendingShift, why: string, tokensBefore: number | undefined) {
   const about = renderAbout({ ...shift, tokensBefore, result: OUTCOME.unknown(why) })
-  return recordFailure(project, shift, about, UNCONFIRMED(basename(shift.dir), why), 'unsettled')
+  return recordFailure(project, shift, about, UNCONFIRMED(shiftLabel(shift.dir), why), 'unsettled')
 }
 
 // The harness let the history go, but what follows failed: about and the row say so, the letter stays on disk.
@@ -168,7 +168,7 @@ export async function shiftUnsettled(
   why: string,
   tokensBefore: number | undefined,
 ): Promise<string> {
-  const row = UNSETTLED(basename(shift.dir), why)
+  const row = UNSETTLED(shiftLabel(shift.dir), why)
 
   return recordFailure(project, shift, renderAbout({ ...shift, tokensBefore, result: OUTCOME.unsettled(why) }), row, 'unsettled')
 }
@@ -220,7 +220,7 @@ export async function settleShift(project: Project, letGo: LetGo): Promise<Settl
     })
   }
   const handed = await handBack(project, shift.dir, shift.sessionId)
-  const name = basename(shift.dir)
+  const name = shiftLabel(shift.dir)
 
   const files = deliveredFiles(handed.board)
   const resume = shift.after === 'continue'

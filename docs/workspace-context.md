@@ -49,7 +49,7 @@ The browser renders tables, lists and code, skips embedded HTML and shows image 
 
 **Shifts** marks snapshots taken at native history replacement as **Host shift**. Open one to read the saved letter. This is the archive copy. Its existence says nothing about later prompt delivery.
 
-**Shifts** lists the newest saved shifts first, with their descriptions, stable IDs, times and token counts when available. For an explicit shift, open the entry to inspect what Shift prepared for the next stretch. The session block holds the instructions and files supplied by the adapter. A link to a knowledge file in the map costs only the text of the link. The continuation shows the board, earlier history and letter as assembled for this shift. Records can change while a letter waits. The adapter's receipt covers only the letter.
+**Shifts** lists the newest saved shifts first, with their descriptions, [short shift IDs](project-memory.md#retention-and-transfer), times and token counts when available. Copy the displayed ID directly into `sft history`. For an explicit shift, open the entry to inspect what Shift prepared for the next stretch. The session block holds the instructions and files supplied by the adapter. A link to a knowledge file in the map costs only the text of the link. The continuation shows the board, earlier history and letter as assembled for this shift. Records can change while a letter waits. The adapter's receipt covers only the letter.
 
 The view identifies missing parts. An older shift, an unregistered project or an expired observation may have no startup snapshot. Shift leaves that gap visible. Later reads appear in **Activity log**. For the full [archive at acceptance](project-memory.md#saved-shifts), use `sft history ID`.
 

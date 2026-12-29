@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/core'
+import { shiftLabel } from '../../../core/src/layout'
 import { t } from '../i18n'
 import { recordLabel } from '../record-labels'
 import { mapLinks } from '../records'
@@ -27,7 +28,10 @@ async function targets(kind: Kind): Promise<Target[]> {
   }
   if (kind === 'shiftRef') {
     const rows: { id: string; about: string }[] = await get('history')
-    return rows.map(({ id, about }) => ({ label: `${id} · ${about}`, text: id, href: `#shift/${id}` }))
+    return rows.map(({ id, about }) => {
+      const text = shiftLabel(id)
+      return { label: `${text} · ${about}`, text, href: `#shift/${id}` }
+    })
   }
   const index = await get('map?view=index')
   const entries = mapLinks(index.map, index.labels)

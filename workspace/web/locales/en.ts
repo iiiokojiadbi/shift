@@ -117,7 +117,7 @@ export default {
   saveBeforeLink: 'Save changes before leaving this page.',
   language: 'Interface language',
   legacyServer: 'The server started before the upgrade. Defaults are in use. Close all Shift tabs for 11 minutes, then run sft web.',
-  invalidShift: 'Enter a shift ID in the format s-0000000000000001.',
+  invalidShift: 'Enter a shift ID in the format s-1.',
   missedShift: 'Could not open the shift. Check its ID and whether the snapshot is still in history.',
   projects: 'Projects',
   sections: 'Project sections',

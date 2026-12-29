@@ -1907,12 +1907,14 @@ test.each(['cancel', 'stripped', 'accepted', 'reload', 'lost cancellation', 'del
     }
     try {
       await host.tools.get('shift_start')!.execute({}, { sessionID: 'other' })
-      const id = native.query<string>(root, {
+      const saved = native.query<string>(root, {
         action: 'begin',
         key: 'old',
         about: '---\nafter: wait\nresult: pending\n---',
         files: { board: BOARD, letter: 'Hidden body' },
       })
+      expect(saved).toBe('s-0000000000000001')
+      const id = 's-1'
       const first = await submit('one')
       expect(first).toContain(id)
       expect(first).not.toContain('Hidden body')
@@ -1954,14 +1956,15 @@ test('only the first user input can offer another chat’s letter, even across a
     native.query(root, { action: 'finish', id, session: 'original', state: 'complete', about, limit: 10, wait: true })
     expect(await host.prompt('already-here')).not.toContain('action="take"')
     const hint = await host.prompt('fresh')
-    expect(hint).toContain(`action="take", id="${id}"`)
+    expect(hint).toContain(`action="take", id="s-1"`)
     expect(hint).not.toContain('No automatic text')
     await host.notify('session.compaction.ended', 'fresh')
     await host.close()
     host = await setup(root, storage)
     expect(await host.prompt('fresh')).not.toContain('action="take"')
     const history = host.tools.get('shift_history')
-    const result = await history?.execute({ action: 'take', id }, { sessionID: 'fresh' })
+    const result = await history?.execute({ action: 'take', id: 's-1' }, { sessionID: 'fresh' })
+    expect(result?.content).toContain('<letter shift="s-1">')
     expect(result?.content).toContain('No automatic text')
     expect(await host.prompt('original')).toContain('No automatic text')
   } finally {

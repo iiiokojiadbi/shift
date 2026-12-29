@@ -14,6 +14,7 @@ import {
   RESUME_COMMAND,
   SETTINGS,
   SHIFT_COMMAND,
+  shiftLabel,
   START_TOOL,
 } from '../layout'
 import type { Placement } from '../project/settings'
@@ -51,7 +52,7 @@ export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'dir'> & 
     shift.after === 'continue'
       ? 'The agent is moving to the next stage of the current task. It will resume from its saved letter.'
       : 'The user requested a shift. The agent will wait for the next user message.',
-    `Its board and saved letter (${shift.dir}) return after the shift. Preserve the reasoning behind the work without repeating these records.`,
+    `Its board and saved letter (${shiftLabel(shift.dir)}) return after the shift. Preserve the reasoning behind the work without repeating these records.`,
     'Keep, as precisely as possible, what it asked to hold below, and the reasoning behind its current approach; everything else in this history may be dropped or reduced to one line.',
     'Do not write next steps or a plan.',
     '',
@@ -183,9 +184,10 @@ export function deliveredFiles(board: string | null): string[] {
 
 export function renderHistoryEntry(entry: HistoryEntry) {
   // No `after`: a row of past waits would pull the agent towards waiting when it could go on.
+  const id = shiftLabel(entry.name)
   return entry.letter === undefined
-    ? `- ${entry.name} · ${readAbout(entry.about ?? '').description ?? 'no description'}`
-    : `<previous_letter shift="${entry.name}">\n${entry.letter.trim()}\n</previous_letter>`
+    ? `- ${id} · ${readAbout(entry.about ?? '').description ?? 'no description'}`
+    : `<previous_letter shift="${id}">\n${entry.letter.trim()}\n</previous_letter>`
 }
 
 // What the agent did before this stretch: a line per recent shift, oldest first, from its about.
@@ -222,10 +224,11 @@ function checkNext(changed = false) {
 // Ordered by how a context is read: the records first as reference, the recent shifts in the middle, the letter last,
 // right before the turn, so its "Next" is what the agent sees closest to acting.
 function shiftMessage(opening: string, letter: string, back: HandedBack, closing: string[] = []): string {
-  const { board, recent, dir, remarks } = back
+  const { board, recent, remarks } = back
+  const id = shiftLabel(back.dir)
 
   return [
-    `<${MOD} id="${dir}">`,
+    `<${MOD} id="${id}">`,
     opening,
     '',
     'The board and project records below reflect the state when Shift prepared this message.',
@@ -237,11 +240,11 @@ function shiftMessage(opening: string, letter: string, back: HandedBack, closing
     ...(remarks === null ? [] : ['Documents with remarks from the mod — fix them as the work passes by them:', '', remarks, '']),
     'Your working letter at this shift:',
     '',
-    `<letter shift="${dir}">`,
+    `<letter shift="${id}">`,
     letter.trim(),
     '</letter>',
     '',
-    `Read saved records with shift_history using ID ${dir}.`,
+    `Read saved records with shift_history using ID ${id}.`,
     ...closing,
     checkNext(recent.letterChanged),
     `</${MOD}>`,
@@ -254,7 +257,7 @@ export function nativePrompt(letter: string, back: HandedBack): string {
 
 // An explicit restore must not substitute a different shift for a missing letter.
 export function expectedLetter(id: string) {
-  return `Resume only if the letter's shift ID matches ${id}. Otherwise stop automatic work and report the missing letter. Never substitute another shift or infer "${NEXT}".`
+  return `Resume only if the letter's shift ID matches ${shiftLabel(id)}. Otherwise stop automatic work and report the missing letter. Never substitute another shift or infer "${NEXT}".`
 }
 
 export function continuePrompt(letter: string, back: HandedBack) {
@@ -267,7 +270,7 @@ export function waitContext(letter: string, back: HandedBack): string {
 
 export function resumePrompt(letter: string, back: HandedBack, outcome: string | null = null): string {
   return shiftMessage(
-    `Restored the saved letter for ${back.dir}.${
+    `Restored the saved letter for ${shiftLabel(back.dir)}.${
       outcome === null ? '' : ` That shift did not finish (${outcome}). Check the current records before relying on the saved letter.`
     }`,
     letter,
@@ -289,7 +292,7 @@ export const SHIFT_NOW = (words: string) =>
   `<${MOD} note="from the user's /${SHIFT_COMMAND}">The user asks you to shift now and wait for their next message. ${SHIFT_CHECKLIST}${words === '' ? '' : ` The user's words: ${words}`}</${MOD}>`
 
 export const ACCEPTED = (dir: string, after: ShiftAfter) =>
-  `Shift accepted (${dir}). ${after === 'continue' ? 'Send a one-line final answer naming the next step. Shift will request continuation after a confirmed replacement.' : 'Send your complete final answer to the user now, including results and any decisions you need from them. They only see that answer.'} No progress messages, tool calls or further work this turn. The host replaces history only after your final answer.`
+  `Shift accepted (${shiftLabel(dir)}). ${after === 'continue' ? 'Send a one-line final answer naming the next step. Shift will request continuation after a confirmed replacement.' : 'Send your complete final answer to the user now, including results and any decisions you need from them. They only see that answer.'} No progress messages, tool calls or further work this turn. The host replaces history only after your final answer.`
 
 // A project that never started Shift: said only to an agent that called a tool it was not shown, and to an owner
 // who typed one of its commands.
@@ -358,13 +361,13 @@ Shift ${name} was not made — ${why}. Nothing was let go by this shift. Its sav
 
 export const UNCONFIRMED_NOTE = (dir: string) =>
   `<${MOD} note="unconfirmed shift">
-The host did not confirm whether it let the history go. Read ${HISTORY_TOOL}(action="read", id="${dir}") and ${READ_TOOL}(name="board"). Do not repeat the shift automatically. ${checkNext()}
+The host did not confirm whether it let the history go. Read ${HISTORY_TOOL}(action="read", id="${shiftLabel(dir)}") and ${READ_TOOL}(name="board"). Do not repeat the shift automatically. ${checkNext()}
 </${MOD}>`
 
 // A shift let go and its message not built: the agent has lost its history and got nothing back.
 export const UNSETTLED_NOTE = (name: string, why: string, dir: string) =>
   `<${MOD} note="from the mod: the history was let go, the records were not handed back">
-Shift ${name}: the history was let go, but the mod could not hand your records back — ${why}. Read ${HISTORY_TOOL}(action="read", id="${dir}") and ${READ_TOOL}(name="board"). ${expectedLetter(dir)} ${checkNext()}
+Shift ${name}: the history was let go, but the mod could not hand your records back — ${why}. Read ${HISTORY_TOOL}(action="read", id="${shiftLabel(dir)}") and ${READ_TOOL}(name="board"). ${expectedLetter(dir)} ${checkNext()}
 </${MOD}>`
 // The owner's messages held back while the history was let go, after the letter: their words as they wrote them.
 export const HELD_NOTE = (texts: readonly string[]) =>
@@ -380,11 +383,12 @@ export function sinceLetter(text: string, newer?: boolean) {
 }
 
 export function missedLetter(id: string) {
-  return `A letter awaits in another chat. If continuing that work, call ${HISTORY_TOOL}(action="take", id="${id}") once.`
+  return `A letter awaits in another chat. If continuing that work, call ${HISTORY_TOOL}(action="take", id="${shiftLabel(id)}") once.`
 }
 
 export function unfinishedShift(id: string, state: 'pending' | 'unsettled') {
-  return `Shift ${id} is ${state}. Letter delivery is unconfirmed. If relevant, check ${HISTORY_TOOL}(action="read", id="${id}", name="about"). Do not resume automatically.`
+  const label = shiftLabel(id)
+  return `Shift ${label} is ${state}. Letter delivery is unconfirmed. If relevant, check ${HISTORY_TOOL}(action="read", id="${label}", name="about"). Do not resume automatically.`
 }
 
 export function retiredLetter(reason: 'expired' | 'discarded') {

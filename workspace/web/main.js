@@ -1,6 +1,6 @@
 import '@ui-sdk/core/web.css'
 import { createSignal } from 'solid-js'
-import { NAMES } from '../../core/src/layout'
+import { NAMES, shiftLabel } from '../../core/src/layout'
 import { agentName } from '../../core/src/records/names'
 import { configure, t } from './i18n'
 import './tokens.css'
@@ -675,10 +675,15 @@ function render(key, section, data, etag) {
             'sizes',
             `history?id=${encodeURIComponent(path)}&view=letter`,
             data => reader(content, { text: data.letter, caseIds: data.caseIds, openCase: edit, follow: followReference }),
-            `${path} · ${agentName(NAMES.letter)}`,
+            `${shiftLabel(path)} · ${agentName(NAMES.letter)}`,
           )
         if (target === 'history')
-          return detail('sizes', `history?id=${encodeURIComponent(path)}`, data => renderShift(content, data, edit, reader), path)
+          return detail(
+            'sizes',
+            `history?id=${encodeURIComponent(path)}`,
+            data => renderShift(content, data, edit, reader),
+            shiftLabel(path),
+          )
         if (target === 'decisions')
           return detail('sizes', `decisions?view=${role}`, text => reader(content, { text, follow: sizeReference }), `decisions · ${role}`)
         if (target === 'document') return sizeDocument(path)
@@ -832,7 +837,7 @@ const open = {
           shiftCleanup,
         )
       },
-      id,
+      shiftLabel(id),
     )
   },
   context: (id, key) => detail(key, `contexts?id=${encodeURIComponent(id)}`, data => renderContext(content, data, reader, glossaryPath)),

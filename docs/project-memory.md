@@ -106,6 +106,8 @@ If the attempt matters to the current task, inspect its status with `shift_histo
 
 ### Retention and transfer
 
+Copy the shift ID from the letter or history list. Shift shows the hexadecimal counter without leading zeros. For example, `s-7` opens the same snapshot as `s-0000000000000007`, and `s-10` follows `s-f`. Use either exact form in `shift_history` or `sft history`. A partially padded ID such as `s-07` is invalid. Exports, JSON from the CLI and delivery receipts keep the full archive key.
+
 `shift_history` lists retained IDs, including unsuccessful attempts. Each page reads up to 50 entries. On pages with multiple entries, each header shows the position on that page, such as `[2/5]`. Pass its oldest ID as `before` for the preceding page. Use `shift_history(action="read", id="…", name="board")` for a saved record. The default is `letter`; `about` and `settings` select metadata and configuration. Use `compare` with two retained IDs in either order, `export` to retrieve the ID and `records` keyed by name as JSON, or `search` with text to find saved shift records. `delete` removes an eligible shift.
 
 For either explicit action, acceptance saves the letter and records before the host replaces history. The file list stays fixed from then on. Use `sft history ID` or `shift_history` for these records. For either action, the [Shifts view](workspace-context.md#read-saved-shifts) can also show the startup context prepared separately by the adapter. Shift records the outcome and available token counts before and after the shift in `about`, alongside the agent’s `review` value. The host keeps its own digest. Old snapshots keep their original files. Use the preserved copy with its matching release for earlier formats.

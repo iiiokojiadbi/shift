@@ -106,6 +106,8 @@ The [history reader](../core/src/shift/about.ts) parses the single `after` field
 
 For the first user input in a new main chat, trace `missedShift` from [prompt delivery](../core/src/context/delivery.ts) or the [installed hook](../adapters/codex/hooks/run.ts) to [history selection](../storage/operations.mjs). Check the priority of the chat’s own wait, an eligible letter in another chat and the status of an unfinished attempt. A status notice must never authorize `take`.
 
+Keep full shift keys in the archive, cursors, links and delivery receipts. Use [shiftLabel and savedShiftId](../core/src/layout.ts) at the text and input boundaries. Check the [letter and hints](../core/src/texts/prompts.ts), [history list](../core/src/shift/history.ts), [history actions](../core/src/project/archive.ts), [queued continuation](../adapters/codex/handover.ts), [CLI](../workspace/cli/commands.mjs) and [workspace views](../workspace/project.ts). The [reader](../workspace/web/records.js), [size report](../workspace/web/sizes.tsx) and [reference picker](../workspace/web/composer/references.ts) display short IDs while requests keep the archive key.
+
 Each adapter captures its prepared block and the Shift continuation before mixing in user input. Join separate events only for the same shift ID, original snapshot digest, host and session. The [web route](../workspace/server/routes.mjs) uses the [startup view](../workspace/project.ts). Keep archive reads available to the CLI and tools.
 
 **Tests** — [Archive](../storage/test/archive.test.mjs), [browser](../workspace/test/browser/history.test.mjs) and each adapter's delivery tests for queued messages and retries.

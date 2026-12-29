@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { changedRecords } from '../src/context/record-changes'
+import { isSaved, savedShiftId, shiftLabel } from '../src/layout'
 import { frontmatter } from '../src/markdown'
 import { archiveCall, historyAction, readSaved } from '../src/project/archive'
 import { readAbout, renderAbout } from '../src/shift/about'
@@ -145,6 +146,34 @@ test('a legacy pending shift settles and resumes without a review field', async 
   expect((await resumeShift(store)).prompt).toContain(LETTER)
 })
 
+test('saved shift labels round-trip without numeric conversion and never relax storage keys', () => {
+  for (const digits of ['1', '7', 'a', 'f', '10', 'abcdef', 'fffffffffffffff', '1000000000000000', 'ffffffffffffffff']) {
+    const full = 's-' + digits.padStart(16, '0')
+    const short = 's-' + digits
+    expect(shiftLabel(full)).toBe(short)
+    expect(savedShiftId(short)).toBe(full)
+    expect(savedShiftId(full)).toBe(full)
+    expect(isSaved(short)).toBe(short === full)
+  }
+  for (const bad of [
+    's-',
+    's-0',
+    's-0000000000000000',
+    's-07',
+    's-000000000000007',
+    's-00000000000000007',
+    's-A',
+    's-1 ',
+    's-1\n',
+    ' s-1',
+    's-' + 'a'.repeat(64),
+    ['s-7'],
+    7,
+  ]) {
+    expect(savedShiftId(bad)).toBeUndefined()
+  }
+})
+
 test('the history reads the last shifts, oldest first', async () => {
   const store = await project()
   for (const [index, name] of ['one', 'two', 'three'].entries()) {
@@ -157,9 +186,9 @@ test('the history reads the last shifts, oldest first', async () => {
   const text = await shiftHistory(store, 2)
   expect(text).not.toContain('review:')
   expect(text).toContain('2 of 3')
-  expect(text).not.toContain('s-0000000000000001')
+  expect(text).not.toMatch(/s-0|s-1 ·/)
   expect(text.indexOf('two')).toBeLessThan(text.indexOf('three'))
-  expect(text).toContain('before="s-0000000000000002"')
+  expect(text).toContain('before="s-2"')
   expect(await shiftHistory(store, 2, 's-0000000000000002')).toContain('1 of 1')
   expect(await shiftHistory(store, 2, DIR)).toBe('No earlier saved shifts.')
 })
@@ -178,11 +207,13 @@ test('restore separates earlier descriptions and instructions from the matching 
   }
   const { prompt = '', restored } = await resumeShift(store)
   expect(prompt).toContain('historical context only')
-  expect(prompt).toContain(DIR + ' · ' + letters[0][0])
+  expect(restored).toBe('s-0000000000000003')
+  expect(prompt).not.toContain('s-000')
+  expect(prompt).toContain('s-1 · ' + letters[0][0])
   expect(prompt).not.toContain('Process log 0')
-  expect(prompt).toContain('<previous_letter shift="s-0000000000000002">')
+  expect(prompt).toContain('<previous_letter shift="s-2">')
   expect(prompt.indexOf('Retry the old step.')).toBeGreaterThan(prompt.indexOf('historical context only'))
-  expect(prompt.indexOf('</shifts>')).toBeLessThan(prompt.indexOf(`<letter shift="${restored}">`))
+  expect(prompt.indexOf('</shifts>')).toBeLessThan(prompt.indexOf('<letter shift="s-3">'))
   expect(prompt.split(letters[2][0])).toHaveLength(2)
   expect(prompt).toContain('Check the receipt.')
   expect((await readSaved(store, DIR)).files.letter).toContain('Start export.')
@@ -194,7 +225,8 @@ test('resume restores the saved letter last', async () => {
   const shift = await accepted(store)
   await settleShift(store, { shift, before: 100, after: 10 })
   const resumed = await resumeShift(store)
-  expect(resumed.text).toContain(shift.dir)
+  expect(resumed.text).toContain('s-1')
+  expect(resumed.restored).toBe(shift.dir)
   expect(resumed.prompt).toContain(LETTER)
   expect(resumed.prompt).not.toContain('review:')
   expect(resumed.prompt).toContain('recovery and saved shifts — shift_guide(section="flow")')
@@ -211,7 +243,7 @@ test('an explicit wait preserves the accepted snapshot and parks the letter', as
   const going = await settleShift(store, letGo)
   expect(going).toMatchObject({
     after: 'wait',
-    row: `shift s-0000000000000001 done (300K → 20K) — waiting for you, the letter goes with your next message`,
+    row: `shift s-1 done (300K → 20K) — waiting for you, the letter goes with your next message`,
   })
   const saved = await readSaved(store, DIR)
   expect(saved.files).toEqual(pending.files)
@@ -234,7 +266,7 @@ test('an explicit wait preserves the accepted snapshot and parks the letter', as
 test('a let-go that failed is written down; the base comes back only from this session', async () => {
   const store = await project()
   const shift = await accepted(store)
-  expect(await shiftNotMade(store, shift, 'busy', 100_000)).toBe('shift s-0000000000000001 not made — busy')
+  expect(await shiftNotMade(store, shift, 'busy', 100_000)).toBe('shift s-1 not made — busy')
   expect(frontmatter((await readSaved(store, DIR)).about).get('result')).toBe('not shifted: busy')
   expect(await shiftBase(store, 's1')).toBeNull()
   // Not shifted, so the same records may shift again, with a new request key.
@@ -327,6 +359,8 @@ test('the board keeps its snapshot contents under the same name in reads and exp
   const p = await project()
   const { dir } = await accepted(p)
   expect(await historyAction(p, { action: 'read', id: dir, name: 'board' })).toBe(BOARD)
+  expect(await historyAction(p, { action: 'read', id: 's-1', name: 'board' })).toBe(BOARD)
+  expect(JSON.parse(await historyAction(p, { action: 'export', id: 's-1' })).id).toBe(dir)
   const { records } = JSON.parse(await historyAction(p, { action: 'export', id: dir }))
   expect(await historyAction(p, { action: 'read', id: dir, name: 'settings' })).toBe('schema_version = 4')
   expect(records.settings).toBe(p.settingsText)

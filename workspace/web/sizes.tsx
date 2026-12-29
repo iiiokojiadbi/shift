@@ -2,6 +2,7 @@ import { render } from '@solidjs/web'
 import { Button } from '@ui-sdk/solid/button'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import type { SizeRow, SizeTree } from '../../core/src/context/sizes'
+import { shiftLabel } from '../../core/src/layout'
 import { Action, Segments } from './components/controls'
 import { locale, t } from './i18n'
 import { recordLabel } from './record-labels'
@@ -200,6 +201,7 @@ export function renderSizes(root: HTMLElement, view: ReturnType<typeof sizeRepor
     const label = () => {
       if (row.kind === 'estimate') return t('sizeEstimate')
       if (!row.path) return t(labels[row.kind])
+      if (row.target === 'letter' || row.target === 'history') return shiftLabel(row.path)
       if (row.target === 'decisions') return 'decisions'
       return row.kind === 'decisionGroup' ? row.path : recordLabel(row.path, navigation.glossaryPath)
     }

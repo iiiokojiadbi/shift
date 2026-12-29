@@ -453,7 +453,7 @@ test('letter estimates open the last completion and handle archived letters expi
   await page.locator('#content').getByText('Last completed', { exact: true }).waitFor()
   await page.locator('.back').click()
   await page.locator('[data-size=saved] button').click()
-  const arrow = page.getByRole('button', { name: `Открыть ${latest}`, exact: true })
+  const arrow = page.getByRole('button', { name: 'Открыть s-1', exact: true })
   await arrow.waitFor()
   await archiveCall(db, { action: 'delete', id: latest })
   const failed = page.waitForResponse(r => r.url().endsWith('/history?id=' + latest + '&view=letter'))

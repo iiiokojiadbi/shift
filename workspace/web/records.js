@@ -1,4 +1,4 @@
-import { DECISIONS, GLOSSARY, NAMES } from '../../core/src/layout'
+import { DECISIONS, GLOSSARY, NAMES, shiftLabel } from '../../core/src/layout'
 import { fenced } from '../../core/src/markdown'
 import { GLOSSARY_LABELS } from '../../core/src/records/glossary'
 import { shiftMetadata } from '../../core/src/shift/about'
@@ -85,10 +85,10 @@ function shiftSummary(row, detail = false) {
   const at = meta.get('at')
   const tokens = meta.get('tokens')
   const summary = document.createDocumentFragment()
-  summary.append(el('strong', description || row.id))
+  summary.append(el('strong', description || shiftLabel(row.id)))
   const info = () =>
     [
-      !detail && description && row.id,
+      !detail && description && shiftLabel(row.id),
       meta.get('after') === 'native' && t('nativeShift'),
       at && Number.isFinite(Date.parse(at)) && date(at),
       tokens && tokens !== 'unknown' && t('shiftTokens', { tokens }),
@@ -216,6 +216,22 @@ function appendPrepared(content, snapshot, views) {
   }
 }
 
+// The board and letters can quote the very same tags in Markdown examples.
+function continuationText(text, glossaryPath) {
+  const lines = text.split(/\r?\n/)
+  const examples = fenced(lines)
+  return lines
+    .map((line, i) => {
+      if (examples.has(i)) return line
+      const counts = /^<shift note="(Cases · [^"]+)"\/>$/.exec(line)
+      if (counts) return counts[1]
+      const record = /^<(?:file path|shift-record name|previous_letter shift|letter shift)="([^"]+)">$/.exec(line)
+      if (record) return `\n**${recordLabel(record[1], glossaryPath)}**\n`
+      return /^<(?:shift id="s-[a-f0-9]{1,16}"|shifts|\/(?:file|shift-record|shift|shifts|previous_letter|letter))>$/.test(line) ? '' : line
+    })
+    .join('\n')
+}
+
 export function renderShift(content, snap, open, reader, discard, shiftCleanup) {
   const { start } = snap
   const views = snapshotReaders(content, reader, [start?.glossaryPath ?? GLOSSARY])
@@ -237,7 +253,7 @@ export function renderShift(content, snap, open, reader, discard, shiftCleanup) 
   if (snap.cleanup && discard) {
     const root = el('div', '')
     content.append(root)
-    dispose = shiftCleanup(root, snap.id, discard)
+    dispose = shiftCleanup(root, shiftLabel(snap.id), discard)
   }
   if (!start) content.append(el('p', () => t('noShiftStart')))
   else {
@@ -266,14 +282,7 @@ export function renderShift(content, snap, open, reader, discard, shiftCleanup) 
           ),
         )
       }
-      // Keep the board, earlier letters and current letter out of Markdown HTML blocks.
-      const presentation = start.continuation
-        .replace(/^<shift note="(Cases · [^"\n]+)"\/>$/gm, '$1')
-        .replace(
-          /^<(?:file path|shift-record name|previous_letter shift|letter shift)="([^"\n]+)">$/gm,
-          (_, key) => `\n**${recordLabel(key, start.glossaryPath)}**\n`,
-        )
-        .replace(/^<(?:shift id="s-[a-f0-9]{16}"|shifts|\/(?:file|shift-record|shift|shifts|previous_letter|letter))>$/gm, '')
+      const presentation = continuationText(start.continuation, start.glossaryPath)
       views.append(NAMES.letter, start.continuation, { presentation, openCase: open, caseIds: snap.caseIds })
     } else content.append(el('p', () => t('missingContinuation')))
   }

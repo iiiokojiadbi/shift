@@ -6,8 +6,8 @@ import { readMapped } from '../documents/read'
 import { type ShadowIndex } from '../documents/scan'
 import { characterCount, type DocumentSizes, type TextSize } from '../documents/shadow'
 import { PATH_RESERVE } from '../documents/startup-map'
-import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, LETTER, MAP, NAMES } from '../layout'
-import { NEXT_SAVED, savedEntries } from '../project/archive'
+import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, LETTER, MAP, NAMES, NEXT_SAVED, shiftLabel } from '../layout'
+import { savedEntries } from '../project/archive'
 import type { Project } from '../project/load'
 import { decisionGroups, textCounts } from '../records/decision-budget'
 import { recordLabel, recordPath } from '../records/names'
@@ -332,7 +332,9 @@ export async function sizeReport(project: Project, options: Options = {}): Promi
               : item.kind === 'continuation' && options.level === 2
                 ? 'Wait message'
                 : item.path
-                  ? recordLabel(item.path)
+                  ? item.target === 'letter' || item.target === 'history'
+                    ? shiftLabel(item.path)
+                    : recordLabel(item.path)
                   : labels[item.kind]) +
             (item.kind === 'unavailable' ? ' (unavailable)' : ''),
           item.tokens,

@@ -855,6 +855,11 @@ test.each(['wait', 'continue'])('a queued wake can claim only its exact confirme
   const submit = (prompt: string) => rawHook('UserPromptSubmit', { prompt, turn_id: 'queued' })
   expect((await submit(wakeInput(id, root))).continue).toBe(false)
   await hook('SessionStart', { source: 'compact' })
+  const wake = wakeInput(id, root)
+  expect(wake).toContain('\ns-1\n')
+  for (const wrong of ['s-01', 's-2', 's-0', 's-1 ', id]) {
+    expect((await submit(wake.replace('\ns-1\n', `\n${wrong}\n`))).continue).toBe(false)
+  }
   expect((await submit(wakeInput(id, root + '-other'))).continue).toBe(false)
   if (after === 'wait') expect((await submit(wakeInput(id, root))).continue).toBe(false)
   const text = await hook('UserPromptSubmit', { prompt: 'Owner message', turn_id: 'owner' })
@@ -945,7 +950,7 @@ test.each([
     }
     const restored = await hook('UserPromptSubmit', { prompt: '$shift:unshift' })
     const rows = [...(restored.match(/^- s-[a-f0-9]+ · .*$/gm) ?? [])]
-    expect(rows).toEqual(ids.slice(1, brief + 1).map((id, i) => `- ${id} · Result ${i + 2}.`))
+    expect(rows).toEqual(ids.slice(1, brief + 1).map((id, i) => `- s-${BigInt('0x' + id.slice(2)).toString(16)} · Result ${i + 2}.`))
     expect([...(restored.match(/Full detail \d+\./g) ?? [])]).toEqual(
       Array.from({ length: full }, (_, i) => `Full detail ${brief + 2 + i}.`),
     )
@@ -1364,12 +1369,14 @@ test('context progress in installed hooks is off until the project enables it', 
 
 test('only a new main prompt sees the status of an unfinished wait, once and without the letter', async () => {
   const { root, home, hook } = await fixture(true)
-  const id = archive.query<string>(root, {
+  const saved = archive.query<string>(root, {
     action: 'begin',
     key: 'interrupted',
     about: '---\nafter: wait\nresult: pending\ndescription: Private opening\n---',
     files: { letter: 'Private body', board: BOARD },
   })
+  expect(saved).toBe('s-0000000000000001')
+  const id = 's-1'
   const { dir, file } = stateFile('worker', join(home, 'plugins/data/shift-sessions'))
   await bindRole(dir, file, root, 'worker')
   expect(await hook('SessionStart', { session_id: 'worker' })).not.toContain(id)
@@ -1396,7 +1403,7 @@ test('a new main gets one missed-letter hint, can take it once and leaves the or
   archive.query(root, { action: 'finish', id, session: 'other', about, wait: true, state: 'complete', limit: 10 })
   expect(await hook('SessionStart')).not.toContain('LETTER FOR RECOVERY')
   const hint = await hook('UserPromptSubmit', { prompt: 'Resume' })
-  expect(hint).toContain(`shift_history(action="take", id="${id}")`)
+  expect(hint).toContain(`shift_history(action="take", id="s-1")`)
   expect(hint).not.toContain('LETTER FOR RECOVERY')
   await hook('SessionStart', { source: 'resume' })
   expect(await hook('UserPromptSubmit', { prompt: 'Continue' })).not.toContain('action="take"')
@@ -1405,7 +1412,7 @@ test('a new main gets one missed-letter hint, can take it once and leaves the or
       JSON.stringify({
         id: n,
         method: 'tools/call',
-        params: { name: 'shift_history', arguments: { action: 'take', id }, _meta: { threadId: 'scope' } },
+        params: { name: 'shift_history', arguments: { action: 'take', id: n === 1 ? 's-1' : id }, _meta: { threadId: 'scope' } },
       }),
     )
     .join('\n')
@@ -1422,6 +1429,7 @@ test('a new main gets one missed-letter hint, can take it once and leaves the or
   expect(await child.exited).toBe(0)
   expect(responses.filter(text => text.includes('LETTER FOR RECOVERY'))).toHaveLength(1)
   expect(responses.join('')).toContain(BOARD.trim())
+  expect(responses.join('')).toContain('<letter shift="s-1">')
   expect(responses.join('')).not.toContain('stale board')
   expect(responses.join('')).toContain('no longer available')
   expect(archive.query<{ id: string }>(root, { action: 'waiting', session: 'other' }).id).toBe(id)

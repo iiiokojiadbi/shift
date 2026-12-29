@@ -591,6 +591,25 @@ test('line edit guidance distinguishes a single batch from consecutive saves', a
   }
 })
 
+test('the copied history cursor selects the previous page across a hex digit boundary', async () => {
+  const project = await memoryProject(started())
+  for (let i = 1; i <= 16; i++) {
+    await archiveCall(project, { action: 'begin', key: String(i), about: '---\nafter: wait\n---', files: { letter: `Letter ${i}` } })
+  }
+  const call = (args: Record<string, unknown>) => tool('shift_history').run(args, callOn(project))
+  expect(await call({ count: 1 })).toMatchObject({ result: expect.stringContaining('before="s-10"') })
+  for (const before of ['s-10', 's-0000000000000010']) {
+    expect(await call({ before, count: 1 })).toMatchObject({ result: expect.stringContaining('before="s-f"') })
+  }
+  expect(await call({ before: 's-010' })).toHaveProperty('deny')
+  expect(await call({ action: 'read', id: 's-10' })).toMatchObject({ result: 'Letter 16' })
+  expect(await call({ action: 'compare', id: 's-f', other: 's-10' })).toMatchObject({
+    result: expect.stringContaining('--- s-f · letter\n+++ s-10 · letter'),
+  })
+  expect(await call({ action: 'delete', id: 's-010' })).toHaveProperty('deny')
+  expect(await call({ action: 'read', id: 's-10' })).toMatchObject({ result: 'Letter 16' })
+})
+
 test('size table shows only sizes and the three newest available letters', async () => {
   const project = await memoryProject(started())
   for (const key of ['one', 'two', 'three', 'four']) {
@@ -605,9 +624,9 @@ test('size table shows only sizes and the three newest available letters', async
   const report = await tool('shift_sizes').run({}, callOn(project))
   expect(report).toHaveProperty('result')
   if (!('result' in report)) throw Error('missing report')
-  expect(report.result.match(/^\s*4 +s-[a-f0-9]{16}$/gm)).toHaveLength(3)
+  expect(report.result.match(/^\s*4 +s-[2-4]$/gm)).toHaveLength(3)
   expect(report.result).not.toContain('Private sample')
-  expect(report.result).not.toContain('s-0000000000000001')
+  expect(report.result).not.toMatch(/s-0|s-1\b/)
   expect(report.result).toContain('Session + native recovery')
   const flow = await tool('shift_guide').run({ section: 'flow' }, callOn(project))
   expect(flow).toMatchObject({ result: expect.stringContaining('## Recovery and saved shifts') })

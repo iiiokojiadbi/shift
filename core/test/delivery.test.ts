@@ -470,7 +470,7 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
   })
   if ('deny' in accepted) throw new Error(accepted.deny)
   const settled = await settleShift(project, { shift: accepted.shift, before: 400, after: 20 })
-  expect(settled.note.context).toContain(`<letter shift="${id}">\n${LETTER.trim()}`)
+  expect(settled.note.context).toContain(`<letter shift="s-1">\n${LETTER.trim()}`)
   expect(settled.note.context).not.toMatch(/task cards|No task is in progress|Tracker ·/)
   await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
   expect(await sizeReport(project)).toContain('Native recovery')

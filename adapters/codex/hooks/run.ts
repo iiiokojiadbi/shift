@@ -307,7 +307,7 @@ export async function runHook(
     const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined
     // A real submission can claim the letter between queue/add and admission. A
     // queued continuation must never reopen an offer that belongs to that input.
-    if (queued && (row?.dir !== queued.dir || row.phase !== 'ready')) return staleWake
+    if (queued && (!row || row.dir !== queued.dir || row.phase !== 'ready')) return staleWake
     const offer = state.offered
     const retry =
       (input.hook_event_name === 'SessionStart' && input.source === 'resume') ||

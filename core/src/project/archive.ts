@@ -1,4 +1,4 @@
-import { BOARD, DIR, isSaved, LETTER, NAMES } from '../layout'
+import { BOARD, DIR, isSaved, LETTER, NAMES, NEXT_SAVED, savedShiftId, shiftLabel } from '../layout'
 import { agentName, recordFile } from '../records/names'
 import { missedLetter, unfinishedShift } from '../texts/prompts'
 import type { Work } from '../types'
@@ -7,8 +7,6 @@ import { historyWindow } from './settings'
 
 export { isSaved } from '../layout'
 export const ARCHIVE_DB = `${DIR}/history.db`
-// Native IDs start at one. Reserve zero for the size report's prospective shift.
-export const NEXT_SAVED = 's-0000000000000000'
 export const hasArchive = (p: Project) => p.store.exists(`${p.root}/${ARCHIVE_DB}`)
 
 export type SavedEntry = {
@@ -119,10 +117,14 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
       for (const row of scopes) if (await allowed(row.paths)) visible.push(row.id + '/' + row.name)
     }
     const shifts = await archiveCall<string[]>(p, { action: 'search', query: text, limit, visible })
-    return shifts.map(hit => `shift · ${hit.replace(/ · (.+)$/, (_, file) => ` · ${agentName(file)}`)}`).join('\n') || 'No matches.'
+    return (
+      shifts.map(hit => hit.replace(/^(.+?) · (.+)$/, (_, id, file) => `shift · ${shiftLabel(id)} · ${agentName(file)}`)).join('\n') ||
+      'No matches.'
+    )
   }
-  const id = raw.id
-  if (typeof id !== 'string' || !isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
+  const id = savedShiftId(raw.id)
+  if (!id) throw new Error('Pass a saved shift ID from shift_history.')
+  const label = shiftLabel(id)
   if (raw.action === 'take') {
     const session = p.deliveryKey ?? p.actor
     if (!session) throw Error('A main chat is required to recover a letter.')
@@ -133,7 +135,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
     return [
       'Current board:',
       board,
-      `<letter shift="${id}">`,
+      `<letter shift="${label}">`,
       letter,
       '</letter>',
       "This letter is from another chat. Check Next against the current board, actual results and the user's latest request. Skip completed steps.",
@@ -141,14 +143,14 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
   }
   if (raw.action === 'delete') {
     await archiveCall(p, { action: 'delete', id })
-    return `Deleted saved shift ${id}.`
+    return `Deleted saved shift ${label}.`
   }
   if (raw.action === 'read') {
     if (raw.file !== undefined) throw Error('Use name to select a saved record.')
     const file = raw.name === undefined ? NAMES.letter : agentName(recordFile(raw.name, true))
     const entry = await readSaved(p, id, file)
     const content = file === NAMES.about ? entry.about : entry.files[file]
-    if (typeof content !== 'string') throw new Error(`No record ${agentName(file)} in ${id}.`)
+    if (typeof content !== 'string') throw new Error(`No record ${agentName(file)} in ${label}.`)
     return content
   }
   const entry = await readSaved(p, id)
@@ -157,7 +159,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
     return JSON.stringify({ id, records: { ...records, about: entry.about } }, null, 2)
   }
   if (raw.action === 'compare') {
-    const other = await readSaved(p, typeof raw.other === 'string' ? raw.other : '')
+    const other = await readSaved(p, savedShiftId(raw.other) ?? '')
     const delta: string[] = []
     const before: Record<string, string> = { ...entry.files, [NAMES.about]: entry.about },
       after: Record<string, string> = { ...other.files, [NAMES.about]: other.about }
@@ -170,7 +172,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
       while (start < a.length && start < b.length && a[start] === b[start]) start++
       while (end < a.length - start && end < b.length - start && a[a.length - end - 1] === b[b.length - end - 1]) end++
       delta.push(
-        `--- ${id} · ${agentName(file)}\n+++ ${other.id} · ${agentName(file)}\n@@ -${start + Number(a.length > start + end)},${a.length - start - end} +${start + Number(b.length > start + end)},${b.length - start - end} @@`,
+        `--- ${label} · ${agentName(file)}\n+++ ${shiftLabel(other.id)} · ${agentName(file)}\n@@ -${start + Number(a.length > start + end)},${a.length - start - end} +${start + Number(b.length > start + end)},${b.length - start - end} @@`,
         ...a.slice(start, a.length - end).map(s => `-${s}`),
         ...b.slice(start, b.length - end).map(s => `+${s}`),
       )

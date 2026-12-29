@@ -17,6 +17,7 @@ import {
   OUTLINE_TOOL,
   READ_TOOL,
   RECORD_TOOL,
+  savedShiftId,
   SETUP_TOOL,
   SIZES_TOOL,
   START_TOOL,
@@ -24,7 +25,7 @@ import {
   TOOL,
 } from '../layout'
 import { fromRoot, normalize } from '../paths'
-import { historyAction, isSaved } from '../project/archive'
+import { historyAction } from '../project/archive'
 import { backupReport } from '../project/backup'
 import { type Project, startProject } from '../project/load'
 import { keepRecordsOut, staleLayout } from '../project/privacy'
@@ -184,8 +185,8 @@ const ROWS: readonly Row[] = [
           return { deny: String(error) + help }
         }
       }
-      const before = raw.before
-      if (before !== undefined && (typeof before !== 'string' || !isSaved(before))) return { deny: 'before must be a saved shift ID.' }
+      const before = savedShiftId(raw.before)
+      if (raw.before !== undefined && !before) return { deny: 'before must be a saved shift ID.' }
       const count = parseHistoryCount(raw)
 
       return typeof count === 'string' ? { deny: count } : { result: await shiftHistory(await call.project(), count, before) }

@@ -245,6 +245,10 @@ trust_level = "trusted"
             clearTimeout(timer)
           }
         }
+        expect(requests[1]).toContain('Shift accepted (s-1)')
+        expect(requests[3]).toContain(JSON.stringify('<shift id="s-1">').slice(1, -1))
+        expect(requests[3]).toContain(JSON.stringify('<letter shift="s-1">').slice(1, -1))
+        expect(requests[3]).not.toContain('s-0000000000000001')
         expect(requests[3]?.split('Unique fixture letter body').length).toBe(2)
         expect(requests[3]?.split('how the shift mod works:').length).toBe(2)
         expect(requests[3]?.split('Acceptance marker').length).toBe(2)
