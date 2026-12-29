@@ -1,5 +1,13 @@
 export default {
   home: 'Главная',
+  homeOverview: 'Обзор',
+  homeFull: 'Открыть полностью',
+  homeList: 'К списку',
+  homeLetter: 'Письмо',
+  homePrevious: 'Предыдущий раздел',
+  homeNext: 'Следующий раздел',
+  homeUnavailable: 'Не удалось загрузить раздел.',
+  homePreviewFailed: 'Не удалось открыть запись.',
   homeFiles: 'Документы',
   homeNoFiles: 'На карте пока нет документов.',
   homeNoNotes: 'На карте пока нет аннотаций.',

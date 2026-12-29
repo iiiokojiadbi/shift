@@ -14,9 +14,13 @@ Agents maintain project knowledge while they work, even with the workspace close
 
 Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the global catalog. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
 
-The first visit to a project opens **Home**. Scroll anywhere on the canvas to move the three columns together. The document list shows paths and file descriptions. The annotation list shows numbers and captions. Between them, **Shifts** lists saved descriptions with local times, newest first. Select a shift for [the full details and delivery status](workspace-context.md#read-saved-shifts). The arrow beside **Documents** opens the full project map.
+The first visit to a project opens the **Home** canvas. Documents, shifts and annotations start in view on a wide screen. Scroll sideways or use the arrows to bring cases, ideas and decisions into view. Each arrow stops when the outermost list on its side is fully visible. Vertical scrolling moves the lists together. Search the canvas by path, number, title or description.
 
-Search across the lists by file path, annotation number, shift ID or description. Select a result and use **Back** to return to your search. On a large screen, drag the background to move the canvas. The hand tool also lets you drag over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the top. On a phone, use the section names below search to jump between lists.
+Select a heading to read the first matching item or select a row to start there. The list moves to the right of the reader. On a phone, use **Show list** to switch items. Scroll horizontally between sections or use the left and right arrow keys on the tabs. Select the active tab again, choose **Overview** or press Escape to return to the canvas.
+
+**Shifts** lists saved descriptions with local times, newest first. The reader shows the archived letter. Open [the full shift](workspace-context.md#read-saved-shifts) to check what the client prepared and whether it confirmed delivery. Use **Open full view** for existing tools such as editing and source checks.
+
+On a large screen, drag the background to move the canvas. The hand tool also lets you drag over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the initial columns.
 
 Open the menu to reach the board and other sections. Choose **Home** in the sidebar to return to the canvas. Select the project name on Home or **Projects** at the top of the sidebar to open another registered project in the same window. The catalog uses the full window and keeps open project tabs in the header.
 

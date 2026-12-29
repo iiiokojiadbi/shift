@@ -1,135 +1,110 @@
 import { render } from '@solidjs/web'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
-import { shiftLabel } from '../../core/src/layout'
-import { shiftMetadata } from '../../core/src/shift/about'
-import { Change, Folder, Pencil } from './home-art'
+import { browser, drawings } from './home-browser'
+import { cards, type Home, type Item, labels, loadSection, matches, type Section, sections } from './home-sections'
 import { locale, t } from './i18n'
-import { icon, run } from './ui'
+import { api, icon, run } from './ui'
 import styles from './home.module.css'
 
-interface Row {
-  line: string
-  path: string
-  label?: string
-}
-interface Snapshot {
-  about: string
-  id: string
-  state: string
-}
-interface Home {
-  unavailable: boolean
-  position: { query: string; scroll: number }
-  documents: Row[]
-  notes: Row[]
-  history: Promise<Snapshot[]>
-  open: (path: string) => Promise<void>
-  shift: (id: string) => Promise<void>
-  show: (page: 'map' | 'history' | 'home') => Promise<void>
-  dismissMenu: () => void
-}
+type Choose = (section: Section, key?: string) => void
 
-function entry(row: Row) {
-  const search = row.line.toLowerCase()
-  if (!row.label) {
-    const description = row.line.slice(row.path.length + 4).replace(/^ — /, '')
-    return { ...row, title: row.path, description, search, review: false }
+function source(home: Home, section: Section) {
+  const [rows, setRows] = createSignal<Item[] | null>()
+  let requested = 0
+  async function load() {
+    const version = ++requested
+    setRows(undefined)
+    const result = await loadSection(home, section).catch(() => null)
+    if (version === requested) setRows(result)
   }
-  const caption = row.line.slice(row.label.length + 3)
-  const review = caption.startsWith('· review ')
-  const [title, ...detail] = caption.replace(/^· review /, '').split(' — ')
-  return { ...row, title: title || row.label, description: detail.join(' — '), search, review }
+  void load()
+  if (section === 'cases')
+    home.listen(updated => {
+      requested++
+      setRows(cards(updated))
+    })
+  function retry() {
+    if (section === 'files' || section === 'notes') return run(() => home.show('home'))
+    if (section === 'shifts') home.history = api(home.root + 'history')
+    void load()
+  }
+  return { read: rows, retry }
 }
 
-function Index(props: { home: Home; note?: boolean; query: string }) {
-  const rows = (props.note ? props.home.notes : props.home.documents).map(entry)
-  const matches = createMemo(() => rows.filter(row => row.search.includes(props.query)))
-  const title = () => t(props.note ? 'annotations' : 'homeFiles')
+function Column(props: { section: Section; home: Home; source: ReturnType<typeof source>; select: Choose; query: string }) {
+  const { section, home, source } = props
+  const Drawing = drawings[section]
+  const title = () => t(labels[section])
+  const filtered = createMemo(() => source.read()?.filter(item => matches(item, props.query)) ?? [])
+  const page = { files: 'map', shifts: 'history', cases: 'cases', ideas: 'ideas', decisions: 'decisions', notes: null } as const
+  const target = page[section]
+  const action = () => t(section === 'files' ? 'projectMap' : section === 'cases' ? 'cases' : labels[section])
+  const empty = () =>
+    t(
+      props.query
+        ? 'homeEmpty'
+        : section === 'shifts'
+          ? 'homeNoShifts'
+          : section === 'files'
+            ? 'homeNoFiles'
+            : section === 'notes'
+              ? 'homeNoNotes'
+              : 'empty',
+    )
   return (
-    <section class={styles.index} data-column={props.note ? 'notes' : 'files'} aria-label={title()}>
+    <section class={styles.index} data-column={section} aria-label={title()}>
       <div class={styles.heading}>
-        {props.note ? <Pencil /> : <Folder />}
-        <h2>{title()}</h2>
-        <span>{matches().length}</span>
-        {!props.note && (
-          <button title={t('projectMap')} aria-label={t('projectMap')} onClick={() => run(() => props.home.show('map'))}>
+        <h2>
+          <button onClick={() => props.select(section)}>
+            <Drawing />
+            <span>{title()}</span>
+          </button>
+        </h2>
+        <span>{filtered().length}</span>
+        {target && (
+          <button title={action()} aria-label={action()} onClick={() => run(() => home.show(target))}>
             {icon('openFile')}
           </button>
         )}
       </div>
-      <Show when={!props.home.unavailable} fallback={<p>{t('homeNoIndex')}</p>}>
-        <For each={matches()}>
-          {row => (
-            <button class={styles.row} onClick={() => run(() => props.home.open(row.path))}>
-              {row.label ? <b>{row.label}</b> : icon('file')}
-              <span>
-                <strong>{row.title}</strong>
-                {row.review && <span class={styles.review}>{t('sizeReview')}</span>}
-                {row.description && <small>{row.description}</small>}
-              </span>
-            </button>
-          )}
-        </For>
-        <Show when={!matches().length}>
-          <p>{t(props.query ? 'homeEmpty' : props.note ? 'homeNoNotes' : 'homeNoFiles')}</p>
-        </Show>
+      <Show when={!filtered().length}>
+        <p>{source.read() === undefined ? t('loadingLinks') : source.read() === null ? t('homeUnavailable') : empty()}</p>
       </Show>
-    </section>
-  )
-}
-
-function summary(row: Snapshot) {
-  const metadata = shiftMetadata(row.about)
-  const label = shiftLabel(row.id)
-  const at = metadata.get('at')
-  const message = metadata.get('description') || (row.about.startsWith('---') ? '' : row.about)
-  const status = row.state && row.state !== 'complete' ? metadata.get('result') || row.state : undefined
-  return { id: row.id, label, message, at, status, search: (label + ' ' + message).toLowerCase() }
-}
-
-function Timeline(props: { home: Home; query: string }) {
-  const [rows, setRows] = createSignal<ReturnType<typeof summary>[] | null>()
-  void props.home.history.then(
-    list => setRows(list.toReversed().map(summary)),
-    () => setRows(null),
-  )
-  const matches = createMemo(() => rows()?.filter(row => row.search.includes(props.query)) ?? [])
-  return (
-    <section class={styles.timeline} data-column="shifts" aria-label={t('history')}>
-      <div class={styles.heading}>
-        <Change />
-        <h2>
-          <button onClick={() => run(() => props.home.show('history'))}>
-            {t('history')}
-            {icon('openFile')}
-          </button>
-        </h2>
-      </div>
-      <For each={matches()}>
+      <For each={filtered()}>
         {row => (
-          <button class={styles.message} onClick={() => run(() => props.home.shift(row.id))}>
-            <span>
-              <strong>{row.label}</strong>
-              {row.at && Number.isFinite(Date.parse(row.at)) && (
-                <time datetime={row.at}>
-                  {new Date(row.at).toLocaleString(locale(), {
-                    day: 'numeric',
-                    month: 'short',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hourCycle: 'h23',
-                  })}
-                </time>
-              )}
-            </span>
-            {row.message}
-            {row.status && <small class={styles.status}>{row.status}</small>}
+          <button class={section === 'shifts' ? styles.message : styles.row} onClick={() => props.select(section, row.key)}>
+            {section === 'shifts' ? (
+              <span class={styles.messageBody}>
+                <span>
+                  <strong>{row.label}</strong>
+                  {row.at && Number.isFinite(Date.parse(row.at)) && (
+                    <time datetime={row.at}>
+                      {new Date(row.at).toLocaleString(locale(), {
+                        day: 'numeric',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hourCycle: 'h23',
+                      })}
+                    </time>
+                  )}
+                </span>
+                {row.title}
+                {row.status && <small class={styles.status}>{row.status}</small>}
+              </span>
+            ) : (
+              <>
+                {row.label ? <b>{row.label}</b> : icon(section === 'files' ? 'file' : section === 'ideas' ? 'ideas' : 'shield')}
+                <span>
+                  <strong>{row.title}</strong>
+                  {row.review && <span class={styles.review}>{t('sizeReview')}</span>}
+                  {row.description && <small>{row.description}</small>}
+                </span>
+              </>
+            )}
           </button>
         )}
       </For>
-      <Show when={rows() !== undefined && !matches().length}>
-        <p>{t(rows() === null ? 'homeNoHistory' : props.query ? 'homeEmpty' : 'homeNoShifts')}</p>
-      </Show>
     </section>
   )
 }
@@ -139,40 +114,58 @@ export function renderHome(content: HTMLElement, home: Home) {
     const [query, changeQuery] = createSignal(home.position.query)
     let restore = true
     function setQuery(value: string) {
+      home.cancel()
       restore = false
       home.position.query = value
-      center()
+      if (tabs.overview()) viewport.scrollTop = 0
       changeQuery(value)
     }
     const search = () => query().trim().toLowerCase()
+    const sources = Object.fromEntries(sections.map(key => [key, source(home, key)])) as Record<Section, ReturnType<typeof source>>
+    const tabs = browser(home, search, sources)
     const [hand, setHand] = createSignal(false)
     const [zoom, setZoom] = createSignal(100)
     let viewport!: HTMLDivElement
     let field!: HTMLInputElement
     let drag: { id: number; x: number; y: number } | undefined
     const compact = matchMedia('(max-width: 800px), (max-height: 660px)')
-    function jump(column: string) {
-      restore = false
-      const section = viewport.querySelector<HTMLElement>('[data-column="' + column + '"]')
-      if (!section) return
-      section.tabIndex = -1
-      section.focus({ preventScroll: true })
-      viewport.scrollTop += section.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+
+    const [middle, setMiddle] = createSignal<Section>(home.position.center ?? 'shifts')
+    const [atStart, setStart] = createSignal(false)
+    const [atEnd, setEnd] = createSignal(false)
+    const columns = () => Array.from(viewport.querySelectorAll<HTMLElement>('[data-column]'))
+    function offset(node: HTMLElement) {
+      const rect = node.getBoundingClientRect()
+      return rect.left + rect.width / 2 - viewport.getBoundingClientRect().left - viewport.clientWidth / 2
+    }
+    function align(section: Section, smooth = false) {
+      const node = columns()[sections.indexOf(section)]
+      if (!node) return
+      if (!smooth) setMiddle(section)
+      viewport.scrollTo({
+        left: viewport.scrollLeft + offset(node),
+        behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant',
+      })
+    }
+    function neighbor(delta: number) {
+      const key = sections[sections.indexOf(middle()) + delta]
+      return key ? t(labels[key]) : undefined
+    }
+    function moveBy(delta: number) {
+      const key = sections[sections.indexOf(middle()) + delta]
+      if (key) align(key, true)
     }
     function center() {
-      if (compact.matches) {
-        viewport.scrollTo(0, 0)
-        return
-      }
-      viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2
+      restore = false
+      align('shifts')
       viewport.scrollTop = 0
     }
     function scale(value: number) {
       const scroll = viewport.scrollTop / zoom()
       setZoom(value)
       viewport.style.setProperty('--zoom', String(value / 100))
-      center()
-      if (!compact.matches) viewport.scrollTop += scroll * value
+      align(middle())
+      viewport.scrollTop = scroll * value
     }
     function start(event: PointerEvent) {
       if (
@@ -198,9 +191,23 @@ export function renderHome(content: HTMLElement, home: Home) {
       delete viewport.dataset.moving
     }
     const view = (
-      <div class={styles.canvas} data-canvas="">
+      <div
+        class={styles.canvas}
+        data-canvas=""
+        data-mode={tabs.overview() ? 'overview' : 'section'}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !tabs.overview() && !event.defaultPrevented && !document.body.classList.contains('expanded')) {
+            event.preventDefault()
+            tabs.back()
+          }
+        }}
+      >
         <div class={styles.backdrop} onClick={home.dismissMenu} />
         <div class={styles.controlBar}>
+          <button hidden={tabs.overview()} class="back" onClick={tabs.back}>
+            {icon('left')}
+            {t('homeOverview')}
+          </button>
           <div class={styles.find}>
             {icon('search')}
             <input
@@ -225,7 +232,7 @@ export function renderHome(content: HTMLElement, home: Home) {
               </button>
             </Show>
           </div>
-          <div class={styles.tools}>
+          <div class={styles.tools} hidden={!tabs.overview()}>
             <button
               title={t('homeSelect')}
               aria-label={t('homeSelect')}
@@ -258,44 +265,75 @@ export function renderHome(content: HTMLElement, home: Home) {
             </button>
           </div>
         </div>
-        <div class={styles.jumps}>
-          <button onClick={() => jump('files')}>{t('homeFiles')}</button>
-          <button onClick={() => jump('shifts')}>{t('history')}</button>
-          <button onClick={() => jump('notes')}>{t('annotations')}</button>
-        </div>
+        {tabs.bar()}
         <Show when={home.unavailable}>
           <button class={styles.retry} onClick={() => run(() => home.show('home'))}>
             {t('homeNoIndex')} {t('homeRetry')}
           </button>
         </Show>
-        <div
-          class={styles.viewport}
-          ref={node => {
-            viewport = node
-          }}
-          data-hand={hand() ? '' : undefined}
-          onPointerDown={start}
-          onPointerMove={move}
-          onLostPointerCapture={stop}
-        >
-          <div class={styles.space}>
-            <div class={styles.scene}>
-              <Index home={home} query={search()} />
-              <Timeline home={home} query={search()} />
-              <Index note home={home} query={search()} />
+        <div class={styles.stage}>
+          <button
+            hidden={!tabs.overview()}
+            class={styles.prev}
+            aria-label={t('homePrevious')}
+            title={neighbor(-1)}
+            disabled={atStart()}
+            onClick={() => moveBy(-1)}
+          >
+            {icon('left')}
+          </button>
+          <button
+            hidden={!tabs.overview()}
+            class={styles.next}
+            aria-label={t('homeNext')}
+            title={neighbor(1)}
+            disabled={atEnd()}
+            onClick={() => moveBy(1)}
+          >
+            {icon('right')}
+          </button>
+          <div
+            class={styles.viewport}
+            inert={!tabs.overview()}
+            ref={node => {
+              viewport = node
+            }}
+            data-hand={hand() ? '' : undefined}
+            onPointerDown={start}
+            onPointerMove={move}
+            onLostPointerCapture={stop}
+          >
+            <div class={styles.space}>
+              <div class={styles.scene}>
+                {sections.map(section => (
+                  <Column section={section} select={tabs.select} home={home} source={sources[section]} query={search()} />
+                ))}
+              </div>
             </div>
           </div>
+          {tabs.panels()}
         </div>
       </div>
     )
     onSettled(() => {
+      function edges() {
+        const items = columns()
+        const bounds = viewport.getBoundingClientRect()
+        setStart(items[0]!.getBoundingClientRect().left >= bounds.left - 1 || viewport.scrollLeft <= 1)
+        setEnd(
+          items.at(-1)!.getBoundingClientRect().right <= bounds.right + 1 ||
+            viewport.scrollWidth - viewport.scrollLeft <= viewport.clientWidth + 1,
+        )
+      }
       function resize() {
         const saved = home.position.scroll
         if (compact.matches) setHand(false)
         scale(compact.matches ? 100 : zoom())
         viewport.scrollTop = (saved * zoom()) / 100
+        edges()
       }
-      center()
+      align(middle())
+      edges()
       const { scroll } = home.position
       viewport.scrollTop = scroll
       // The timeline loads separately. A short map can clamp the restored offset
@@ -311,13 +349,23 @@ export function renderHome(content: HTMLElement, home: Home) {
           () => {},
         )
       }
+      let previousLeft = -1
       const remember = () => {
         home.position.scroll = (viewport.scrollTop * 100) / zoom()
+        if (previousLeft === viewport.scrollLeft) return
+        previousLeft = viewport.scrollLeft
+        edges()
+        const nearest = columns().reduce((a, b) => (Math.abs(offset(a)) < Math.abs(offset(b)) ? a : b))
+        home.position.center = nearest.dataset.column as Section
+        setMiddle(home.position.center)
       }
       viewport.addEventListener('scroll', remember)
+      const observer = new ResizeObserver(edges)
+      observer.observe(viewport.firstElementChild!)
       window.addEventListener('resize', resize)
       return () => {
         viewport.removeEventListener('scroll', remember)
+        observer.disconnect()
         window.removeEventListener('resize', resize)
       }
     })

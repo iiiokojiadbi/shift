@@ -1,5 +1,13 @@
 export default {
   home: 'Home',
+  homeOverview: 'Overview',
+  homeFull: 'Open full view',
+  homeList: 'Show list',
+  homeLetter: 'Letter',
+  homePrevious: 'Previous section',
+  homeNext: 'Next section',
+  homeUnavailable: 'Could not load this section.',
+  homePreviewFailed: 'Could not open this item.',
   homeFiles: 'Documents',
   homeNoFiles: 'No documents on the map yet.',
   homeNoNotes: 'No annotations on the map yet.',

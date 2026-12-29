@@ -30,3 +30,31 @@ export function Pencil() {
     </svg>
   )
 }
+
+export function Checklist() {
+  return (
+    <svg viewBox="0 0 44 40" class={styles.sketch} aria-hidden="true">
+      <path fill="var(--leaf)" d="M7 6 36 4l2 32L8 38z" />
+      <path fill="var(--rose)" d="m14 3 14-1 1 8-15 1z" />
+      <path d="m12 18 3 3 5-7m-7 14 3 3 5-7M24 18l7-1m-6 11 7-1" />
+    </svg>
+  )
+}
+
+export function Bulb() {
+  return (
+    <svg viewBox="0 0 44 40" class={styles.sketch} aria-hidden="true">
+      <path fill="var(--peach)" d="M17 29c1-7-8-7-6-16C13 1 32 2 33 14c1 8-7 9-6 14z" />
+      <path d="m18 32 8-1m-6 5 5-1M7 17H2m7-9L5 5m31 4 4-4m-2 12h4m-22 9-2-9 5 3 4-4-3 11" />
+    </svg>
+  )
+}
+
+export function Seal() {
+  return (
+    <svg viewBox="0 0 44 40" class={styles.sketch} aria-hidden="true">
+      <path fill="var(--violet)" d="M6 7Q14 6 22 2q8 5 16 6-1 23-16 29C11 32 7 24 6 7Z" />
+      <path d="m14 18 6 6 10-12M9 10q0 15 12 23" />
+    </svg>
+  )
+}

@@ -417,7 +417,7 @@ async function followReference(href) {
   if (currentDraft) close()
   if (kind === '#doc') return open.document(key, heading && decodeURIComponent(heading))
   if (kind === '#shift') return open.shift(key)
-  await show('ideas')
+  if (!(await show('ideas'))) return
   const item = document.querySelector(`[data-idea="${CSS.escape(key)}"]`)
   if (!item) throw Error(t('noTarget'))
   item.focus({ preventScroll: true })
@@ -450,8 +450,11 @@ function setDialog(draft, links, candidates) {
       setDialog(null)
       if (views.active?.board) await refreshVisible(true)
       if (!['cases', 'list'].includes(page)) {
-        const active = await api(`${path}?view=board`)
-        if (project === selected) index('cases', active)
+        // The dialog has already closed. A later save can finish before this read.
+        const pending = api(`${path}?view=board`)
+        latestCaseRead = pending
+        const active = await pending
+        if (project === selected && latestCaseRead === pending) index('cases', active)
       }
     },
   })
@@ -484,6 +487,7 @@ async function overview(projects) {
   if (!known.length) content.append(el('p', () => t('noProjects'), 'empty'))
 }
 const homePositions = new Map()
+let refreshHomeCases, latestCaseRead
 let sizeRole = 'main'
 const sizeReports = new Map()
 function sectionPath(key) {
@@ -551,7 +555,7 @@ async function activate(id) {
     window.scrollTo(0, 0)
     watch({ section, etag: view.etag, board })
     board.switchProject(key, view.data, preferences)
-  } else render(key, section, view.data, view.etag)
+  } else render(key, section, view.data, view.etag, active)
 }
 function readIndex(data) {
   const map = data?.map
@@ -566,6 +570,8 @@ function readIndex(data) {
 function index(key, data) {
   if (key === 'map' || key === 'home') readIndex(data)
   else if (['cases', 'list'].includes(key)) {
+    latestCaseRead = undefined
+    refreshHomeCases?.(data)
     if (caseCount !== data.length) {
       caseCount = data.length
       translateLabels(nav)
@@ -618,13 +624,14 @@ async function show(key) {
   }
   resetView()
   render(key, section, data, etag)
+  return true
 }
 function visibleRecords(key, data) {
   if (key === 'journal') return data.filter(item => item.kind === 'read')
   if (key === 'contexts') return data.filter(item => item.kind !== 'read')
   return data
 }
-function render(key, section, data, etag) {
+function render(key, section, data, etag, activeCases) {
   if (key === 'home') {
     const collapsed = document.body.classList.contains('collapsed')
     document.body.classList.remove('collapsed')
@@ -640,7 +647,18 @@ function render(key, section, data, etag) {
     })
     title.replaceChildren(picker)
     if (!homePositions.has(selected)) homePositions.set(selected, { query: '', scroll: 0 })
+    const root = endpoint('')
     const home = renderHome(content, {
+      root,
+      activeCases,
+      cancel: views.cancel,
+      listen: update => {
+        latestCaseRead = undefined
+        refreshHomeCases = update
+      },
+      edit,
+      follow: followReference,
+      document: open.document,
       unavailable: data === null,
       position: homePositions.get(selected),
       documents: [...always, ...docs],
@@ -652,6 +670,7 @@ function render(key, section, data, etag) {
       dismissMenu,
     })
     dispose = () => {
+      refreshHomeCases = undefined
       home()
       title.textContent = project
       document.body.classList.remove('on-home')

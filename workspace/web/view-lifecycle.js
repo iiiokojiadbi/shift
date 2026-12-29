@@ -9,14 +9,18 @@ export function viewLifecycle({ editor, hidden, editing, dragging, fetchView, pu
     return () => id === generation
   }
 
-  async function load(start, replace = true) {
-    // A blocked choice still supersedes earlier requests. Saving the draft
-    // later must not let an old response replace the updated page.
+  // Local navigation (such as selecting another preview) can also
+  // supersede a pending transition without loading a new view.
+  function cancel() {
     generation++
     if (locked) {
       locked.inert = false
       locked = null
     }
+  }
+
+  async function load(start, replace = true) {
+    cancel()
     if (replace && guard && !guard()) return
     const accepted = current()
     locked = replace && editor()
@@ -75,6 +79,7 @@ export function viewLifecycle({ editor, hidden, editing, dragging, fetchView, pu
     load,
     overlay: start => load(start, false),
     current,
+    cancel,
     watch,
     refresh,
   }
