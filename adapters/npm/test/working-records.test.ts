@@ -77,6 +77,10 @@ async function begin(root: string) {
   if ('deny' in result) throw new Error(result.deny)
   return result.result
 }
+async function readRevision(root: string, name: string) {
+  return (await edit(root, { name, numbered: true })).split('\n')[0]!
+}
+
 async function createNote(root: string, replacement: string, places: object[] = []) {
   const input = { annotation: 'new', replacement, places }
   const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...input }))
@@ -2458,7 +2462,7 @@ test('source bindings narrow mechanism checks, verify explicitly and notify each
   await writeFile(src, text)
   await applyText(root, mechanismName, mechanism)
   const binding = { path, reason: 'Tested a retry after delivery.', sources: [{ path: 'src.ts', symbol: 'deliver' }] }
-  const preview = await saveSources(await project(root), binding)
+  const preview = await saveSources(await project(root), binding, await readRevision(root, mechanismName))
   expect(await readMechanism(root)).not.toContain('Unverified')
   await saveSources(await project(root), binding, preview.revision)
   expect((await sourceInventory(await project(root), 'src.ts')).map(row => row.reason)).toEqual([binding.reason])
@@ -2469,7 +2473,7 @@ test('source bindings narrow mechanism checks, verify explicitly and notify each
   const main = (await changedRecords(await project(root), null, 'other')).seen
   const worker = (await readWorkerContext(await project(root)))?.watch
   expect(worker?.sources).toBeDefined()
-  const old = await saveSources(await project(root), binding)
+  const old = await saveSources(await project(root), binding, await readRevision(root, mechanismName))
   await writeFile(src, text.replace('true', 'false'))
   await expect(saveSources(await project(root), binding, old.revision)).rejects.toThrow('changed')
   expect(await readMechanism(root)).toContain('Recheck sources for #1')
@@ -2479,7 +2483,11 @@ test('source bindings narrow mechanism checks, verify explicitly and notify each
   expect(seen?.notice).toContain('sources need review')
   expect((await changedRecords(await project(root), structuredClone(changed.seen), 'other')).body).toBeNull()
   expect((await readWorkerContext(await project(root), structuredClone(seen?.watch)))?.notice).toBe('')
-  await saveSources(await project(root), binding, (await saveSources(await project(root), binding)).revision)
+  await saveSources(
+    await project(root),
+    binding,
+    (await saveSources(await project(root), binding, await readRevision(root, mechanismName))).revision,
+  )
   expect((await changedRecords(await project(root), structuredClone(changed.seen), 'other')).body).toContain('sources match again')
   expect((await readWorkerContext(await project(root), structuredClone(seen?.watch)))?.notice).toContain('sources match again')
   expect(await readMechanism(root)).toEndWith(
@@ -2520,10 +2528,10 @@ test('shared mark notices separate edits, silent moves, pending places and actua
   for (const notice of await observe()) expect(notice).toContain('#1')
   await writeFile(first, 'Moved\n' + original)
   expect(await observe()).toEqual(['', ''])
-  await save({ annotation: id, replacement: 'Check both after a restart.' })
+  await save({ annotation: id, revision: await readRevision(root, id), replacement: 'Check both after a restart.' })
   for (const notice of await observe()) expect(notice).toContain('by Main')
   await writeFile(other, 'changed')
-  await save({ annotation: id, replacement: 'Check which value survived.' })
+  await save({ annotation: id, revision: await readRevision(root, id), replacement: 'Check which value survived.' })
   for (const notice of await observe()) {
     expect(notice).toContain('by Main')
     expect(notice).toContain('sources need review')
@@ -2532,7 +2540,7 @@ test('shared mark notices separate edits, silent moves, pending places and actua
   expect(await observe()).toEqual(['', ''])
   await writeFile(other, 'other')
   for (const notice of await observe()) expect(notice).toBe('')
-  await save({ annotation: id, replacement: 'Check both.' })
+  await save({ annotation: id, revision: await readRevision(root, id), replacement: 'Check both.' })
   for (const notice of await observe()) expect(notice).toContain('sources match again')
   expect(await observe()).toEqual(['', ''])
 })
@@ -2804,7 +2812,7 @@ test.skipIf(process.platform === 'win32')(
     await writeFile(join(root, 'src.ts'), 'source')
     await writeFile(join(root, 'hidden.md'), 'internal')
     const binding = { path, reason: 'Checked the retry.', sources: [{ path: 'src.ts' }, { path: 'hidden.md' }] }
-    const preview = await saveSources(await project(root), binding)
+    const preview = await saveSources(await project(root), binding, await readRevision(root, mechanismName))
     await saveSources(await project(root), binding, preview.revision)
     expect((await sourceReports(await project(root), path, false, mechanism))[0]?.state).toBe('match')
     await expect(sourceReports(await project(root), path, false, mechanism.replace('stops', 'allows'))).rejects.toThrow('changed')
@@ -2843,7 +2851,7 @@ test('named section reads keep code links only from the selected subtrees', asyn
       sources: [{ path: file, symbol: 'run', focus: true }],
     }
     const p = await project(root)
-    await saveSources(p, draft, (await saveSources(p, draft)).revision)
+    await saveSources(p, draft, (await saveSources(p, draft, await readRevision(root, name))).revision)
   }
   expect(await edit(root, { name, sections: ['First'] })).toBe(await edit(root, { name, section: 'First' }))
   const chosen = await edit(root, { name, sections: ['Last', 'First'] })
@@ -2869,13 +2877,16 @@ test('source bindings for separate annotations stay outside the map and warn on 
   const claims = []
   for (const body of ['Check the output.', 'A stale build.']) {
     const note = await createNote(root, '# Build\n## Test\n### Verify\n' + body)
-    claims.push({ path: '.shift/annotations/' + note.id.slice(1) + '.md', section, reason, sources: [{ path: check }] })
+    claims.push({
+      revision: note.revision,
+      binding: { path: '.shift/annotations/' + note.id.slice(1) + '.md', section, reason, sources: [{ path: check }] },
+    })
   }
   const map = async () => readMapped(await project(root), '.shift/map', undefined, 'worker')
   await sessionFiles(await project(root))
   const before = await map()
-  for (const draft of claims) {
-    const preview = await saveSources(await project(root), draft)
+  for (const { binding: draft, revision } of claims) {
+    const preview = await saveSources(await project(root), draft, revision)
     await saveSources(await project(root), draft, preview.revision)
   }
   expect(await map()).toBe(before)
@@ -3613,7 +3624,7 @@ test('a mark keeps its identity, independent evidence and unresolved places acro
   const other = await change({ annotation: 'new', places: [{ path, lines: '3' }], replacement: 'Another purpose' })
   expect(other.id).not.toBe(annotation)
   const code = { path: source, symbol: 'check' }
-  const field = { annotation, places: [code], replacement: 'Did the suite run?' }
+  const field = { annotation, revision: mark.revision, places: [code], replacement: 'Did the suite run?' }
   const stale = JSON.parse(await edit(root, { action: 'prepare', ...field }))
   await writeFile(join(root, source), 'export const check = false\n')
   await expect(edit(root, { ...field, action: 'annotate', revision: stale.revision })).rejects.toThrow('changed')
@@ -3643,7 +3654,7 @@ test('a mark keeps its identity, independent evidence and unresolved places acro
   expect(update?.notice).toContain('sources need review')
   expect(update?.notice).not.toContain(other.id)
   expect(await read()).toContain('unavailable')
-  await change({ annotation, replacement: 'Changed question' })
+  await change({ annotation, revision: withBook.revision, replacement: 'Changed question' })
   await writeFile(join(root, source), 'export const check = true\n')
   expect(await read()).toContain('changed')
   await writeFile(join(root, source), 'export const check = false\n')
@@ -4160,10 +4171,10 @@ test('mark checks follow the active record store and refuse stale map snapshots'
     const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...fields }))
     return JSON.parse(await edit(root, { action: 'annotate', ...fields, revision }))
   }
-  await save({ annotation: 'new', places: [{ name }] })
+  const saved = await save({ annotation: 'new', places: [{ name }] })
   const stale = await project(root)
   await stale.working?.all()
-  await save({ annotation: '#1', replacement: 'Which settings?' })
+  await save({ annotation: '#1', revision: saved.revision, replacement: 'Which settings?' })
   const read = TOOLS.find(tool => tool.name === 'shift_read')!
   let advanced = false
   const result = await read.run(
@@ -4192,7 +4203,7 @@ test('mark review stays scoped and missing map reads follow explicit places once
   await writeFile(join(root, 'fixture.ts'), 'export const check = true')
   await begin(root)
   const save = async (annotation: string, places: object[], replacement = '') => {
-    const input = { annotation, places, replacement }
+    const input = { annotation, places, replacement, revision: annotation === 'new' ? undefined : await readRevision(root, annotation) }
     const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...input }))
     return JSON.parse(await edit(root, { action: 'annotate', ...input, revision })).id
   }
@@ -4438,7 +4449,7 @@ test('annotation pages continue after a retired ID without consuming the map or 
   await save({ annotation: 'new', replacement: 'Mention only: ' + guide })
   const notes = []
   for (let n = 0; n < 21; n++) notes.push(await save({ annotation: 'new', places, replacement: 'Check ' + n }))
-  await save({ annotation: '#2', replacement: 'Edited first' })
+  await save({ annotation: '#2', revision: notes[0].revision, replacement: 'Edited first' })
   expect(await edit(root, review)).toContain('1 annotation · 1 to review')
   await writeFile(join(root, source), 'export const enabled = false\n')
   const first = await edit(root, path)
@@ -4577,11 +4588,20 @@ test('source queries use map names and literal paths and separate review from un
     sources: [{ path: './runbook', lines: '1', focus: true }],
   }
   const draft = ['source', '--from', '-', '--json']
-  const rev = JSON.parse(cli(draft, binding)).revision
+  const owner = JSON.parse(cli(['backup', 'read', name, '--json']))
+  expect(owner.text).toContain('Cache.')
+  expect(() => cli(draft, binding)).toThrow('revision')
+  const rev = JSON.parse(cli([...draft, '--revision', owner.revision], binding)).revision
+  expect(rev).toStartWith('s-')
   expect(() => cli(draft, { ...binding, path: key })).toThrow('annotation ID')
   cli([...draft, '--revision', rev], binding)
+  expect(() => cli([...draft, '--revision', owner.revision], { ...binding, sources: [] })).toThrow('revision')
   const recheck = ['source', '--recheck', name, binding.section, '--json']
-  const saved = JSON.parse(cli(recheck))
+  expect(() => cli(recheck)).toThrow('revision')
+  const beforeEdit = JSON.parse(cli(['backup', 'read', name, '--json']))
+  await edit(root, { action: 'replace', name, revision: beforeEdit.revision, find: 'Retry.', replacement: 'Only retry once.' })
+  expect(() => cli([...recheck, '--revision', beforeEdit.revision])).toThrow('revision')
+  const saved = JSON.parse(cli([...recheck, '--revision', await readRevision(root, name)]))
   expect(saved).toMatchObject({ path: name, reason: binding.reason, sources: [{ path: 'runbook', lines: '1', focus: true }] })
   expect(() => cli([...recheck, '--from', '-'], binding)).toThrow('Usage')
   expect(() => cli(['source', '--recheck', name])).toThrow('selections')
@@ -4620,6 +4640,14 @@ test('source queries use map names and literal paths and separate review from un
   cli([...repeat, '--revision', verified.revision])
   expect(query('--review', path)).toEqual([])
   expect(query('--review', name)).toHaveLength(1)
+  const route = [{ path: 'src.ts', routeOnly: true }]
+  const bookmark = await createNote(root, '', route)
+  const advice = await createNote(root, 'Consider retrying.', route)
+  expect(query(bookmark.id)[0].state).toBe('route')
+  expect(query('--review', bookmark.id)).toEqual([])
+  expect(query('--review', advice.id)[0].state).toBe('unverified')
+  await rm(join(root, 'src.ts'))
+  expect(query('--review', bookmark.id)[0].sources[0].state).toBe('unavailable')
   expect(cli(['map', '--help'])).toContain('shift_sizes')
   expect(cli(['records', '--help'])).toContain('sft map')
 }, 30000)
@@ -4709,7 +4737,7 @@ test('independent mark preparations allocate IDs on save and only an identical r
   expect(await edit(root, { annotation: 'review' })).toContain('2 annotations')
   await write(original)
   const change = { annotation: '#2', replacement: 'Updated independently.' }
-  await save(change, await prepare(change))
+  await save(change, await prepare({ ...change, revision: JSON.parse(receipt).revision }))
   await expect(save(first, a)).rejects.toThrow('edited or removed')
   expect(await edit(root, { annotation: '#2' })).toContain('Updated independently.')
   const saved = JSON.parse(await save(first, c))
@@ -4758,7 +4786,7 @@ test('a directly selected mechanism section precedes record-wide starting points
   for (const section of [undefined, 'Delivery → Flow']) {
     const sources = (section ? symbols.slice(3) : symbols.slice(0, 3)).map(symbol => ({ path: 'src.ts', symbol, focus: true }))
     const draft = { path: mechanismPath, section, sources, reason: 'Checked the flow.' }
-    const preview = await saveSources(await project(root), draft)
+    const preview = await saveSources(await project(root), draft, await readRevision(root, mechanismName))
     await saveSources(await project(root), draft, preview.revision)
   }
   const result = await readMechanism(root, { section: 'Flow' })
@@ -5030,13 +5058,20 @@ test('glossary bindings follow the internal term and ignore unrelated project fi
 
 async function recheckNote(root: string) {
   const binding = await existingBinding(await project(root), mechanismPath)
-  const preview = await saveSources(await project(root), binding, undefined, { recheck: true })
+  const preview = await saveSources(await project(root), binding, await readRevision(root, mechanismName), { recheck: true })
   await saveSources(await project(root), binding, preview.revision, { recheck: true })
   return preview
 }
 const flowOnly = mechanism.replace('## Entry points\n- `src.ts` — deliver\n', '')
 async function publishBinding(root: string, draft: Record<string, unknown>) {
-  const preview = JSON.parse(await edit(root, draft))
+  const preview = JSON.parse(
+    await edit(
+      root,
+      draft.action === 'bind' && typeof draft.name === 'string' && draft.name.startsWith('#')
+        ? { ...draft, revision: await readRevision(root, draft.name) }
+        : draft,
+    ),
+  )
   expect(preview.revision).toMatch(/^s-/)
   const result = JSON.parse(await edit(root, { ...draft, revision: preview.revision }))
   return { preview, result }
@@ -5153,7 +5188,7 @@ test('a sixth implementation remains checked, a registry covers additions and on
   const initial = await publishBinding(root, { ...draft, sources: sources.slice(0, 5) })
   expect(initial.preview.advice).toBeUndefined()
   expect((await publishBinding(root, draft)).preview.advice).toContain('5 → 6')
-  expect(JSON.parse(await edit(root, draft)).advice).toBeUndefined()
+  expect(JSON.parse(await edit(root, { ...draft, revision: await readRevision(root, name) })).advice).toBeUndefined()
   const read = () => readMechanism(root, { sources: 'map' }, true)
   const out = await read()
   expect(out).toContain('host6.ts')
@@ -5204,7 +5239,7 @@ test('mark previews suggest one visible overlap and signal growth only when addi
   expect((await prepare('new', { replacement: ' when  to SKIP? ' })).advice).toContain('#1')
   const more = await save('#1', { places: places.slice(5) })
   expect(more.preview.advice).toContain('5 → 6')
-  expect((await prepare('#1', { replacement: 'Why skip?' })).advice).toBeUndefined()
+  expect((await prepare('#1', { revision: more.saved.revision, replacement: 'Why skip?' })).advice).toBeUndefined()
   expect((await prepare('#1', { detach: [6], revision: more.saved.revision, places: places.slice(5) })).advice).toBeUndefined()
   await rm(join(root, 'sample6.ts'))
   expect(await edit(root, { annotation: '#1' })).toContain('unavailable')

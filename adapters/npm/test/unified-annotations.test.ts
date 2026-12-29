@@ -21,6 +21,7 @@ import { existingBinding, saveSources } from '../../../core/src/records/sources'
 import { acceptShift } from '../../../core/src/shift/flows'
 import { afterTurn, FRESH_LOOP, holdShift, type Loop } from '../../../core/src/shift/loop'
 import { nativeContext, nativeShift } from '../../../core/src/shift/native'
+import { prepareShift } from '../../../core/src/shift/preparation'
 import { readDocuments } from '../../../core/src/tools/shift-read'
 import { LETTER } from '../../../core/test/data'
 import { nodeStore } from '../store'
@@ -83,6 +84,274 @@ async function map(p: Project) {
   return (await sessionFiles(p)).find(file => file.name === 'map')?.text ?? ''
 }
 
+test('a full rewrite must start from the revision the editor read, even when clearing text', async () => {
+  const { run, root, save, load } = await workspace()
+  await writeFile(join(root, 'guide.md'), '# Guide')
+  const route = { path: 'guide.md', routeOnly: true }
+  const note = await save({ annotation: 'new', replacement: 'A' })
+  const edit = { action: 'prepare', annotation: note.id, replacement: 'A + C' }
+  const ready = JSON.parse(await run({ ...edit, revision: note.revision }))
+  const writer = TOOLS.find(tool => tool.name === 'shift_record')!
+  const changed = await writer.run(
+    { action: 'replace', name: note.id, revision: note.revision, lines: 'all', replacement: 'A + B' },
+    { project: () => load([], 'editor'), role: 'worker', editShared: true },
+  )
+  expect(changed).toHaveProperty('result')
+  for (const request of [edit, { ...edit, places: [route] }, { ...edit, replacement: '', places: [route] }]) {
+    await expect(run(request)).rejects.toThrow('revision')
+    await expect(run({ ...request, revision: note.revision })).rejects.toThrow('revision')
+  }
+  await expect(run({ ...edit, action: 'annotate', revision: ready.revision })).rejects.toThrow('changed')
+  const linked = await save({ annotation: note.id, places: [route] })
+  expect(await run({ name: note.id })).toContain('A + B')
+  const merged = await save({ annotation: note.id, revision: linked.revision, replacement: 'A + B + C' })
+  expect(await run({ name: note.id })).toContain('A + B + C')
+  await save({ annotation: note.id, revision: merged.revision, replacement: '' })
+  expect(await run({ annotation: note.id })).not.toContain('A + B + C')
+})
+
+test('a bind protects all sources from a stale read, including removals and changes outside the selected section', async () => {
+  const { run, root, save, load } = await workspace()
+  const a = { path: 'a.ts', symbol: 'a' }
+  const b = { path: 'b.ts', symbol: 'b' }
+  for (const { path, symbol } of [a, b]) await writeFile(join(root, path), 'export const ' + symbol + ' = 2')
+  const note = await save({ annotation: 'new', replacement: '## Retry\nTwice\n## Skip\nNever', places: [a] })
+  const bind = { action: 'bind', name: note.id, reason: 'Checked limit.', sources: [a] }
+  const original = JSON.parse(await run({ ...bind, revision: note.revision }))
+  const cached = await load()
+  await cached.working!.headers()
+  const latest = await save({ annotation: note.id, places: [b] })
+  const read = () => run({ annotation: note.id })
+  const both = await read()
+  expect(both).toContain('b.ts')
+  for (const sources of [[a], []]) {
+    await expect(run({ ...bind, sources })).rejects.toThrow('revision')
+    await expect(run({ ...bind, sources, revision: note.revision })).rejects.toThrow('revision')
+    await expect(saveSources(cached, { path: '.shift/annotations/1.md', reason: bind.reason, sources }, note.revision)).rejects.toThrow(
+      'changed',
+    )
+  }
+  await expect(run({ ...bind, revision: original.revision })).rejects.toThrow('changed')
+  expect(await read()).toBe(both)
+  const section = { ...bind, section: 'Retry', revision: latest.revision }
+  const draft = JSON.parse(await run(section))
+  await run({ action: 'replace', name: note.id, revision: latest.revision, lines: '4', replacement: 'Only on Sunday.' })
+  await expect(run(section)).rejects.toThrow('revision')
+  await expect(run({ ...section, revision: draft.revision })).rejects.toThrow('changed')
+  const revision = (await run({ name: note.id, numbered: true })).split('\n')[0]!
+  const preview = JSON.parse(await run({ ...section, revision }))
+  expect(preview.revision).toStartWith('s-')
+  await writeFile(join(root, 'a.ts'), 'export const a = 5')
+  await expect(run({ ...section, revision: preview.revision })).rejects.toThrow('changed')
+  expect(await read()).toContain('b.ts')
+})
+
+test('place counts use the same unit before and after editing several symbols in a file', async () => {
+  const { root, run, save } = await workspace()
+  const path = 'counters.ts'
+  const places = Array.from({ length: 8 }, (_, i) => ({ path, symbol: 'counter' + i }))
+  await writeFile(join(root, path), places.map(s => 'export const ' + s.symbol + ' = 1').join('\n'))
+  const note = await save({ annotation: 'new', replacement: 'Counters', places: places.slice(0, 7) })
+  const prepare = async (fields: object) =>
+    JSON.parse(await run({ action: 'prepare', annotation: note.id, revision: note.revision, ...fields }))
+  const remove = await prepare({ detach: [7] })
+  expect(remove.places).toHaveLength(6)
+  expect(remove.advice).toBeUndefined()
+  expect((await prepare({ replacement: 'Check counters.' })).advice).toBeUndefined()
+  expect((await prepare({ detach: [7], places: places.slice(7) })).advice).toBeUndefined()
+  const reduced = await save({ annotation: note.id, revision: note.revision, detach: [6, 7] })
+  expect((await prepare({ revision: reduced.revision, places: [places[7]] })).advice).toContain('5 → 6')
+})
+
+test('an exact note and selector outrank overlap and a shared route in either order', async () => {
+  const { root, run, save } = await workspace()
+  await writeFile(join(root, 'guide.md'), '# Checks')
+  await writeFile(join(root, 'retry.ts'), 'export const retry = 2')
+  const route = { path: 'guide.md', routeOnly: true }
+  const symbol = { path: 'retry.ts', symbol: 'retry' }
+  const preview = async (fields: object) => JSON.parse(await run({ action: 'prepare', annotation: 'new', ...fields })).advice
+  await save({ annotation: 'new', replacement: 'Check later', places: [route] })
+  expect(await preview({ replacement: 'Check later' })).toBeUndefined()
+  expect(await preview({ places: [route] })).toBeUndefined()
+  await save({ annotation: 'new', replacement: 'When should retries stop?', places: [symbol] })
+  const spec = { annotation: 'new', replacement: 'How many retries?', places: [route, symbol] }
+  const exact = await save(spec)
+  for (const places of [spec.places, spec.places.toReversed()]) {
+    const advice = await preview({ ...spec, places })
+    expect(advice).toContain('Related mark ' + exact.id + ' (same text and place)')
+    expect(advice.match(/Related mark/g)).toHaveLength(1)
+  }
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nexclude=["guide.md"]\n')
+  expect(await preview({ replacement: spec.replacement, places: [symbol] })).toContain('Related mark #2')
+})
+
+test('a related line route follows a unique move and skips a lost selection', async () => {
+  const { root, run, save } = await workspace()
+  const path = 'lines.txt'
+  const body = 'First\nRetry only when the result is unknown.\nLast'
+  await writeFile(join(root, path), body)
+  const input = (lines: string) => ({ annotation: 'new', replacement: 'Retry', places: [{ path, lines, routeOnly: true }] })
+  const advice = async (lines: string) => JSON.parse(await run({ action: 'prepare', ...input(lines) })).advice
+  const note = await save(input('2'))
+  expect(await advice('2-2')).toContain(note.id + ' (same text and place)')
+  await writeFile(join(root, path), 'Heading\n' + body)
+  expect(await advice('3')).toContain(note.id + ' (same text and place)')
+  expect(await advice('2')).toBeUndefined()
+  await writeFile(join(root, path), 'New\nOnly a different passage remains.\nEnd')
+  expect(await advice('2')).toBeUndefined()
+})
+
+test('bookmarks share the response budget and defer to selected starting points', async () => {
+  const { root, run, save } = await workspace()
+  const path = 'places.ts'
+  const routes = Array.from({ length: 11 }, (_, i) => ({ path, symbol: 'route' + i, routeOnly: true }))
+  await writeFile(join(root, path), routes.map(s => 'export const ' + s.symbol + ' = 1').join('\n'))
+  const bookmark = async (first: number, count: number, focus: number) => ({
+    name: (await save({ annotation: 'new', places: routes.slice(first, first + count).map((s, i) => ({ ...s, focus: i >= focus })) })).id,
+  })
+  const plain = await bookmark(0, 3, 3)
+  const late = await bookmark(3, 4, 3)
+  const a = await bookmark(0, 3, 0)
+  const b = await bookmark(7, 3, 0)
+  const claim = await save({
+    annotation: 'new',
+    replacement: '## Check\nInspect the condition.',
+    places: [{ path, symbol: 'route10', focus: true, claim: 'Check' }],
+  })
+  const selected = { name: claim.id, section: 'Check' }
+  for (const reads of [
+    [plain, selected],
+    [selected, plain],
+  ]) {
+    const result = await run({ reads })
+    expect(result).toContain('route10')
+    expect(result.match(/places\.ts/g)).toHaveLength(3)
+  }
+  expect(await run(late)).toContain('route6')
+  const batch = await run({ reads: [a, b] })
+  expect(batch.match(/places\.ts/g)).toHaveLength(3)
+  expect(batch).toContain('shift_read(name="' + b.name + '", sources="map")')
+})
+
+test('working bookmarks stay readable without competing with changed claims or lost routes', async () => {
+  const { root, save, run, load } = await workspace()
+  const path = 'guide.md'
+  const contents = '# Guide\n' + Array.from({ length: 25 }, (_, i) => '## Topic ' + i + '\nHow to run.').join('\n')
+  await writeFile(join(root, path), contents)
+  for (let i = 0; i < 25; i++)
+    await save({
+      annotation: 'new',
+      places: [{ path, section: 'Guide → Topic ' + i, routeOnly: true, note: 'Run the browser suite ' + i }],
+    })
+  const selection = { name: '#1' }
+  const list = () => run({ sources: 'review' })
+  const summary = async () => prepareShift(await load())
+  expect(await list()).toContain('No matching')
+  expect(await summary()).not.toContain('Start with #')
+  expect(await summary()).not.toContain('25 unverified')
+  expect(await map(await load())).toContain('Run the browser suite 0')
+  const before = await changedRecords(await load(), null, 'other')
+  for (const role of ['main', 'worker'] as const) {
+    const plain = await run(selection, [], role)
+    expect(plain).toContain('Run the browser suite 0')
+    expect(plain).not.toMatch(/Unverified|Review sources|\[match\]/)
+    expect(await run({ reads: [selection, { name: '#2' }] }, [], role)).toContain('Run the browser suite 1')
+  }
+  const code = 'retries.ts'
+  await writeFile(join(root, code), 'export const retry = 2')
+  const changed = await save({ annotation: 'new', replacement: 'Two retries.', places: [{ path: code, symbol: 'retry' }] })
+  await writeFile(join(root, code), 'export const retry = 5')
+  expect(await summary()).toContain('Start with ' + changed.id)
+  expect(await list()).toContain('1 pending source check\n[review] shift_read(name="' + changed.id + '"')
+  expect(await run({ annotation: 'review' })).toContain('1 annotation · 1 to review')
+  await rm(join(root, path))
+  const missing = await changedRecords(await load(), structuredClone(before.seen), 'other')
+  expect(missing.body).toContain('Code routes unavailable')
+  expect(await list()).toContain('26 pending source checks')
+  expect(await run(selection)).toContain('Code route unavailable')
+  expect(await summary()).toContain('Unavailable code routes: 25')
+  await writeFile(join(root, path), contents)
+  const recovered = await changedRecords(await load(), structuredClone(missing.seen), 'other')
+  expect(recovered.body).toContain('Code routes are available again for 25 claims')
+  expect(recovered.body).not.toMatch(/sources match again/i)
+  expect(await list()).toContain('1 pending source check')
+}, 15000)
+
+test('review prioritizes changed evidence and broken routes before paging unverified text', async () => {
+  const { root, save, run, load } = await workspace()
+  await writeFile(join(root, 'guide.md'), '# Guide')
+  const route = { path: 'guide.md', routeOnly: true }
+  for (let i = 0; i < 24; i++) await save({ annotation: 'new', replacement: 'Unverified text ' + i, places: [route] })
+  await writeFile(join(root, 'source.txt'), 'original')
+  const changed = await save({ annotation: 'new', replacement: 'Check contents.', places: [{ path: 'source.txt' }] })
+  await writeFile(join(root, 'link.txt'), 'a link')
+  const lost = await save({ annotation: 'new', places: [{ path: 'link.txt', routeOnly: true }] })
+  await rm(join(root, 'link.txt'))
+  await writeFile(join(root, 'source.txt'), 'new')
+  const first = await run({ sources: 'review' })
+  const lead = first.split('[unverified]')[0]!
+  expect(lead).toContain('[review] shift_read(name="' + changed.id + '"')
+  expect(lead).toContain('[code route unavailable] shift_read(name="' + lost.id + '"')
+  expect(await run({ sources: 'review' }, [], 'worker')).toBe(first)
+  const focus = (await prepareShift(await load())).split('Start with ').at(-1)!.split(', ').slice(0, 2)
+  expect(focus.sort()).toEqual([changed.id, lost.id])
+  const next = first.match(/Next: .*sources="([^"]+)"/)![1]!
+  const last = await run({ sources: next })
+  expect(last).not.toContain('Next:')
+  expect(new Set([...(first + last).matchAll(/name="(#\d+)"/g)].map(m => m[1])).size).toBe(26)
+  await writeFile(join(root, 'source.txt'), 'original')
+  await expect(run({ sources: next })).rejects.toThrow('changed')
+  const cleared = await run({ sources: 'review', path: 'guide.md' })
+  expect(cleared).toContain('24 pending source checks')
+  expect(cleared).not.toContain('link.txt')
+}, 15000)
+
+test('a whole-note route does not question independent sections or grant evidence to plain text', async () => {
+  const { root, run, save } = await workspace()
+  await writeFile(join(root, 'guide.md'), '# Guide')
+  await writeFile(join(root, 'check.ts'), 'export const skip = true\nexport const retry = 2')
+  const places = [
+    { path: 'check.ts', symbol: 'skip', claim: 'Tests → Skip' },
+    { path: 'check.ts', symbol: 'retry', claim: 'Tests → Retry' },
+  ]
+  const { id: name } = await save({
+    annotation: 'new',
+    replacement: '# Tests\n## Skip\nIf unavailable.\n\n## Other\nCheck this too.\n\n## Retry\nTwice.\n\n',
+    places,
+  })
+  const section = { name, section: 'Retry' }
+  expect(await run({ name, sources: 'map' })).toContain('doc_outline(name="' + name + '")')
+  expect(await run({ ...section, section: 'Tests → Retry', sources: 'map' })).toStartWith('match')
+  const route = { path: 'guide.md', routeOnly: true }
+  await save({ annotation: name, places: [route] })
+  expect(await run({ name })).toContain('Unverified claims')
+  expect(await run({ name, section: 'Other' })).toContain('Unverified claims')
+  expect(await run({ name, sections: ['Skip', 'Other'] })).toContain('Unverified claims')
+  expect(await run({ name, section: 'Tests' })).toContain('Unverified claims')
+  expect(await run({ name, sections: ['Skip', 'Retry'] })).not.toContain('Unverified claims')
+  expect(await run(section)).not.toContain('Unverified claims')
+  await rm(join(root, 'guide.md'))
+  expect(await run(section)).toContain('Code route unavailable')
+  await writeFile(join(root, 'check.ts'), 'export const skip = true\nexport const retry = 5')
+  expect(await run(section)).toContain('Recheck sources')
+  expect(await run({ name, section: 'Skip' })).not.toContain('Recheck sources')
+})
+
+test('a skill place warns about narrower visibility before the first attachment', async () => {
+  const { root, save, run } = await workspace()
+  const file = join(root, 'skills/reader/SKILL.md')
+  await mkdir(join(root, 'skills/reader'), { recursive: true })
+  await writeFile(file, '# Reader\n## Check\nRead twice.')
+  const skills: SkillFile[] = [{ name: 'reader', scope: 'project', file }]
+  const { id: annotation } = await save({ annotation: 'new', replacement: 'A shared note' })
+  const first = { annotation, places: [{ skill: 'reader', routeOnly: true }] }
+  expect(JSON.parse(await run({ ...first, action: 'prepare' }, skills)).advice).toContain('entire annotation')
+  await save(first, skills)
+  await expect(run({ annotation })).rejects.toThrow('unavailable')
+  const more = await run({ annotation, action: 'prepare', places: [{ skill: 'reader', section: 'Reader → Check' }] }, skills)
+  expect(more).not.toContain('entire annotation')
+})
+
 test('a private sentence grows into a multi-claim article under the same ID', async () => {
   const { load, save, run, root } = await workspace()
   const note = await save({ annotation: 'new', replacement: 'TODO: check playback' })
@@ -143,7 +412,7 @@ test.each(['bind', 'annotate'])('%s rejects equivalent ranges within one claim b
   const prepare = (places: object[]) =>
     run(
       action === 'bind'
-        ? { action: 'bind', name: note.id, section: 'First', sources: places, reason: 'Verified.' }
+        ? { action: 'bind', name: note.id, revision: note.revision, section: 'First', sources: places, reason: 'Verified.' }
         : { action: 'prepare', annotation: note.id, places: places.map(t => ({ ...t, claim: 'First' })) },
     )
   await expect(prepare([a, b])).rejects.toThrow(/once|already selected/)
@@ -200,7 +469,7 @@ test('one source can support two notes and multiple claims independently across 
   await writeFile(path, 'Header\n' + text)
   const binding = await existingBinding(await load(), '.shift/annotations/1.md')
   const checked = { ...binding, reason: 'Confirmed against the receipt.' }
-  const { revision } = await saveSources(await load(), checked)
+  const { revision } = await saveSources(await load(), checked, first.revision)
   await saveSources(await load(), checked, revision)
   const moved = await annotationGraph(await load())
   expect(moved.edges.every(e => e.to === target)).toBe(true)
@@ -355,7 +624,7 @@ test('only exact adjacent edits carry authorship and a hidden place hides the wh
   await writeFile(join(root, 'b.txt'), 'restricted')
   const mark = await save({ annotation: 'new', replacement: 'Sensitive detail', places: [{ path: 'docs/a.md' }, { path: 'b.txt' }] })
   const before = await changedRecords(await load(), null, 'other')
-  const second = await save({ annotation: mark.id, replacement: 'First edit' })
+  const second = await save({ annotation: mark.id, revision: mark.revision, replacement: 'First edit' })
   const next = await changedRecords(await load(), structuredClone(before.seen), 'other')
   expect(next.body).toContain('by Main')
   await run({ name: mark.id, action: 'replace', lines: 'all', revision: second.revision, replacement: 'Second edit' })
@@ -648,7 +917,7 @@ test('changed notes reach each observer in one body batch while unchanged articl
   const main = await changedRecords(p, null, 'unknown')
   const worker = await workerChanges(await load(), [])
   expect(batches).toEqual([])
-  for (const note of notes.slice(0, 2)) await save({ annotation: note.id, replacement: 'Changed ' + note.id })
+  for (const note of notes.slice(0, 2)) await save({ annotation: note.id, revision: note.revision, replacement: 'Changed ' + note.id })
   const mainUpdate = await changedRecords(await load(), main.seen, 'other')
   expect(mainUpdate.body).toContain('#1')
   expect(mainUpdate.body).toContain('#2')
@@ -739,7 +1008,7 @@ test('an article or map cannot read a later revision through an earlier visibili
   const note = await save({ annotation: 'new', replacement: 'First revision' })
   const p = await load()
   await p.working!.index()
-  await save({ annotation: note.id, replacement: 'Second revision' })
+  await save({ annotation: note.id, revision: note.revision, replacement: 'Second revision' })
   await expect(p.working!.get(note.id)).rejects.toThrow('Annotation or evidence changed.')
   await expect(readDocuments(p, { role: 'main' }, { annotation: 'annotations' })).rejects.toThrow('Annotation or evidence changed.')
   const ready = await load()
@@ -770,10 +1039,10 @@ test('a graph read does not fetch all working articles and exact reattachment pr
   expect((await annotationGraph(p, { place: edge!.to })).edges).toEqual([edge!])
   expect(calls).not.toContain('working-list')
   const binding = await existingBinding(await load(), '.shift/annotations/1.md')
-  const { revision } = await saveSources(await load(), binding, undefined, { recheck: true })
+  const { revision } = await saveSources(await load(), binding, copy.revision, { recheck: true })
   await saveSources(await load(), binding, revision, { recheck: true })
   const removal = { name: '#1', action: 'bind', sources: [] }
-  const preview = JSON.parse(await run(removal))
+  const preview = JSON.parse(await run({ ...removal, revision: (await run({ name: '#1', numbered: true })).split('\n')[0] }))
   await expect(run({ ...removal, revision: preview.revision })).rejects.toThrow('bookmark')
   expect((await annotationGraph(await load())).edges).toHaveLength(1)
 })
@@ -789,12 +1058,12 @@ test('after two blocks trade line numbers, another note still points at the same
     { path, lines: '2' },
     { path, lines: '5' },
   ]
-  await save({ annotation: 'new', places: sources, replacement: 'Both conditions' })
+  const owner = await save({ annotation: 'new', places: sources, replacement: 'Both conditions' })
   await save({ annotation: 'new', places: [sources[1]!], replacement: 'Second only' })
   const before = await annotationGraph(await load())
   const target = before.edges.find(e => e.from === '#2')!.to
   await writeFile(file, b + '\n' + a)
-  const binding = { name: '#1', action: 'bind', sources, reason: 'Both branches still handle retries.' }
+  const binding = { name: '#1', action: 'bind', revision: owner.revision, sources, reason: 'Both branches still handle retries.' }
   await run({ ...binding, revision: JSON.parse(await run(binding)).revision })
   const after = await annotationGraph(await load(), { place: target })
   expect(after.edges).toHaveLength(2)
@@ -869,7 +1138,7 @@ test('relabeling a moved line does not certify a different source in the same cl
       reason: 'Checked both.',
       sources: [{ path: 'first.txt', lines, note: caption }, { path: 'second.txt' }],
     }
-    const { revision } = JSON.parse(await run(req))
+    const { revision } = JSON.parse(await run({ ...req, revision: (await run({ name: note.id, numbered: true })).split('\n')[0] }))
     return JSON.parse(await run({ ...req, revision }))
   }
   await bind('2', 'Old')
@@ -890,7 +1159,7 @@ test.each([false, true])('navigation reordering cannot certify an edited line or
   const note = await save({ annotation: 'new', replacement: 'No duplicates' })
   const bind = async (sources: object[]) => {
     const draft = { action: 'bind', name: note.id, reason: 'Checked delivery.', sources }
-    const { revision } = JSON.parse(await run(draft))
+    const { revision } = JSON.parse(await run({ ...draft, revision: (await run({ name: note.id, numbered: true })).split('\n')[0] }))
     return JSON.parse(await run({ ...draft, revision }))
   }
   const input = files.map(path => ({ path, lines: '2-2', ...(path === 'a.txt' && routeOnly ? { routeOnly: true } : {}) }))

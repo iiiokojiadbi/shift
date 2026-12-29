@@ -240,7 +240,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         annotation: {
           ...textField,
           description:
-            'Use "graph" for visible connections (filter by path, name="#42" or source), "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with a project path or the name of a knowledge record or glossary.',
+            'Use "graph" for visible connections (filter by path, name="#42" or source), "#42" for the full text and all numbered places (use name="#42" for the explanation alone), "annotations" for all, "review" for pending marks or "at" with a project path or the name of a knowledge record or glossary.',
         },
         sources: {
           ...textField,
@@ -311,7 +311,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           }),
           minItems: 0,
           description:
-            'Main: bind previews a whole claim. Repeat with revision to confirm. Use [] to remove. routeOnly skips content checks.',
+            'Main only. Bind replaces all sources for a claim. For #ID, preview with the r- revision you read, even for []. Verify the sources, then confirm with s-. routeOnly tracks navigation.',
         },
         reason: { ...textField, description: 'One verifiable claim for bind.' },
         source: {
@@ -327,7 +327,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         annotation: {
           ...textField,
           description:
-            'Shared mark ID (#42 or new). Prepare with final text and places. Annotate with identical edits and the preview revision. Retry a lost creation with that same revision. Delete by current revision.',
+            'Shared mark ID (#42 or new). For an existing ID, prepare with its read revision (r-) to replace text or detach. Omit replacement to retain text. Repeat edits with annotate and the n- revision. Retry a lost creation with that same revision. Delete by current revision.',
         },
         places: {
           ...entries({
@@ -359,7 +359,8 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         name: recordName,
         revision: {
           type: 'string',
-          description: 'Include the prefix. Use prepare for hints, "new" only for missing records.',
+          description:
+            'Keep the prefix. For annotations use r- from the read, n- from prepare or s- from bind. Use prepare for hints, "new" only for missing records.',
         },
         lines: {
           type: 'string',

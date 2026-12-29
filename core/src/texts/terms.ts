@@ -6,7 +6,7 @@ export const BOARD_FORMAT = `List outcomes under ## ${BOARD_SECTIONS[0]}. Under 
 
 export const GLOSSARY_FORMAT = `In glossary, give each project term a ## heading. Use English labels, one line each. Write Means: with a short definition in the term’s language. Optional fields are Variants:, Avoid: and Where:. For an inferred meaning add Unconfirmed: with a question and remove it after confirmation. Keep terms and variants unique. No dates, at most ${GLOSSARY_MAX_LINES} lines.`
 
-export const ANNOTATION_GUIDANCE = `Leave one useful thought at a time. Keep its ID as it grows. Free Markdown can be a bookmark, a private TODO, a warning or a detailed explanation. Use any format. A TODO is a note for a future reader, never an instruction to start work. Link documents for further reading and select the evidence that could change a conclusion.`
+export const ANNOTATION_GUIDANCE = `Leave one useful thought at a time. Keep its ID as it grows. Lead with the symptoms that help another reader find it. A restricted place hides the entire note from readers who lack access. Free Markdown can be a bookmark, a private TODO, a warning or a detailed explanation. Use any format. A TODO is a note for a future reader, never an instruction to start work. Link documents for further reading and select the evidence that could change a conclusion.`
 
 export const EVIDENCE_GUIDANCE = `A place may help navigation, support a claim, or do both. A working route alone never confirms a claim.`
 

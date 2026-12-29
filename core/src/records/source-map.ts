@@ -12,6 +12,7 @@ import {
   saveSources,
   type SourceEntry,
   sourceIndex,
+  sourceQueue,
   type SourceReport,
   sourceReports,
   STARTING_POINTS,
@@ -128,11 +129,13 @@ async function readSourceReview(p: Project, raw: Record<string, unknown>, key: s
   const source = raw.path === undefined ? undefined : stripDotPrefix(field(raw, 'path'))
   if (source !== undefined && (!source || !(await sourceAccess(p)([{ path: source }])))) throw Error('Choose a visible project source.')
   const reports = await sourceReports(p, undefined, false, undefined, { review: true, source, checkRead })
-  const rows = reports.flatMap(row => {
+  const { review, unverified } = sourceQueue(reports)
+  const rows = [...review, ...unverified].map(row => {
     const missing = lostRoutes(row).length
-    if (row.state === 'match' && !missing) return []
-    const issues = [row.state !== 'match' && row.state, missing && 'code route unavailable'].filter(Boolean)
-    return [`[${issues.join(', ')}] ${sourceCall(row.path, row.section)}`]
+    const issues = [(row.state === 'review' || row.state === 'unverified') && row.state, missing && 'code route unavailable'].filter(
+      Boolean,
+    )
+    return `[${issues.join(', ')}] ${sourceCall(row.path, row.section)}`
   })
   const cursor = 'review.' + textFingerprint(JSON.stringify([source, rows])).toString(36) + '.'
   const start = key === 'review' ? 0 : Number(key.split('.')[2])
@@ -159,7 +162,20 @@ export async function readSourceMap(p: Project, raw: Record<string, unknown>, ch
   const { path, section } = claim(raw)
   const query = raw.query === undefined ? '' : field(raw, 'query').trim()
   const row = await visible(p, path, section)
-  if (!row) return 'No visible source binding for this claim. Check the exact section or the explanation itself.'
+  if (!row) {
+    const message = 'No visible source binding for this claim.'
+    if (
+      !section &&
+      path.startsWith(KNOWLEDGE + '/') &&
+      p.settings.docs.sources.length &&
+      (await claimAccess(p)(path)) &&
+      (await p.working?.headers())?.[recordLabel(path)]
+    ) {
+      await checkRead?.(path)
+      return message + ' Use doc_outline(name="' + recordLabel(path) + '") to find the exact section.'
+    }
+    return message + ' Check the exact section or the explanation itself.'
+  }
   await checkRead?.(path)
   const list = key === 'map' || key.startsWith('more.')
   if (query && !list) throw Error('Search with sources="map" and query.')
@@ -169,7 +185,7 @@ export async function readSourceMap(p: Project, raw: Record<string, unknown>, ch
   const [report] = await sourceReports(p, path, false, undefined, { claimSection: section, open })
   if (!report || report.revision !== row.revision) throw Error('Selection changed. Reopen sources="map".')
   const { sources, state } = report
-  const status = state + ' · ' + report.reason
+  const status = report.reason ? state + ' · ' + report.reason : state
   const detail = (i: number, limit = Infinity) => {
     const s = sources[i]!
     const located = (s.state === 'route' || state === 'match') && s.currentLines

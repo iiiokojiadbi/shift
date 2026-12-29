@@ -60,7 +60,7 @@ At startup, use the file number, filename and description to choose the document
 
 Read the whole file with any suitable tool. For a long reference, request `doc_outline(id="54")` or filter the outline. The startup list omits heading trees by design. They are available in the full map and do not count as missing entries. Already issued codes keep working while their targets remain valid.
 
-Each [annotation](annotations.md) gets a single row. Look for a question, a warning or the name of a skill. Use `shift_read(annotation="#42")` to see the full Markdown and its places. Only [pinned passages](document-hints.md#pin-a-passage) appear as quotations at startup.
+Each [annotation](annotations.md) gets a single row. Look for a question, a warning or the name of a skill. Read the explanation with `shift_read(name="#42")`. Use `shift_read(annotation="#42")` when you need the full Markdown and all its numbered places. Only [pinned passages](document-hints.md#pin-a-passage) appear as quotations at startup.
 
 Earlier private heading labels and choices of startup headings no longer affect display or review. Move any unique terms that help select the file into its description.
 

@@ -140,7 +140,7 @@ Follow the [annotation reader](../core/src/records/annotation-reader.ts) and [wo
 
 Resolve glossary places against the internal record. The [CLI](../workspace/cli/commands.mjs) and `shift_read` share the visible rows and numeric continuation for place and review queries.
 
-A failed [archive process](../storage/cli.mjs) can report a structured pre-write rejection. New marks receive an ID inside the write transaction. The same transaction records the creation receipt for exact retries. Preserve it across edits, deletion and backup. Check current state before repeating an uncertain edit or deletion. Check [description preparation](../storage/documents/annotations.mjs) and [write scope](../storage/documents/operations.mjs) separately from mark previews. A mark connects independently checked places. One place can belong to several marks. Keep separate review states, the ID sequence and lost selectors. Check the rendered map, notices and ordinary reads together.
+A failed [archive process](../storage/cli.mjs) can report a structured pre-write rejection. New marks receive an ID inside the write transaction. The same transaction records the creation receipt for exact retries. Preserve it across edits, deletion and backup. Check current state before repeating an uncertain edit or deletion. Check [description preparation](../storage/documents/annotations.mjs) and [write scope](../storage/documents/operations.mjs) separately from mark previews. Test two editors changing text and places between a read, preview and save. Check that both the tool and CLI compare the input revision before replacing a source list. A mark connects independently checked places. One place can belong to several marks. Keep separate review states, the ID sequence and lost selectors. Check the rendered map, notices and ordinary reads together.
 
 **Tests** — [Shared marks](../adapters/npm/test/working-records.test.ts), [receipts and backup](../workspace/test/backup.test.mjs).
 
@@ -155,6 +155,8 @@ The host supplies the visible files and the last receipt from this branch. Check
 **Tests** — [Annotations and graph](../adapters/npm/test/unified-annotations.test.ts), [working records](../adapters/npm/test/working-records.test.ts), [browser navigation](../workspace/test/browser/knowledge.test.mjs), [backup](../workspace/test/backup.test.mjs), [role instructions](../core/test/tools.test.ts), [pi](../adapters/npm/test/pi.test.ts) and [OMP](../adapters/npm/test/omp.test.ts).
 
 ### Stored records and source checks
+
+Compare the shared [source queue](../core/src/records/sources.ts) in [shift preparation](../core/src/shift/preparation.ts), [paged reads](../core/src/records/source-map.ts) and the [CLI](../workspace/cli/commands.mjs). Include a working bookmark, a broken route and a written claim that lost its last supporting source.
 
 For grouped warnings, follow [source observations](../core/src/records/sources.ts) and [notice text](../core/src/texts/suggestions.ts) to the main and worker delivery paths. Check that [pending bindings](../core/src/records/source-map.ts) expose only visible claims and lead to the same maps as a direct read.
 

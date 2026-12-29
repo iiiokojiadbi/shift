@@ -26,6 +26,7 @@ import {
   skillNotes,
   sourceInventory,
   sourcePath,
+  sourceQueue,
   startupMap,
   workspaceProject,
   workspaceSettings,
@@ -233,7 +234,7 @@ export async function execute() {
     await checkBindingWriter(project.root)
     const binding = values.recheck ? await existingBinding(project, sourceFilter(rest[0]), rest[1]) : bindingInput(selection)
     const result = await saveSources(project, binding, values.revision, values.recheck ? { recheck: true } : undefined)
-    if (!values.json && !values.revision && binding.sources.length && !result.navigationOnly)
+    if (!values.json && result.revision && binding.sources.length && !result.navigationOnly)
       console.error(
         values.recheck
           ? 'Verify the entire claim against these selections. Repeat with --revision REV only if the reason still applies.'
@@ -314,10 +315,7 @@ export async function execute() {
         )
         .join('\n')
     if (values.review) {
-      const review = rows.filter(
-        row => row.state === 'review' || (row.state === 'match' && row.sources.some(s => s.routeOnly && s.state !== 'route')),
-      )
-      const unverified = rows.filter(row => row.state === 'unverified')
+      const { review, unverified } = sourceQueue(rows)
       if (values.json) return output([...review, ...unverified].map(publicClaim), true)
       if (!review.length && !unverified.length) return 'No matching sources need review.'
       return ['Review (' + review.length + ')', describe(review), 'Unverified (' + unverified.length + ')', describe(unverified)]

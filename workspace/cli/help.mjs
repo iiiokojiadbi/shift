@@ -277,7 +277,8 @@ export function help(key = '') {
         ? 'FILE   Read the comment instead of TEXT. Use - for stdin.'
         : 'FILE   Read the description from Markdown. Use - for stdin.'
     if (name === 'revision' && key === 'case comment') return 'N   Only with --reply. Verify the comment number at this revision.'
-    if (name === 'review' && key === 'sources') return '   List claims to review, then unverified claims. Use separately from --focus.'
+    if (name === 'review' && key === 'sources')
+      return '   List changed claims and broken routes before unverified claims. Use separately from --focus.'
     if (name === 'review') return '   List marks needing review instead of selecting a path.'
     if (name === 'after') return 'N   Continue after annotation number N in the current results.'
     if (name === 'status') return `STATUS   ${statuses.join(' | ')}`
@@ -318,6 +319,7 @@ const examples = {
     'Mark up to three precise selections with "focus":true for navigation from an annotation or document section.',
     'Use note for a route description. Set routeOnly to true to track availability without checking content. A note or focus edit alone keeps prior evidence.',
     'Use an annotation ID or path for the claim. Nested source paths always name files.',
+    "For --from or --recheck with #42, use sft backup read '#42' --json first. Preview with --revision r-… and confirm with --revision s-….",
     'For an existing binding use sft source --recheck docs/setup.md "Setup → Install". Use --from for changed selections or a new reason.',
     'Verify the whole claim and repeat with --revision REV. A match only compares evidence. Saving replaces the entire source list.',
   ],

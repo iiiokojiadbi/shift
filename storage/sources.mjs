@@ -150,8 +150,16 @@ export function sourceReport(db, store, request, { rows, records = new Map() } =
     })
     const local = tree === localTree
     const evidence = targets.filter(target => !target.routeOnly)
-    const state =
-      !local || !evidence.length || item.unverified ? 'unverified' : isCurrent(owner) && evidence.every(isCurrent) ? 'match' : 'review'
+    // An empty annotation can be a bookmark. Its routes can break, but
+    // there is no text to verify. Never infer this for a written claim.
+    const bookmark = !evidence.length && !item.unverified && !section && noteId(path) && subject && !subject.text.trim()
+    const state = bookmark
+      ? 'route'
+      : !local || !evidence.length || item.unverified
+        ? 'unverified'
+        : isCurrent(owner) && evidence.every(isCurrent)
+          ? 'match'
+          : 'review'
     const excerpt =
       state === 'match' && snippet !== undefined
         ? { point: request.point ?? targets[request.open]?.point, snippet, explanation: explanation ?? subject.text }
@@ -185,6 +193,10 @@ export function prepareSource(db, store, request) {
   const id = bindingKey(path, section)
   const previous = store?.bindings.get(id)
   if (previous?.revision !== request.previous) throw Error(conflict)
+  // Fence the owner in the same snapshot as the preview, including
+  // removals and changes confined to another section of this annotation.
+  const name = noteId(path)
+  if (name && (internal !== name || !request.ownerRevision || store?.recordRevision(name) !== request.ownerRevision)) throw Error(conflict)
   const plan = preparePlaces(db, store, request.skills)
   const bodies = new Map()
   function read(path) {

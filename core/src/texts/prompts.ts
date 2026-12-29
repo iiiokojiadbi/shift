@@ -136,7 +136,7 @@ ${ANNOTATION_GUIDANCE}
 
 ${EVIDENCE_GUIDANCE}
 
-Update an existing shared explanation when possible. For a new text-only note, use shift_record(action="prepare", annotation="new", replacement="…"), then repeat with action="annotate" and the returned revision. Identify the scope and a repeatable check. Leave changes to places and evidence to main. Tell the main agent what you changed and what remains unverified. If unsure whether you may edit, pass the finding to the main agent. `
+To edit shared text, read shift_read(name="#42", numbered=true) and use replace with its r- revision. For a new text-only note, use shift_record(action="prepare", annotation="new", replacement="…"), then repeat with action="annotate" and the returned revision. Identify the scope and a repeatable check. Leave changes to places and evidence to main. Tell the main agent what you changed and what remains unverified. If unsure whether you may edit, pass the finding to the main agent. `
     : ''
 }If nothing reusable changed, no new note is needed.
 </${MOD}>`

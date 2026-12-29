@@ -9,6 +9,7 @@ import type { Project } from '../project/load'
 import { pendingAnnotations } from '../records/annotations'
 import { recordLabel } from '../records/names'
 import { sourceInventory } from '../records/read-notice'
+import { sourceQueue } from '../records/sources'
 import { preparedLetter } from '../texts/doctrine'
 import { missingDescriptions, PREPARE_REVIEW, remainingAdvice } from '../texts/preparation'
 import type { Reading } from '../types'
@@ -58,19 +59,20 @@ async function sources(p: Project) {
   if (!rows.length) return ''
   const changed = new Set<string>(),
     unavailable = new Set<string>()
-  const checks = new Set<string>()
+  const pending = sourceQueue(rows)
+  const checks = new Set([...pending.review, ...pending.unverified].map(row => recordLabel(row.path)))
   const unmeasured = new Set<string>()
   let broken = 0
   let unverified = 0
   let measured = false
   for (const row of rows) {
     broken += row.sources.filter(s => s.routeOnly && s.state !== 'route').length
+    if (row.state === 'route') continue
     if (row.state === 'match') {
       measured = true
       continue
     }
     if (row.state === 'unverified') unverified++
-    checks.add(recordLabel(row.path))
     for (const source of row.sources) {
       if (source.routeOnly) continue
       if (source.state === 'unverified') {

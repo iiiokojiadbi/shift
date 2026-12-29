@@ -25,7 +25,7 @@ Open **Annotations** for Markdown shared in this project. The sidebar and curren
 
 ## Annotations and the code map
 
-Use `shift_read(annotation="#42")` for the text and its connections. [Skills](knowledge.md#supplement-an-installed-skill) remain in their client locations.
+Use `shift_read(name="#42")` for the explanation and `shift_read(annotation="#42")` for the full list of places alongside the text. [Skills](knowledge.md#supplement-an-installed-skill) remain in their client locations.
 
 **Code map** lists [selected starting points](source-checks.md#starting-points). A navigation-only entry shows the route without a verified excerpt. Check a broken route separately from changes to the evidence. Search by file, symbol, topic or note. A lost line route shows the former selection, marked as historical. Open a point to read the selected source beside its explanation, then choose **Open record** to visit the full record. The record also lists its own starting points below the text. Closing a preview there returns you to the same place. On a phone the explanation appears above the code. Scroll the code horizontally to read long lines.
 

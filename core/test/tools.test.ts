@@ -553,6 +553,9 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
     expect(text).toContain('missing="docs/"')
     expect(text).toContain('Numbered reads omit these warnings')
     expect(text).toContain('shift_read(annotation="#42")')
+    expect(text.indexOf('shift_read(name="#42")')).toBeGreaterThanOrEqual(0)
+    expect(text.indexOf('shift_read(name="#42")')).toBeLessThan(text.indexOf('shift_read(annotation="#42")'))
+    expect(text).toContain('every numbered place')
     expect(text).toContain('doc_outline(path="./")')
   }
   expect(context).not.toMatch(/shift_read|doc_outline|shift_record/)
@@ -643,7 +646,8 @@ test('the standing instructions route to small topics without repeating the cata
     'Unconfirmed:',
     'annotation="new"',
     'Free Markdown',
-    'action="bind"',
+    'action="bind",name="#42",revision="r-a"',
+    'Repeat with its s- revision',
     'action="label"',
     'sources="map"',
   ])
@@ -656,7 +660,11 @@ test('the standing instructions route to small topics without repeating the cata
     const result = await guide.run({ section }, callOn(project))
     if (!('result' in result)) throw Error(result.deny)
     expect(result.result).toContain(detail)
-    if (section === 'docs') expect(result.result).toContain('### Shared marks')
+    if (section === 'docs') {
+      expect(result.result).toContain('### Shared marks')
+      expect(result.result).toContain('current r- revision at prepare')
+      expect(result.result).toContain('omit replacement')
+    }
     expect(countTokens(result.result)).toBeLessThanOrEqual(section === 'docs' ? 1300 : 300)
   }
   const intro = await guide.run({}, callOn(project))

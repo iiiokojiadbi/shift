@@ -6,7 +6,7 @@ import { keepRecordsOut } from '../project/privacy'
 import { readKnowledge } from '../project/store'
 import { annotationRows, annotationSelection, placeReader, summaries } from './annotation-reader'
 import { knowledgeFile, recordLabel } from './names'
-import { annotationCaption, expansion, overlaps, relatedText } from './places'
+import { annotationCaption, expansion, overlaps, relatedText, samePlace } from './places'
 import { agentRevision, storedRevision } from './revisions'
 import { skillLocation, visibleSkill } from './skills'
 
@@ -86,7 +86,7 @@ function place(p: Project, raw: unknown): Place {
   return { path: target, ...fields, note, claim, routeOnly, focus } as Place
 }
 
-function label(p: Project, row: DisplayPlace) {
+export function placeAddress(p: Project, row: Place & { currentLines?: string }) {
   const path = placeLabel(p, row.path)
   const location = row.section ?? row.symbol ?? row.pointer
   return (
@@ -119,11 +119,17 @@ function caption(item: IndexRow) {
   return 'caption' in item ? item.caption : annotationCaption(item.text)
 }
 export function annotationLine(p: Project, item: IndexRow) {
-  const reason = caption(item) || (item.places[0] ? label(p, item.places[0]) : '')
+  const first = item.places[0]
+  const reason = caption(item) || (first ? bookmarkLabel(p, first, item.places.length) : '')
   const skill = item.places.map(place => visibleSkill(p, place.path)).find(Boolean)
   const scope = skill ? skill.name + ' [' + (item.id.startsWith('G#') ? 'global' : 'project') + '] ' : ''
   const status = item.places.some(pending) ? '· review ' : skill ? '· ' : ''
   return '- ' + item.id + ' ' + scope + status + reason
+}
+
+function bookmarkLabel(p: Project, place: DisplayPlace, count: number) {
+  const address = placeAddress(p, place)
+  return count === 1 && place.routeOnly && place.note ? annotationCaption(address + ' — ' + place.note) : address
 }
 
 function compareNotes(a: string, b: string) {
@@ -148,7 +154,7 @@ function summaryLine(p: Project, row: IndexRow) {
   if (!issue) return text
   const reason =
     issue.state === 'match' || issue.state === 'moved' ? (issue.ownerState === 'changed' ? 'claim changed' : issue.check) : issue.state
-  const line = text + ' — ' + label(p, issue) + ' [' + reason + ']'
+  const line = text + ' — ' + placeAddress(p, issue) + ' [' + reason + ']'
   if (line.length <= 1200) return line
   const lead = issue ?? row.places[0]!
   const short = (s: string) => (s.length <= 400 ? s : s.slice(0, 396).replace(/[\uD800-\uDBFF]$/, '') + '…')
@@ -156,7 +162,7 @@ function summaryLine(p: Project, row: IndexRow) {
     '- ' + row.id,
     issue && 'review',
     short(caption(row)),
-    short(label(p, lead)) + ' [' + lead.state + ']',
+    short(placeAddress(p, lead)) + ' [' + lead.state + ']',
     row.places.length > 1 && row.places.length - 1 + ' other places',
     'Open by ID for details.',
   ]
@@ -214,7 +220,7 @@ export async function readAnnotations(p: Project, id: string) {
         i +
         1 +
         '. ' +
-        label(p, item) +
+        placeAddress(p, item) +
         ' · ' +
         item.state +
         (item.claim ? ' · ' + item.claim : '') +
@@ -224,6 +230,35 @@ export async function readAnnotations(p: Project, id: string) {
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+// Compare only visible summaries. A shared link to a whole manual can
+// occur on many unrelated notes, as can a short reminder such as "todo".
+function relatedMark(rows: AnnotationSummary[], id: string, targets: Place[], text: string) {
+  let sameText: string | undefined
+  let exact: string | undefined
+  let overlap: string | undefined
+  const distinctive = text.length >= 24 || text.split(' ').length >= 3
+  const generalLink = (s: Place) => s.routeOnly && !s.lines && !s.symbol && !s.section && !s.pointer
+  for (const row of rows) {
+    if (row.id === id) continue
+    if (row.sameText && distinctive) sameText ??= row.id
+    for (const saved of row.places) {
+      if (saved.lines && (!saved.currentLines || !['match', 'moved', 'route'].includes(saved.state))) continue
+      const current = saved.lines ? { ...saved, lines: saved.currentLines } : saved
+      if (generalLink(current)) continue
+      for (const target of targets) {
+        if (generalLink(target)) continue
+        if (samePlace(current, target)) {
+          if (row.sameText) return row.id + ' (same text and place)'
+          exact ??= row.id
+        } else if (overlaps(current, target)) overlap ??= row.id
+      }
+    }
+  }
+  if (sameText) return sameText + ' (same text)'
+  if (exact) return exact + ' (same place)'
+  if (overlap) return overlap + ' (overlapping places)'
 }
 
 export async function editAnnotation(p: Project, raw: Record<string, unknown>, worker = false) {
@@ -252,10 +287,10 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
   if (id !== 'new' && !existing) throw Error(unavailable)
   if (
     action === 'prepare' &&
-    (detach.length || revision !== undefined) &&
+    ((existing && replacement !== undefined) || detach.length || revision !== undefined) &&
     (!existing || existing.revision !== (typeof revision === 'string' ? storedRevision(revision) : undefined))
   )
-    throw Error('Read the annotation and pass its current revision to prepare a detach.')
+    throw Error('Reread the annotation, merge any changes and pass its current revision (r-) to prepare a replacement or detach.')
   const targets = places.map(item => place(p, item))
   if (!(await placeReader(p)(targets.map(target => target.path))))
     throw Error('Choose a shared knowledge record, glossary or a visible project source.')
@@ -320,24 +355,18 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
   }
   if (action === 'prepare' && Array.isArray(result.places)) {
     const advice: string[] = []
-    const before = existing?.paths.length ?? 0
     const after = result.places.length
+    // The index counts distinct paths. The preview applies each addition
+    // and numbered removal exactly once, even within one source file.
+    const before = after - targets.length + detach.length
     if (after > Math.max(5, before)) advice.push(expansion(before, after))
+    if (existing && targets.some(t => visibleSkill(p, t.path)) && !existing.paths.some(path => visibleSkill(p, path)))
+      advice.push('Readers without this skill will lose access to the entire annotation. Keep shared advice separate if needed.')
     if ((id === 'new' || after > before) && (targets.length || replacement)) {
       const match = typeof replacement === 'string' ? relatedText(replacement) : ''
       const rows = await summaries(p, undefined, match)
-      const other =
-        rows.find(
-          row =>
-            row.id !== id &&
-            row.places.some(s => {
-              if (!s.lines) return targets.some(t => overlaps(t, s))
-              if (!s.currentLines || !['match', 'moved'].includes(s.state)) return false
-              return targets.some(t => overlaps(t, { ...s, lines: s.currentLines }))
-            }),
-        ) ??
-        (match && rows.find(row => row.id !== id && row.sameText))
-      if (other) advice.push('Related mark ' + other.id + '. Extend it for the same question. Keep different questions separate.')
+      const other = relatedMark(rows, id, targets, match)
+      if (other) advice.push('Related mark ' + other + '. Extend it for the same question. Keep different questions separate.')
     }
     if (advice.length) Object.assign(result, { advice: advice.join(' ') })
   }

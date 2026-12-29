@@ -10,6 +10,8 @@ import { keepRecordsOut } from '../project/privacy'
 import { type SourceIssue, sourceIssues, sourceRecovery } from '../texts/suggestions'
 import { recordLabel } from './names'
 import { expansion, overlaps, samePlace } from './places'
+import { recordLines } from './replacement'
+import { storedRevision } from './revisions'
 
 export type Target = {
   path: string
@@ -28,7 +30,7 @@ export type SourceReport = Omit<Binding, 'sources'> & {
   revision?: string
   provenance?: { branch?: string | null; commit?: string | null; dirty?: boolean | null }
   at: string
-  state: 'match' | 'review' | 'unverified'
+  state: 'match' | 'review' | 'unverified' | 'route'
   owner: { state: string; currentLines?: string }
   sources: (Target & { state: string; currentLines?: string; point?: string })[]
   excerpt?: { point: string; snippet: string; explanation: string }
@@ -147,6 +149,14 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
   if (previous && !(await allowed(previous.sources))) throw Error('Choose a visible record and project sources.')
   if (sources.some(s => s.focus) && !navigationOwner(path, section))
     throw Error('Choose an annotation or document section for code navigation.')
+  const ownerRevision = internal ? (await p.working?.headers())?.[internal]?.revision : undefined
+  // Both binding and rechecking certify the current claim. Only a label
+  // edit is scoped by a place ID and always keeps the previous evidence.
+  if (internal?.startsWith('#') && !(change && 'label' in change) && !revision?.startsWith('s-')) {
+    if (!ownerRevision || !revision || storedRevision(revision) !== ownerRevision)
+      throw Error('Reread the annotation and its places. Pass the current r- revision to preview the source check.')
+    revision = undefined
+  }
   if (revision !== undefined) {
     if (!/^s-[0-9a-f]{64}$/.test(revision)) throw Error('Use the revision from a source preview.')
     const kept = await keepRecordsOut(p)
@@ -159,7 +169,7 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
     ...change,
     revision,
     origin: p.actor ? 'Main' : 'CLI',
-    ownerRevision: internal ? (await p.working?.headers())?.[internal]?.revision : undefined,
+    ownerRevision,
     settings: p.settingsText,
     internal,
   })
@@ -244,13 +254,39 @@ export async function codeMap(p: Project, paths: string[] = [], point?: string, 
   return codePoints(rows, undefined, filter)
 }
 
-type StartingPoint = { key: string; line: string; direct: boolean; located: boolean; section?: string; record: string }
+type StartingPoint = {
+  key: string
+  line: string
+  priority: 'direct' | 'nested' | 'fallback'
+  located: boolean
+  section?: string
+  record: string
+}
 export type SourceNotice = {
   warnings: SourceIssue[]
   routes?: { claim: string; label: string }[]
   points: StartingPoint[]
   offered?: number
+  bookmark?: string
   unavailable?: boolean
+}
+
+// A route on the whole note does not verify its text. When the reader
+// selects independently bound sections, show their own checks instead.
+function independentlyBound(text: string, ranges: ReadRange[], rows: SourceReport[]) {
+  const lines = recordLines(text)
+  const bounds = new Set(
+    rows.filter(row => row.section && row.owner.currentLines && row.sources.some(s => !s.routeOnly)).map(row => row.owner.currentLines),
+  )
+  return (
+    ranges.length > 0 &&
+    ranges.every(({ first, after }) => {
+      // Heading anchors exclude blank separators and trailing whitespace-only lines.
+      let last = after ?? lines.length
+      while (last > first + 1 && !lines[last - 1]!.trim()) last--
+      return bounds.has(first + 1 === last ? String(last) : first + 1 + '-' + last)
+    })
+  )
 }
 
 // Warnings apply to overlapping passages, including a parent of the selected
@@ -263,7 +299,7 @@ export function sourceNotice(path: string, text: string, rows: SourceReport[], r
     const ranges = range && (Array.isArray(range) ? range : [range])
     let outline: ReturnType<typeof shadowBoundaries> | undefined
     for (const row of rows) {
-      if (row.state === 'match' && !lostRoutes(row).length) continue
+      if ((row.state === 'match' || row.state === 'route') && !lostRoutes(row).length) continue
       if (row.section && ranges) {
         const bounds = row.owner.currentLines?.split('-')
         let first = Number(bounds?.[0]) - 1
@@ -293,7 +329,16 @@ export function sourceNotice(path: string, text: string, rows: SourceReport[], r
         const selector = s.lines ? 'was L' + s.lines : (s.symbol ?? s.section ?? s.pointer)
         routes.push({ claim: row.id, label: s.path + (selector ? ' (' + selector + ')' : '') })
       }
-      if (row.state !== 'match') warnings.push(claimIssue(row, row.state))
+      if (
+        row.state === 'unverified' &&
+        !row.section &&
+        path.startsWith(KNOWLEDGE + '/') &&
+        row.sources.every(s => s.routeOnly) &&
+        ranges &&
+        independentlyBound(text, ranges, rows)
+      )
+        continue
+      if (row.state === 'review' || row.state === 'unverified') warnings.push(claimIssue(row, row.state))
     }
     if (path !== GLOSSARY && (ranges || path.startsWith(KNOWLEDGE + '/'))) {
       for (const { key, file, selection, lines, section, first, note, routeOnly, routeLines } of selectedPoints(rows, ranges)) {
@@ -309,7 +354,7 @@ export function sourceNotice(path: string, text: string, rows: SourceReport[], r
           section,
           record: recordLabel(path),
           located: !!lines,
-          direct: ranges ? ranges.some(r => r.first === first) : !section,
+          priority: (ranges ? ranges.some(r => r.first === first) : !section) ? 'direct' : 'nested',
         })
       }
     }
@@ -327,15 +372,15 @@ export function renderSources(rows: (SourceNotice | undefined)[]) {
   const unavailableRoutes = new Set<string>()
   const lines = rows.map(() => [] as string[])
   const omitted = rows.map(() => [] as string[])
-  for (const direct of [true, false]) {
+  for (const priority of ['direct', 'nested', 'fallback']) {
     for (const [i, row] of rows.entries()) {
       if (!row) continue
       for (const item of row.points) {
-        if (item.direct !== direct) continue
+        if (item.priority !== priority) continue
         const prior = winners.get(item.key)?.point
         // Preserve the first slot, but place a verified link with the
         // owner that supports it. A nested hit cannot replace a direct one.
-        if (!prior || (prior.direct === direct && item.located && !prior.located)) winners.set(item.key, { index: i, point: item })
+        if (!prior || (prior.priority === priority && item.located && !prior.located)) winners.set(item.key, { index: i, point: item })
       }
     }
   }
@@ -359,7 +404,8 @@ export function renderSources(rows: (SourceNotice | undefined)[]) {
       .join('')
     const links = lines[i]!
     const rest = omitted[i]!
-    if (rest.length) links.push(rest.length + ' more. Read ' + rest[0] + ' separately.')
+    if (row.bookmark && links.length < row.points.length) links.push('All places → ' + row.bookmark)
+    else if (rest.length) links.push(rest.length + ' more. Read ' + rest[0] + ' separately.')
     const missing = new Set<string>()
     for (const { claim, label } of row.routes ?? []) {
       const key = claim + ':' + label
@@ -373,6 +419,18 @@ export function renderSources(rows: (SourceNotice | undefined)[]) {
 
 export function lostRoutes(row: SourceReport) {
   return row.sources.filter(s => s.routeOnly && s.state !== 'route')
+}
+
+// Preserve the order within each group. Filter and prioritize before a
+// caller chooses the first few records or calculates a page cursor.
+export function sourceQueue(rows: SourceReport[]) {
+  const review: SourceReport[] = []
+  const unverified: SourceReport[] = []
+  for (const row of rows) {
+    if (row.state === 'review' || lostRoutes(row).length) review.push(row)
+    else if (row.state === 'unverified') unverified.push(row)
+  }
+  return { review, unverified }
 }
 
 // Multiple selectors in one file count once. Keep claims with several
@@ -424,10 +482,13 @@ export async function observeSources(
       const prior = previous[row.id]
       // A saved pending bit does not tell us which problem the reader saw.
       const before = prior === true && status !== 'match' ? status : prior || 'match'
-      if (status !== 'match' && (status !== before || (next[evidence] && before === 'review' && next[evidence] !== previous[evidence])))
+      if (
+        (status === 'unverified' || status === 'review') &&
+        (status !== before || (next[evidence] && before === 'review' && next[evidence] !== previous[evidence]))
+      )
         issues.push(claimIssue(row, status))
       // Each claim can recover its evidence and its routes independently.
-      const matched = status === 'match' && before !== 'match'
+      const matched = status === 'match' && (before === 'review' || before === 'unverified')
       // Deleting a broken route while keeping a working sibling is not a recovery.
       const lost = previous[targets]
       let restored = false

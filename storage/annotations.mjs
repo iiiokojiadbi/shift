@@ -103,8 +103,9 @@ export function annotationReport(db, store, request) {
         ...meta,
         caption: annotationCaption(text),
         ...(request.match && relatedText(text) === request.match ? { sameText: true } : {}),
-        places: links.map(({ path, state, check, ownerState, routeOnly, lines, currentLines, section, symbol, pointer }) => ({
+        places: links.map(({ path, state, check, ownerState, routeOnly, lines, currentLines, section, symbol, pointer, note }) => ({
           path,
+          ...(links.length === 1 && routeOnly && note && !text.trim() ? { note: annotationCaption(note) } : {}),
           state,
           check,
           ownerState,

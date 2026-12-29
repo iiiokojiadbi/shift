@@ -1,8 +1,10 @@
 import type { Project } from '../project/load'
 import { summaries } from './annotation-reader'
-import { annotationNotice, type AnnotationSummary } from './annotations'
-import { startRoutes } from './source-map'
-import { type ReadRange, type SourceNotice, sourceNotice, type SourceReport, sourceReports } from './sources'
+import { annotationNotice, type AnnotationSummary, placeAddress } from './annotations'
+import { recordLabel } from './names'
+import { annotationCaption } from './places'
+import { sourceCall, startRoutes } from './source-map'
+import { pointKey, type ReadRange, type SourceNotice, sourceNotice, type SourceReport, sourceReports } from './sources'
 
 export type Passage = { path: string; text: string; range?: ReadRange | ReadRange[] }
 
@@ -45,16 +47,36 @@ export async function readNotices(project: Project, passages: (Passage | undefin
         }
         individual.set(path, saved)
       }
-      results.push(notice(passage, saved.annotations, saved.sources, single))
-    } else results.push(notice(passage, data.annotations, data.sources, single))
+      results.push(notice(project, passage, saved.annotations, saved.sources, single))
+    } else results.push(notice(project, passage, data.annotations, data.sources, single))
   }
   return results
 }
 
-function notice({ path, text, range }: Passage, annotations: AnnotationSummary[] | null, rows: SourceReport[] | null, single: boolean) {
+function notice(
+  project: Project,
+  { path, text, range }: Passage,
+  annotations: AnnotationSummary[] | null,
+  rows: SourceReport[] | null,
+  single: boolean,
+) {
   const marks = annotationNotice(annotations, path, range)
   const sources: SourceNotice = rows ? sourceNotice(path, text, rows, range) : { warnings: [], points: [], unavailable: true }
-  const starts = rows && !range && single ? startRoutes(rows.find(row => !row.section)) : undefined
+  const root = !range ? rows?.find(row => !row.section) : undefined
+  if (root?.state === 'route') {
+    // Empty bookmarks share the response budget. Fill spare slots only
+    // after the author's starting points from all reads have been placed.
+    sources.bookmark = sourceCall(path)
+    sources.points = root.sources.map(place => ({
+      key: pointKey(place),
+      line: annotationCaption(placeAddress(project, place) + (place.note ? ' — ' + place.note : '')) + ' [' + place.state + ']',
+      record: recordLabel(path),
+      priority: place.focus ? 'direct' : 'fallback',
+      located: false,
+    }))
+    return { marks, sources }
+  }
+  const starts = single ? startRoutes(root) : undefined
   if (starts) {
     sources.offered = starts.keys.size
     sources.points = sources.points.filter(item => item.section && !starts.keys.has(item.key))

@@ -106,7 +106,7 @@ export async function docsReview(project: Project, selection?: unknown, document
 }
 export { sourceInventory } from '../core/src/records/read-notice'
 export { codeMap }
-export { existingBinding, saveSources } from '../core/src/records/sources'
+export { existingBinding, saveSources, sourceQueue } from '../core/src/records/sources'
 export { checkDocs } from './docs-check'
 
 export async function protectBackup(root: string) {
