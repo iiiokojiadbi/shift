@@ -4,6 +4,7 @@ import { archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { readKnowledge } from '../project/store'
+import { evidenceWarning } from '../texts/suggestions'
 import { annotationRows, annotationSelection, placeReader, summaries } from './annotation-reader'
 import { knowledgeFile, recordLabel } from './names'
 import { annotationCaption, expansion, overlaps, relatedText, samePlace } from './places'
@@ -300,7 +301,7 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
   }
   let result
   try {
-    result = await archiveCall<{ id: string; revision?: string; removed?: boolean; places?: unknown }>(p, {
+    result = await archiveCall<{ id: string; revision?: string; removed?: boolean; places?: unknown; lostEvidence?: string[] }>(p, {
       action: action === 'prepare' ? 'annotation-preview' : 'annotation-save',
       settings: p.settingsText,
       origin: worker ? 'Worker' : 'Main',
@@ -354,7 +355,8 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
     throw Error('Save outcome unknown. ' + retry + check + ' Stop if unsure.\n' + String(error), { cause: error })
   }
   if (action === 'prepare' && Array.isArray(result.places)) {
-    const advice: string[] = []
+    const advice = result.lostEvidence ? [evidenceWarning(result.lostEvidence)] : []
+    delete result.lostEvidence
     const after = result.places.length
     // The index counts distinct paths. The preview applies each addition
     // and numbered removal exactly once, even within one source file.

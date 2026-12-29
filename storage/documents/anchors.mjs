@@ -9,7 +9,7 @@ export { GLOSSARY } from '../../core/src/layout.ts'
 export { annotationCaption, canonicalLines, relatedText } from '../../core/src/records/places.ts'
 export { agentName, knowledgeFile } from '../../core/src/records/names.ts'
 export { documentFile } from '../../core/src/paths.ts'
-export { shadowMode } from '../../core/src/markdown.ts'
+export { shadowBoundaries, shadowMode } from '../../core/src/markdown.ts'
 export { shadowShape, outlineText, characterCount, outlinePrint } from '../../core/src/documents/shadow.ts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')

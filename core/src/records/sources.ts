@@ -7,7 +7,7 @@ import { isInside, normalize } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
-import { type SourceIssue, sourceIssues, sourceRecovery } from '../texts/suggestions'
+import { evidenceWarning, type SourceIssue, sourceIssues, sourceRecovery } from '../texts/suggestions'
 import { recordLabel } from './names'
 import { expansion, overlaps, samePlace } from './places'
 import { recordLines } from './replacement'
@@ -162,7 +162,13 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
     const kept = await keepRecordsOut(p)
     if ('deny' in kept) throw Error(kept.deny)
   }
-  const result = await archiveCall<{ revision?: string; removed?: boolean; navigationOnly?: boolean; advice?: string }>(p, {
+  const { lostEvidence, ...result } = await archiveCall<{
+    revision?: string
+    removed?: boolean
+    navigationOnly?: boolean
+    advice?: string
+    lostEvidence?: string[]
+  }>(p, {
     action: revision ? 'source-save' : 'source-preview',
     binding,
     previous: previous?.revision,
@@ -186,6 +192,7 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
       (nested ? ' Overlap within this claim: ' + nested.path + '.' : '') +
       (count ? ' Other visible claims sharing these places: ' + count + '.' : '')
   }
+  if (lostEvidence) result.advice = [evidenceWarning(lostEvidence), result.advice].filter(Boolean).join(' ')
   return result
 }
 

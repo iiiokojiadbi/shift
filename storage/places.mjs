@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { anchorIndex, canonicalLines, GLOSSARY, shadowMode } from './documents/anchors.mjs'
+import { anchorIndex, canonicalLines, GLOSSARY, shadowBoundaries, shadowMode } from './documents/anchors.mjs'
 import { contents, glossaryText, physical } from './documents/files.mjs'
 import { contentID } from './records.mjs'
 import { skillFile } from './skills.mjs'
@@ -118,6 +118,25 @@ const relabeled = (a, b) => a.note !== b.note || !!a.focus !== !!b.focus
 // until the transaction writes the three columns of the binding.
 export function savedPlaces(row) {
   return row.sources.map((target, i) => ({ target, key: row.keys[i], proof: row.proof.targets[i] }))
+}
+
+// Compare the final selection for one claim. A replacement in the same
+// edit can keep it covered even when every old place was detached.
+export function lostEvidence(previous, remaining, text) {
+  if (!text?.trim()) return
+  let headings
+  const lost = []
+  for (const { path, section, sources } of previous) {
+    if (!sources.some(source => !source.routeOnly) || remaining(section)?.some(place => !place.target.routeOnly)) continue
+    // Case fields already supply the selected text. A heading can still
+    // exist even if another path now shares its suffix.
+    if (section && !path.startsWith('case:')) {
+      headings ??= new Set(shadowBoundaries(text, shadowMode(path)).map(h => h.address))
+      if (!headings.has(section)) continue
+    }
+    lost.push(section)
+  }
+  return lost.length ? lost : undefined
 }
 
 export function placeColumns(places, owner) {

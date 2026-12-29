@@ -16,7 +16,11 @@ When at least three claims need review because of one source file, Shift groups 
 
 Use `shift_read(sources="review", path="src/loader.ts")` to list pending bindings that use that file. Omit `path` for all visible pending bindings. This is a current list, so it can include earlier problems and other causes. Each result gives the call to open the claim's map. Follow `Next` for another page. If the list changes, start again. This read cannot confirm anything or clear notifications. Use `sft sources --review` for the CLI inventory, which also checks cases with explicit bindings. The CLI, the review pages and shift preparation put changed claims and broken routes before other unverified claims. The order applies before pagination.
 
-An empty annotation with navigation links alone has status `route`. It needs attention only when a route breaks. A written claim without evidence remains `unverified`, including after the last supporting source is removed. In a note with a navigation link at the root and independently bound sections, reading just those sections shows their own checks. Reading the whole note still shows the root warning. A lost route or a change to a supporting source at the root can still warn a section reader.
+An empty annotation with navigation links alone has status `route`. It needs attention only when a route breaks.
+
+If a supporting file disappears, a previously verified claim needs `review`. A written claim with only navigation links is `unverified`. Removing all places from a claim leaves its text intact and ends source checks for that claim. The preview warns when an edit removes the last supporting source for a claim you keep.
+
+In a note with a navigation link at the root and independently bound sections, reading just those sections shows their own checks. Reading the whole note still shows the root warning. A lost route or a change to a supporting source at the root can still warn a section reader.
 
 Read each bound section on its own. Keep any condition that changes the advice inside the section. An edit to an introduction outside the selected passage may leave its evidence unchanged.
 

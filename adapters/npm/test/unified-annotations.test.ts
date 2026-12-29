@@ -146,6 +146,86 @@ test('a bind protects all sources from a stale read, including removals and chan
   expect(await read()).toContain('b.ts')
 })
 
+test.each(['detach', 'bind'])('%s warns before the last supporting source disappears from a written claim', async method => {
+  const { root, run, save } = await workspace()
+  const source = { path: 'code.txt' }
+  const route = { path: 'guide.txt', routeOnly: true }
+  await writeFile(join(root, source.path), 'two')
+  await writeFile(join(root, route.path), 'Guide')
+  const note = await save({ annotation: 'new', replacement: 'Retry twice.', places: [source] })
+  const edit = async (places: object[], confirm?: string) => {
+    const revision = confirm ?? note.revision
+    const request =
+      method === 'detach'
+        ? { action: confirm ? 'annotate' : 'prepare', annotation: note.id, revision, detach: [1], places }
+        : { action: 'bind', name: note.id, revision, sources: places, reason: 'Update the check.' }
+    return JSON.parse(await run(request))
+  }
+  expect((await edit([{ path: route.path }])).advice).toBeUndefined()
+  expect((await edit([{ ...source, routeOnly: true }])).advice).toContain('last supporting source')
+  expect((await edit([route])).advice).toContain('last supporting source')
+  const clear = await edit([])
+  expect(clear).not.toHaveProperty('lostEvidence')
+  expect(clear.advice).toContain('no longer trigger a review')
+  expect(await run({ name: note.id, sources: 'map' })).toStartWith('match')
+  expect(await edit([], clear.revision)).not.toHaveProperty('advice')
+  await writeFile(join(root, source.path), 'five')
+  const text = await run({ name: note.id })
+  expect(text).toEndWith('Retry twice.')
+  expect(text).not.toMatch(/Unverified claims|Recheck sources/)
+  expect(await run({ name: note.id, sources: 'map' })).toContain('No visible source binding')
+  expect(await run({ sources: 'review' })).toContain('No matching')
+})
+
+test('a detach preview checks the final sources of each remaining section independently', async () => {
+  const { root, run, save } = await workspace()
+  const retry = { path: 'retry.txt', claim: 'Retry' }
+  const skip = { path: 'skip.txt', claim: 'Skip' }
+  for (const entry of [retry, skip]) await writeFile(join(root, entry.path), entry.claim)
+  const note = await save({ annotation: 'new', replacement: '## Retry\nTwice.\n\n## Skip\nNever.', places: [retry, skip] })
+  const places = await run({ annotation: note.id })
+  const index = Number(places.match(/^(\d+)\. retry\.txt/m)![1])
+  const advice = async (extra: object) =>
+    JSON.parse(await run({ action: 'prepare', annotation: note.id, revision: note.revision, detach: [index], ...extra })).advice
+  const warning = await advice({})
+  expect(warning).toContain('Retry')
+  expect(warning).not.toContain('Skip')
+  expect(await advice({ places: [retry] })).toBeUndefined()
+  expect(await advice({ replacement: '## Skip\nNever.' })).toBeUndefined()
+  const both = await advice({ detach: [1, 2] })
+  expect(both).toContain('Retry')
+  expect(both).toContain('Skip')
+  const nested = '## Skip\nNever.\n### Retry\nAlways.'
+  const bothPaths = '## Retry\nTwice.\n' + nested
+  expect(await advice({ replacement: bothPaths })).toContain('Retry')
+  expect(await advice({ replacement: nested })).toBeUndefined()
+  const clear = async (replacement: string) => {
+    const revision = async () => (await run({ name: note.id, numbered: true })).split('\n')[0]
+    await run({ action: 'replace', name: note.id, revision: await revision(), lines: 'all', replacement })
+    const bind = { action: 'bind', name: note.id, section: retry.claim, sources: [], revision: await revision() }
+    return JSON.parse(await run(bind)).advice
+  }
+  expect(await clear(bothPaths)).toContain('Retry')
+  expect(await clear(nested)).toBeUndefined()
+})
+
+test('removing a navigation link or leaving an empty bookmark needs no evidence warning', async () => {
+  const { root, run, save } = await workspace()
+  const source = { path: 'a.txt' }
+  const route = { path: 'b.txt', routeOnly: true }
+  for (const entry of [source, route]) await writeFile(join(root, entry.path), 'file')
+  for (const replacement of ['', 'A claim']) {
+    const note = await save({ annotation: 'new', replacement, places: [source, route] })
+    const prepare = { action: 'prepare', annotation: note.id, revision: note.revision }
+    expect(JSON.parse(await run({ ...prepare, detach: [2] })).advice).toBeUndefined()
+    expect(JSON.parse(await run({ ...prepare, replacement: '', detach: [1] })).advice).toBeUndefined()
+    const bind = { action: 'bind', name: note.id, revision: note.revision, sources: [route], reason: 'Reading list.' }
+    const { advice } = JSON.parse(await run(bind))
+    if (replacement) expect(advice).toContain('last supporting source')
+    else expect(advice).toBeUndefined()
+  }
+})
+
 test('place counts use the same unit before and after editing several symbols in a file', async () => {
   const { root, run, save } = await workspace()
   const path = 'counters.ts'

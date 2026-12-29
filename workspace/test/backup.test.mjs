@@ -796,6 +796,9 @@ test('selected sources explain individual claims, follow moved passages and surv
   assert.equal(restored.sources[1].focus, true)
   assert.equal(run(target, 'sources', '--focus')[0].point, undefined)
   const remove = { path: file, section: draft.section, sources: [] }
+  assert.match(save(remove).advice, /last supporting source for .*Guide → Setup/)
+  rmSync(join(root, file))
+  assert.equal(save(remove).advice, undefined)
   save(remove, save(remove).revision)
   assert.equal(report(), undefined)
 })

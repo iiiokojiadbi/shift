@@ -12,6 +12,13 @@ export function reviewList(total: number, targets: string[]) {
   return `Hints to review (${total}): ${targets.join('; ')}${targets.length < total ? `; +${total - targets.length} more` : ''}.`
 }
 
+export function evidenceWarning(sections: string[]) {
+  const scope = sections.map(section => (section ? '“' + noticeHeading(section) + '”' : 'the whole annotation'))
+  const target = sections.length === 1 && !sections[0] ? '' : ' for ' + scope.join(', ')
+  const claims = sections.length === 1 ? 'this claim' : 'these claims'
+  return `This removes the last supporting source${target}. Future changes to the code will no longer trigger a review of ${claims}.`
+}
+
 export type SourceIssue = {
   label: string
   kind: 'route' | 'review' | 'unverified'

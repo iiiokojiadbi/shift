@@ -6,7 +6,7 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { agentName } from './documents/anchors.mjs'
 import { checkSettings, glossaryText } from './documents/files.mjs'
-import { compare, isCurrent, measurements, placeColumns, preparePlaces, selectedBytes } from './places.mjs'
+import { compare, isCurrent, lostEvidence, measurements, placeColumns, preparePlaces, selectedBytes } from './places.mjs'
 import { contentID, writeMarkdown } from './records.mjs'
 import { openStore } from './store.mjs'
 
@@ -246,6 +246,18 @@ export function prepareSource(db, store, request) {
     remove,
     sources: sources.map((target, i) => ({ ...target, currentLines: target.routeOnly ? undefined : proof.targets[i].lines })),
     revision: token,
+  }
+  if (request.action === 'source-preview' && previous && sources.every(source => source.routeOnly)) {
+    let current = subject
+    if (remove) {
+      // A missing owner must not prevent removing its orphaned binding.
+      try {
+        current = record(store, db, path, section, internal, read)
+      } catch {
+        current = null
+      }
+    }
+    preview.lostEvidence = lostEvidence([previous], () => places, current?.text)
   }
   function publish(writer) {
     if (request.revision !== token || writer.bindings.get(id)?.revision !== previous?.revision) throw Error(conflict)

@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { annotationCaption, outlinePrint, relatedText } from './documents/anchors.mjs'
 import { checkSettings } from './documents/files.mjs'
-import { placeColumns, preparePlaces, savedPlaces } from './places.mjs'
+import { lostEvidence, placeColumns, preparePlaces, savedPlaces } from './places.mjs'
 import { contentID, writeMarkdown } from './records.mjs'
 import { bindingKey, bindings, noteFile, noteId, sourceReport } from './sources.mjs'
 
@@ -206,6 +206,8 @@ export function prepareAnnotation(db, store, request) {
   ])
   const revision = create ? 'n-' + nonce + ':' + proof : 'n-' + proof
   const preview = { id, text, detached: detach, places: next, added, revision }
+  if (request.action === 'annotation-preview' && detach.length)
+    preview.lostEvidence = lostEvidence(prior, section => groups.get(section)?.kept, text)
   function publish(writer) {
     if (create) {
       const saved = creationReceipt(writer, operation)
