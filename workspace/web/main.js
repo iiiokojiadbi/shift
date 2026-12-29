@@ -16,6 +16,7 @@ import { reader } from './components/reader'
 import { startDraft } from './draft'
 import { mountEditor } from './editor'
 import { renderHome } from './home'
+import { labels as sectionLabels } from './home-sections'
 import { renderIdeas } from './ideas'
 import { renderJournal } from './journal'
 import { projectSettings } from './project-settings'
@@ -161,13 +162,15 @@ for (const key of reports) {
 }
 const returnHome = viewLink('home', 'backToCanvas', 'left')
 returnHome.id = 'back-to-canvas'
+returnHome.className = 'canvas-return'
 const modes = el('div')
+const viewTitle = el('h2', '', 'view-title')
 const actions = el('div')
 actions.hidden = true
 actions.id = 'view-actions'
 actions.append(returnHome, modes)
 new ResizeObserver(revealMode).observe(modes)
-content.before(actions)
+content.before(viewTitle, actions)
 $('theme').before(reportTools)
 
 let glossaryPath,
@@ -206,6 +209,11 @@ function viewModes(key) {
     })
   return modesByPage.get(key) ?? []
 }
+function viewLabel(key) {
+  if (key === 'home') return sectionLabels[homePositions.get(selected())?.section]
+  if (key === 'code') return 'codeMap'
+  return recordTabs.get(key)?.[1] ?? key
+}
 function viewHeader(key, detail = false) {
   const report = reports.includes(key)
   document.body.classList.toggle('on-report', report)
@@ -215,6 +223,11 @@ function viewHeader(key, detail = false) {
   }
   actions.hidden = !key || key === 'home'
   const group = detail ? [] : viewModes(key)
+  viewTitle.replaceChildren()
+  if (!report && !group.length && (detail || key !== 'home')) {
+    const title = viewLabel(key)
+    if (title) viewTitle.append(el('span', () => t(title)))
+  }
   if (modes.children.length !== group.length || group.some(([name], index) => modes.children[index].dataset.page !== name)) {
     modes.replaceChildren(
       ...group.map(([name, label, symbol]) => {
@@ -672,7 +685,7 @@ function detailBar(key, label) {
       () => t(key === 'home' ? 'backToCanvas' : 'back'),
       () => show(key),
       'left',
-      'back',
+      key === 'home' ? 'back canvas-return' : 'back',
     ),
   )
   if (label) {

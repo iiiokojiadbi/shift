@@ -113,7 +113,9 @@
   justify-content: center;
   align-items: center;
   gap: 12px;
-  margin: 16px auto 8px;
+  min-height: var(--canvas-search);
+  padding-block: 16px 8px;
+  margin-inline: auto;
 }
 @media (min-width: 1160px) {
   .controlBar {
@@ -437,6 +439,7 @@
   background: var(--panel);
 }
 .tabs {
+  min-height: var(--canvas-tabs);
   display: flex;
   width: fit-content;
   max-width: 100%;
@@ -539,16 +542,6 @@
   container-type: inline-size;
   scroll-padding-block-start: 64px;
 }
-.canvas :global(.back) {
-  color: var(--sub);
-  padding-inline: 6px 10px;
-  font-size: 0.9rem;
-  flex: none;
-  white-space: nowrap;
-}
-.canvas :global(.back:hover) {
-  color: var(--accent);
-}
 @container (min-width: 55rem) {
   .caption :global(.back) {
     position: absolute;
@@ -635,7 +628,7 @@
     display: none;
   }
   .controlBar {
-    margin-block: 10px;
+    padding-block: 10px;
     width: min(30rem, 94%);
   }
   .viewport {

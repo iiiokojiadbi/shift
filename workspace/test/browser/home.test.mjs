@@ -429,6 +429,63 @@ test('selecting another idea supersedes a delayed open without an error', async 
   assert.equal(await list.last().getAttribute('aria-current'), 'true')
 })
 
+test('Back to canvas lines up with Overview across reports and full views', async () => {
+  const { page, cwd, url } = await freshWorkspace()
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version=4\n[docs]\nsources=["guide.md"]')
+  await writeFixture(join(cwd, 'guide.md'), '# Руководство')
+  const db = join(cwd, '.shift/history.db')
+  const about = '---\ndescription: Этап\nafter: native\n---\n'
+  const id = await archiveCall(db, { action: 'begin', key: 'saved', about, files: { letter: 'Письмо', board: 'Доска' } })
+  await archiveCall(db, { action: 'finish', id, state: 'complete', about, limit: 10 })
+  await page.goto(url)
+  const back = page.locator('#back-to-canvas')
+  const detail = page.locator('.detail-nav .back')
+  const center = async button => {
+    const box = await button.boundingBox()
+    return box.y + box.height / 2
+  }
+  for (const width of [1440, 1120, 768, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.locator('[data-column=files] h2 button').click()
+    const overview = page.locator('[data-preview] .back')
+    await overview.waitFor()
+    const row = await center(overview)
+    const compare = async button => {
+      const difference = Math.abs((await center(button)) - row)
+      assert.ok(difference < 3, `Return button moved by ${difference}px at ${width}px`)
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    }
+    for (const key of ['sizes', 'journal']) {
+      await page.locator('[data-report=' + key + ']').click()
+      const heading = page.locator('[data-report-view=' + key + '] h2').first()
+      await heading.waitFor()
+      await compare(back)
+      if (width >= 1120) {
+        const rect = await back.boundingBox()
+        assert.ok(rect.x + rect.width <= (await heading.boundingBox()).x)
+        assert.ok(Math.abs((await center(heading)) - row) < 4)
+      }
+    }
+    await back.click()
+    const checkDetail = async title => {
+      await page.getByRole('button', { name: 'Открыть полностью' }).click()
+      await detail.waitFor()
+      if (width < 1160) await page.getByRole('heading', { name: title, exact: true }).waitFor()
+      await compare(detail)
+      await detail.click()
+    }
+    await checkDetail('Документы')
+    await page.locator('[data-column=shifts] h2 button').click()
+    await checkDetail('Сдвиги')
+    for (const key of ['map', 'code', 'ideas']) {
+      await page.locator(`[data-column] [data-page=${key}]`).click()
+      await back.waitFor()
+      await compare(back)
+      await back.click()
+    }
+  }
+})
+
 test('the report shortcuts open outside the canvas and return to the selected document', async () => {
   const { page, cwd, url } = await freshWorkspace()
   await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version=4\n[docs]\nsources=["a.md","b.md"]')

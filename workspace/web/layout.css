@@ -571,7 +571,7 @@ body:has(#modal-error) #connection,
 @media (max-width: 1080px) {
   .board {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    flex-basis: 350px;
+    flex-basis: min(350px, 44dvh);
   }
 }
 @media (max-width: 800px) {
@@ -721,8 +721,37 @@ body:has(#modal-error) #connection,
   }
 }
 
+/* Keep the first row of each view level with the canvas reading controls. */
+#shell {
+  --canvas-search: 70px;
+  --canvas-tabs: 52px;
+  --canvas-header-difference: 10px;
+  --return-height: 36px;
+}
+@media (max-width: 800px), (max-height: 660px) {
+  #shell {
+    --canvas-search: 66px;
+  }
+}
+@media (max-width: 800px) {
+  #shell {
+    --canvas-tabs: 44px;
+    --canvas-header-difference: 14px;
+    --return-height: 44px;
+  }
+}
+@media (max-width: 540px) {
+  #shell {
+    --canvas-header-difference: 8px;
+  }
+}
+body:not(.on-home, .on-report) main {
+  padding-block-start: calc(var(--canvas-tabs) + 24px);
+}
+
 /* Home and its two reports share the project picker and floating controls. */
 #report-tools,
+.view-title,
 .on-home #report-tools span {
   display: none;
 }
@@ -875,10 +904,12 @@ body:has(#modal-error) #connection,
   font-weight: 700;
   color: var(--pencil);
 }
-.on-report #report-tools span {
+.on-report #report-tools span,
+.view-title span {
   position: relative;
 }
-.on-report #report-tools [aria-current] span::after {
+.on-report #report-tools [aria-current] span::after,
+.view-title span::after {
   content: "";
   position: absolute;
   inset: auto -3% 0.05em;
@@ -899,10 +930,11 @@ body:has(#modal-error) #connection,
 
   max-width: calc(var(--report-width) + 2 * clamp(20px, 4vw, 64px));
   margin-inline: auto;
-  padding: 0 clamp(20px, 4vw, 64px) 40px;
+  padding: calc(var(--canvas-tabs) + 5px) clamp(20px, 4vw, 64px) 40px;
 }
 #view-actions:not([hidden]) {
   display: flex;
+  min-height: 38px;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 20px;
@@ -919,7 +951,10 @@ body:has(#modal-error) #connection,
   scrollbar-width: none;
   overscroll-behavior-inline: contain;
 }
-#view-actions button {
+#view-actions > div:empty {
+  display: none;
+}
+#view-actions [data-page] {
   flex: none;
   min-height: 38px;
   gap: 6px;
@@ -929,29 +964,43 @@ body:not(.on-report) #view-actions:has(+ .reading) {
   max-width: 48rem;
   margin-inline: auto;
 }
-body:not(.on-report) #back-to-canvas {
-  padding: 6px 10px;
-  margin-left: 0;
-  background: var(--leaf);
-  border: 1px solid var(--line);
-  box-shadow: var(--sheet-shadow);
-}
 #view-actions [aria-current="true"] {
   background: var(--active);
   color: var(--accent);
   font-weight: 600;
 }
-#back-to-canvas {
-  margin-left: -6px;
-  padding-inline-start: 6px;
+/* Overview and Back to canvas share the first row of the open view. */
+button.canvas-return {
+  color: var(--sub);
+  padding-inline: 6px 10px;
+  font-size: 0.9rem;
+  flex: none;
+  white-space: nowrap;
+  min-height: var(--return-height);
 }
-#back-to-canvas:hover {
+.reading:has(.detail-nav .canvas-return) {
+  --toolbar-height: var(--return-height);
+}
+button.canvas-return:hover {
   color: var(--accent);
 }
 @media (max-width: 800px) {
-  #view-actions button {
+  #view-actions [data-page] {
     padding-inline: 8px;
     min-height: 44px;
+  }
+}
+@media (min-width: 48rem) {
+  .on-report main:has(#content[data-report-view]) {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: 14px;
+    align-items: start;
+    max-width: calc(var(--report-width) + 8rem + 2 * clamp(20px, 3.5vw, 64px));
+    padding-inline: clamp(20px, 3.5vw, 64px);
+  }
+  .on-report :is(#connection, #notice, #error) {
+    grid-column: 1/-1;
   }
 }
 .on-report #content[data-report-view] {
@@ -961,16 +1010,40 @@ body:not(.on-report) #back-to-canvas {
 .on-report #content > article {
   background: var(--paper);
 }
-@media (max-width: 1160px) {
-  .on-report #report-tools {
-    top: 18px;
-  }
-}
-@media (max-width: 920px) {
+@media (width < 1160px), (max-height: 660px) {
   .on-report header {
     flex-wrap: wrap;
+    padding-block: 12px;
+    row-gap: var(--canvas-search);
+  }
+  .on-report main {
+    padding-block-start: 16px;
+  }
+  body:not(.on-home, .on-report) main {
+    padding-block-start: calc(var(--canvas-header-difference) + var(--canvas-search));
+  }
+  /* A standalone view uses the mode row for the name of its section. */
+  .view-title:not(:empty) {
+    --mark: var(--mint);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    isolation: isolate;
+    min-height: var(--canvas-tabs);
+    margin-bottom: 16px;
+    color: var(--pencil);
+  }
+  body:not(.on-report) #view-actions:has([data-page]) {
+    flex-direction: column-reverse;
+    align-items: start;
+    gap: 16px;
+  }
+  #view-actions > div:not(:empty) {
+    min-height: var(--canvas-tabs);
+    align-items: center;
   }
   .on-report #report-tools {
+    min-height: var(--canvas-tabs);
     position: static;
     transform: none;
     order: 2;
@@ -983,7 +1056,7 @@ body:not(.on-report) #back-to-canvas {
 @media (max-width: 800px) {
   :is(.on-home, .on-report) header {
     padding: 8px;
-    gap: 6px;
+    column-gap: 6px;
   }
   .on-report main {
     padding-inline: 16px;
@@ -993,8 +1066,10 @@ body:not(.on-report) #back-to-canvas {
   :is(.on-home, .on-report) header {
     --control: 32px;
 
-    gap: 4px;
-    flex-wrap: wrap;
+    column-gap: 4px;
+  }
+  .on-home header {
+    flex-wrap: nowrap;
   }
   :is(.on-home, .on-report) :is(#project-name, #theme, #language),
   .on-home #report-tools {

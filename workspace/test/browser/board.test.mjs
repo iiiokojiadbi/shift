@@ -277,6 +277,7 @@ test('board columns fill the available height and scroll cards independently', a
   for (const [width, height] of [
     [1440, 900],
     [1120, 650],
+    [1024, 640],
     [960, 850],
     [768, 960],
   ]) {

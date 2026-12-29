@@ -166,7 +166,10 @@ export function Annotations(props: PanelProps) {
     if (!box) return
     const top = props.opener().getBoundingClientRect().bottom + 12
     const bottom = panel.getBoundingClientRect().top - 12
-    if (box.bottom > bottom || box.top < top) window.scrollBy(0, box.top - (top + bottom - box.height) / 2)
+    if (box.bottom <= bottom && box.top >= top) return
+    // The toolbar can start behind the sheet before it sticks to the top on scroll.
+    const centered = (top + bottom - box.height) / 2
+    window.scrollBy(0, box.top - Math.min(centered, bottom - box.height))
   }
   // Reserve only the scroll range missing at the ends. Keep adjacent notes
   // in flow even when the first note is level with a marker low on the page.

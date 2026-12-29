@@ -23,7 +23,7 @@ export const drawings = { files: Folder, shifts: Change, notes: Pencil, cases: C
 
 function Overview(props: { back: () => void }) {
   return (
-    <button class="back" onClick={props.back}>
+    <button class="back canvas-return" onClick={props.back}>
       {icon('left')}
       {t('homeOverview')}
     </button>
