@@ -26,7 +26,7 @@ interface Reader {
   code?: CodePoint[]
   codeEndpoint?: string
   presentation?: string | HTMLElement
-  mapTargets?: { label: string; open: () => Promise<void> }[]
+  mapTargets?: { label: string; knowledge?: boolean; open: () => Promise<void> }[]
   follow?: (href: string) => Promise<void>
   edit?: {
     path: string
@@ -64,6 +64,26 @@ export function article(props: Reader, kind?: 'instructions') {
   }
   navigation(node, props)
   return node
+}
+
+function mapNote(button: HTMLButtonElement) {
+  const row = button.parentElement
+  if (!(row instanceof HTMLLIElement) || row.firstChild !== button) return
+  row.dataset.mapNote = ''
+  // Keep links and inline markup in the original Markdown fragment.
+  const caption = document.createElement('span')
+  while (button.nextSibling) caption.append(button.nextSibling)
+  const first = caption.firstChild
+  if (first instanceof Text) {
+    const end = first.data.indexOf(' — ')
+    if (end > 0) {
+      first.splitText(end)
+      const title = document.createElement('strong')
+      caption.prepend(title)
+      title.append(first)
+    }
+  }
+  row.append(caption)
 }
 
 function navigation(node: HTMLElement, props: Reader, editor?: Editor, initial = true) {
@@ -118,6 +138,7 @@ function navigation(node: HTMLElement, props: Reader, editor?: Editor, initial =
       button.textContent = target.label
       button.onclick = () => run(target.open)
       link.replaceWith(button)
+      if (target.knowledge) mapNote(button)
     }
   }
   node.addEventListener('click', e => {

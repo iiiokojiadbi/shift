@@ -18,7 +18,7 @@ export function renderMap(content, text, open, reader, labels, targets) {
       if (!path) return line
       const label = row.label || path
       const display = row.label || recordLabel(path)
-      const target = mapTargets.push({ label: display, open: () => open.document(path, section, row) }) - 1
+      const target = mapTargets.push({ label: display, knowledge: row.knowledge, open: () => open.document(path, section, row) }) - 1
       const link = `[${target}](#mapped-${target})`
       return line.replace(row.knowledge || (section && !line.startsWith('- From ')) ? label : '`' + label + '`', () => link)
     })

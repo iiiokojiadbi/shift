@@ -48,18 +48,28 @@
 .board {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: clamp(8px, 1.3vw, 24px);
 }
 .column {
+  --stripe: var(--blue);
+
   margin: 0;
   min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  padding: 12px;
+  padding: 0 5px;
   border-radius: var(--ui-radius);
   border: 1px solid transparent;
-  background: color-mix(in srgb, var(--pale) 75%, var(--bg));
+}
+.column[data-status="Hold"] {
+  --stripe: var(--violet);
+}
+.column[data-status="In Progress"] {
+  --stripe: var(--gold);
+}
+.column[data-status="Done"] {
+  --stripe: var(--mint);
 }
 .cards {
   overflow-y: auto;
@@ -69,25 +79,46 @@
   outline-offset: -2px;
 }
 .column.drop {
-  background: color-mix(in srgb, var(--accent) 8%, var(--active));
+  background: color-mix(in srgb, var(--stripe) 24%, var(--paper));
 }
 .column.drop h3 {
   color: var(--accent);
 }
 .column h3 {
   display: flex;
+  position: relative;
+  font-size: 1rem;
+  font-weight: 650;
+  padding: 8px 4px 10px;
+  background: var(--paper);
+  margin-bottom: 3px;
   align-items: center;
   gap: 8px;
+}
+.column h3::after {
+  content: "";
+  inset: auto 0 0;
+  position: absolute;
+  height: 4px;
+  background: var(--stripe);
+  clip-path: polygon(0 15%, 58% 0, 99% 18%, 100% 80%, 76% 100%, 4% 70%, 0 100%);
+}
+.board .count {
+  font-size: 0.88rem;
+}
+.board .meta.details span {
+  font-size: 0.78rem;
 }
 .card {
   background: var(--panel);
   color: var(--ink);
-  margin-top: 8px;
+  margin-top: 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 10px;
+  box-shadow: var(--sheet-shadow);
   display: block;
   width: 100%;
-  padding: 12px;
+  padding: 14px;
   cursor: grab;
 }
 .card:disabled {
@@ -98,7 +129,7 @@
   cursor: grabbing;
 }
 .card:hover {
-  border-color: var(--ui-input);
+  border-color: color-mix(in srgb, var(--stripe) 65%, var(--pencil));
 }
 .card strong {
   display: -webkit-box;
@@ -106,8 +137,9 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
-  margin-top: 4px;
-  font-weight: 600;
+  margin-block: 8px;
+  font-size: 0.94rem;
+  font-weight: 590;
   line-height: 1.4;
 }
 .criteria-track,
@@ -131,12 +163,6 @@
   }
 }
 @media (max-width: 1260px) {
-  .board {
-    gap: 10px;
-  }
-  .column {
-    padding: 10px;
-  }
   .filters {
     gap: 8px;
   }
@@ -177,8 +203,6 @@
   .card strong {
     -webkit-line-clamp: 2;
   }
-}
-@media (max-width: 540px) {
   .filters [data-slot="segmented-control"] {
     width: 100%;
   }
@@ -211,73 +235,16 @@
   .canvas-board .board {
     grid-column: 1/-1;
   }
-  .canvas-board .cards {
+  .board .cards {
     scrollbar-gutter: stable;
     scrollbar-color: var(--border) transparent;
     padding-inline: 2px 10px;
     margin-inline: -2px -10px;
     padding-bottom: 12px;
   }
-  .canvas-board .cards:hover {
+  .board .cards:hover {
     scrollbar-color: var(--sub) transparent;
   }
-}
-.canvas-board .board {
-  gap: clamp(8px, 1.3vw, 24px);
-}
-.canvas-board .column {
-  --stripe: var(--blue);
-
-  background: transparent;
-  padding: 0 5px;
-}
-.canvas-board [data-status="Hold"] {
-  --stripe: var(--violet);
-}
-.canvas-board [data-status="In Progress"] {
-  --stripe: var(--gold);
-}
-.canvas-board [data-status="Done"] {
-  --stripe: var(--mint);
-}
-.canvas-board .column.drop {
-  background: color-mix(in srgb, var(--stripe) 24%, var(--paper));
-}
-.canvas-board h3 {
-  position: relative;
-  font-size: 1rem;
-  font-weight: 650;
-  padding: 8px 4px 10px;
-  background: var(--paper);
-  margin-bottom: 3px;
-}
-.canvas-board h3::after {
-  content: "";
-  inset: auto 0 0;
-  position: absolute;
-  height: 4px;
-  background: var(--stripe);
-  clip-path: polygon(0 15%, 58% 0, 99% 18%, 100% 80%, 76% 100%, 4% 70%, 0 100%);
-}
-.canvas-board .count {
-  font-size: 0.88rem;
-}
-.canvas-board .card {
-  padding: 14px;
-  margin-top: 10px;
-  border-radius: 10px;
-  box-shadow: var(--sheet-shadow);
-}
-.canvas-board .card:hover {
-  border-color: color-mix(in srgb, var(--stripe) 65%, var(--pencil));
-}
-.canvas-board .card strong {
-  font-size: 0.94rem;
-  font-weight: 590;
-  margin-block: 8px;
-}
-.canvas-board .meta.details span {
-  font-size: 0.78rem;
 }
 @media (min-width: 901px) {
   .canvas-board .board {

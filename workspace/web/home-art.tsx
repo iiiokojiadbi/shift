@@ -63,6 +63,10 @@ function Seal() {
 
 const drawings = { files: Folder, shifts: Change, notes: Pencil, cases: Checklist, ideas: Bulb, decisions: Seal }
 
+export function sectionDrawing(section: Section) {
+  return drawings[section]()
+}
+
 export function SectionLabel(props: { section: Section }) {
   const Drawing = drawings[props.section]
   return (

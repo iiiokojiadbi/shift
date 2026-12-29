@@ -94,12 +94,8 @@ h3 {
 header {
   display: flex;
   align-items: center;
-  height: 60px;
   flex: none;
-  padding-inline: 16px;
-  border-bottom: 1px solid var(--line);
   gap: 8px;
-  background: var(--panel);
   position: relative;
 }
 #project-name {
@@ -194,14 +190,34 @@ main {
   display: flex;
   justify-content: flex-start;
   gap: 18px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  padding: 14px 16px;
-  margin-bottom: 8px;
+  border: 0;
+  border-radius: 0;
+  border-block-end: 1px dashed var(--line);
+  background: transparent;
+  padding: 16px 8px;
+  color: var(--pencil);
+  font-size: 1rem;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.case-row.epic:not(:hover) {
-  background: color-mix(in oklab, var(--pale) 60%, var(--panel));
+.entry:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--mark) 14%, var(--paper));
+}
+.entry small {
+  font-size: 0.84rem;
+  color: var(--writing);
+}
+.case-row.epic:not(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--mark) 12%, transparent);
+}
+.case-row > small {
+  flex: none;
+  max-width: 40%;
+  font-family: ui-monospace, monospace;
+}
+.case-row .tag {
+  background: color-mix(in srgb, var(--paper) 78%, var(--mark));
+  color: var(--ink);
 }
 .case-children {
   margin: 0;
@@ -243,20 +259,49 @@ main {
   margin-left: auto;
   flex: none;
 }
-.case-row small {
-  flex: none;
-  white-space: nowrap;
-}
 .entry small,
 .entry strong {
   display: block;
 }
 .entry.shift {
+  position: relative;
   align-items: flex-start;
   flex-direction: column;
-  gap: 4px;
+  padding: 18px 10px 18px 42px;
+  gap: 6px;
+}
+.entry.shift::before {
+  position: absolute;
+  content: "";
+  inset: 0 auto 0 14px;
+  border-inline-start: 2px dashed color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.entry.shift:first-of-type::before {
+  top: 30px;
+}
+.entry.shift:last-of-type::before {
+  bottom: calc(100% - 30px);
+}
+.entry.shift::after {
+  position: absolute;
+  content: "";
+  top: 23px;
+  left: 8px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--writing);
+  border-radius: 50%;
+  background: var(--leaf);
+}
+.entry.shift:first-of-type::after,
+.entry.shift:is(:hover, :focus-visible)::after {
+  background: var(--mark);
+}
+.entry:is(:hover, :focus-visible) strong {
+  color: var(--accent);
 }
 .entry.shift strong {
+  font-weight: 460;
   white-space: normal;
   text-align: start;
 }
@@ -265,7 +310,7 @@ pre {
   overflow-wrap: anywhere;
   border: 1px solid var(--line);
   border-radius: var(--ui-radius);
-  background: var(--panel);
+  background: var(--leaf);
   padding: 18px;
   font:
     14px / 1.65 ui-monospace,
@@ -325,6 +370,20 @@ pre {
 .shift-continuation + div article :is(h1, h2, h3) {
   font-size: 1em;
 }
+.reading > strong {
+  font-size: 1.08rem;
+  line-height: 1.65;
+  color: var(--pencil);
+  overflow-wrap: anywhere;
+}
+.reading > :is(h2, h3) {
+  color: var(--pencil);
+}
+.reading > h3 {
+  font-size: 1.1rem;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
+}
 .shift-receipt,
 .reading > strong + small {
   display: block;
@@ -337,6 +396,11 @@ pre {
   gap: 12px;
   min-height: var(--toolbar-height);
   margin-bottom: var(--toolbar-gap);
+  box-shadow: 0 1px var(--line);
+}
+.detail-nav > small {
+  color: var(--writing);
+  font-size: 0.88rem;
 }
 .back {
   flex: none;
@@ -426,15 +490,13 @@ body:has(#modal-error) #connection,
 }
 @media (max-width: 800px) {
   :root {
-    --sticky-header: 48px;
+    --sticky-header: 62px;
     scroll-padding-top: var(--sticky-header);
   }
   header {
     position: sticky;
     top: 0;
     z-index: 5;
-    height: var(--sticky-header);
-    padding: 0 12px;
   }
   main {
     padding: 16px 12px;
@@ -447,9 +509,8 @@ body:has(#modal-error) #connection,
   }
 }
 @media (max-width: 540px) {
-  header {
-    gap: 4px;
-    flex-wrap: wrap;
+  :root {
+    --sticky-header: 56px;
   }
   header h1 {
     flex: 1 1 0;
@@ -461,6 +522,9 @@ body:has(#modal-error) #connection,
   .entry {
     flex-wrap: wrap;
     gap: 8px;
+  }
+  .case-row > small {
+    max-width: 100%;
   }
 }
 [data-slot="dialog-backdrop"] {
@@ -548,7 +612,7 @@ body:has(#modal-error) #connection,
 #shell {
   --canvas-search: 70px;
   --canvas-tabs: 52px;
-  --canvas-header-difference: 10px;
+  --mode-gap: 6px;
   --return-height: 36px;
 }
 @media (max-width: 800px), (max-height: 660px) {
@@ -559,28 +623,21 @@ body:has(#modal-error) #connection,
 @media (max-width: 800px) {
   #shell {
     --canvas-tabs: 44px;
-    --canvas-header-difference: 14px;
     --return-height: 44px;
   }
 }
-@media (max-width: 540px) {
-  #shell {
-    --canvas-header-difference: 8px;
-  }
-}
-body:not(.on-home, .on-report) main {
-  padding-block-start: calc(var(--canvas-tabs) + 24px);
-}
-
-/* Home and its two reports share the project picker and floating controls. */
-#report-tools,
-.view-title,
-.on-home #report-tools span {
-  display: none;
-}
-:is(.on-home, .on-report) #shell {
+/* All project views share the same paper and project controls. */
+#shell {
   min-height: 100dvh;
   background: var(--paper-grid);
+  color: var(--pencil);
+}
+body:not(.on-home, .on-report) main {
+  padding-block-start: 0;
+}
+#shell #report-tools[hidden],
+body:not(.on-report) #report-tools span {
+  display: none;
 }
 .on-home #shell {
   display: flex;
@@ -595,17 +652,15 @@ body:not(.on-home, .on-report) main {
   min-height: 0;
   flex: 1;
 }
-:is(.on-home, .on-report) header {
+header {
   --control: 34px;
 
   z-index: 5;
-  padding: 12px 16px;
+  padding: 16px;
   background: var(--paper);
-  border: none;
-  height: auto;
 }
-:is(.on-home, .on-report) :is(#project-name, #theme, #language),
-.on-home #report-tools {
+:is(#project-name, #theme, #language),
+body:not(.on-report) #report-tools {
   display: flex;
   align-items: center;
   padding: 5px;
@@ -615,8 +670,8 @@ body:not(.on-home, .on-report) main {
   background: var(--panel);
   gap: 3px;
 }
-:is(.on-home, .on-report) :is(#project-name, #language, #theme) button,
-.on-home #report-tools button {
+:is(#project-name, #language, #theme) button,
+body:not(.on-report) #report-tools button {
   min-height: var(--control);
   height: var(--control);
   border-radius: 7px;
@@ -648,23 +703,28 @@ body:not(.on-home, .on-report) main {
   width: 21px;
   height: 21px;
 }
-:is(.on-home, .on-report) #theme svg,
+#theme svg,
 #report-tools svg {
   width: 18px;
   height: 18px;
 }
-.on-home #theme {
+body:not(.on-report) #report-tools:not([hidden]) + #theme {
   margin-left: 0;
 }
-.on-home #report-tools {
+body:not(.on-report) #report-tools {
   margin-left: auto;
   flex: none;
 }
-.on-home #report-tools button {
+body:not(.on-report) #report-tools button {
   width: var(--control);
   justify-content: center;
   padding: 0;
   color: var(--sub);
+}
+@media (min-width: 801px) {
+  header {
+    background: transparent;
+  }
 }
 @media (min-width: 1160px) and (min-height: 661px) {
   .on-home header {
@@ -688,7 +748,6 @@ body:not(.on-home, .on-report) main {
   }
 }
 .on-report header {
-  padding-block: 16px;
   background: transparent;
   position: relative;
 }
@@ -728,10 +787,12 @@ body:not(.on-home, .on-report) main {
   color: var(--pencil);
 }
 .on-report #report-tools span,
+#view-actions [data-page] span,
 .view-title span {
   position: relative;
 }
 .on-report #report-tools [aria-current] span::after,
+#view-actions [aria-current="true"] span::after,
 .view-title span::after {
   content: "";
   position: absolute;
@@ -757,40 +818,109 @@ body:not(.on-home, .on-report) main {
 }
 #view-actions:not([hidden]) {
   display: flex;
-  min-height: 38px;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 20px;
+  min-height: var(--return-height);
+  flex-direction: column;
+  align-items: start;
+  gap: var(--mode-gap);
   margin-bottom: var(--toolbar-gap);
   color: var(--sub);
   font-size: 0.9rem;
 }
-#view-actions > div {
+.view-modes:not([hidden]) {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  width: 100%;
+}
+.view-modes > button {
+  flex: none;
+  height: 44px;
+  padding: 6px;
+}
+.view-modes > button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.view-modes > button span,
+.view-modes:not([data-overflow]) > button {
+  display: none;
+}
+.view-modes > div {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 2vw, 34px);
   position: relative;
+  width: fit-content;
   max-width: 100%;
+  margin-inline: auto;
+  min-height: var(--canvas-tabs);
   overflow-x: auto;
   scrollbar-width: none;
   overscroll-behavior-inline: contain;
 }
-#view-actions > div:empty {
+.view-modes[data-overflow] > div {
+  --left: 0px;
+  --right: 0px;
+  mask-image: linear-gradient(to right, transparent, black var(--left), black calc(100% - var(--right)), transparent);
+}
+.view-modes:has(> button:first-child:enabled) > div {
+  --left: 12px;
+}
+.view-modes:has(> button:last-child:enabled) > div {
+  --right: 12px;
+}
+.view-title:empty {
   display: none;
+}
+.view-title:not(:empty) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  isolation: isolate;
+  min-height: var(--canvas-tabs);
+  margin-bottom: var(--mode-gap);
+  color: var(--pencil);
+  font-size: 1.22rem;
 }
 #view-actions [data-page] {
   flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   min-height: 38px;
-  gap: 6px;
+  padding-inline: 6px;
+  gap: 9px;
+  font-size: 1rem;
+  color: var(--writing);
+  font-weight: 550;
+  isolation: isolate;
   outline-offset: -2px;
 }
-body:not(.on-report) #view-actions:has(+ .reading) {
+body:not(.on-report) #view-actions:not(:has(+ #content > .board)) {
   max-width: 48rem;
   margin-inline: auto;
 }
+#view-actions [aria-current="true"],
+#view-actions [data-page]:hover {
+  color: var(--pencil);
+  background: transparent;
+}
 #view-actions [aria-current="true"] {
-  background: var(--active);
+  font-weight: 700;
+}
+#view-actions [data-page]:not([aria-current="true"]):hover {
   color: var(--accent);
-  font-weight: 600;
+}
+#view-actions [data-page] svg,
+.view-title svg {
+  width: 25px;
+  height: 25px;
+}
+#view-actions [data-page]:not(:first-child) svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.6;
+  rotate: -3deg;
+  fill: color-mix(in srgb, var(--mark) 52%, transparent);
 }
 /* Overview and Back to canvas share the first row of the open view. */
 button.canvas-return {
@@ -809,7 +939,9 @@ button.canvas-return:hover {
 }
 @media (max-width: 800px) {
   #view-actions [data-page] {
-    padding-inline: 8px;
+    padding-inline: 4px;
+    gap: 7px;
+    font-size: 0.9rem;
     min-height: 44px;
   }
 }
@@ -830,40 +962,20 @@ button.canvas-return:hover {
   max-width: none;
   margin: 0;
 }
-.on-report #content > article {
-  background: var(--paper);
-}
 @media (width < 1160px), (max-height: 660px) {
+  header {
+    padding-block: 12px;
+  }
   .on-report header {
     flex-wrap: wrap;
-    padding-block: 12px;
     row-gap: var(--canvas-search);
   }
   .on-report main {
     padding-block-start: 16px;
   }
   body:not(.on-home, .on-report) main {
-    padding-block-start: calc(var(--canvas-header-difference) + var(--canvas-search));
-  }
-  /* A standalone view uses the mode row for the name of its section. */
-  .view-title:not(:empty) {
-    --mark: var(--mint);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    isolation: isolate;
-    min-height: var(--canvas-tabs);
-    margin-bottom: 16px;
-    color: var(--pencil);
-  }
-  body:not(.on-report) #view-actions:has([data-page]) {
-    flex-direction: column-reverse;
-    align-items: start;
-    gap: 16px;
-  }
-  #view-actions > div:not(:empty) {
-    min-height: var(--canvas-tabs);
-    align-items: center;
+    --mode-gap: 16px;
+    padding-block-start: var(--canvas-search);
   }
   .on-report #report-tools {
     min-height: var(--canvas-tabs);
@@ -877,7 +989,7 @@ button.canvas-return:hover {
   }
 }
 @media (max-width: 800px) {
-  :is(.on-home, .on-report) header {
+  header {
     padding: 8px;
     column-gap: 6px;
   }
@@ -886,16 +998,16 @@ button.canvas-return:hover {
   }
 }
 @media (max-width: 540px) {
-  :is(.on-home, .on-report) header {
+  header {
     --control: 32px;
 
     column-gap: 4px;
   }
-  .on-home header {
+  body:not(.on-report) header {
     flex-wrap: nowrap;
   }
-  :is(.on-home, .on-report) :is(#project-name, #theme, #language),
-  .on-home #report-tools {
+  :is(#project-name, #theme, #language),
+  body:not(.on-report) #report-tools {
     gap: 1px;
     padding: 3px;
     border-radius: 10px;
@@ -907,7 +1019,7 @@ button.canvas-return:hover {
     padding-inline: 4px;
     gap: 4px;
   }
-  :is(.on-home, .on-report) #theme button {
+  #theme button {
     width: 32px;
   }
   .on-report #report-tools {
@@ -922,15 +1034,9 @@ button.canvas-return:hover {
     width: 22px;
     height: 22px;
   }
-  .on-home #project-name button > svg:first-child {
-    display: none;
-  }
 }
 @media (max-width: 360px) {
-  .on-home #project-name button > svg:first-child {
-    display: block;
-  }
-  .on-home #project-name button > :is(span, svg:last-child) {
+  body:not(.on-report) #project-name button > :is(span, svg:last-child) {
     display: none;
   }
 }

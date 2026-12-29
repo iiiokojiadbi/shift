@@ -5,6 +5,29 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { writeFixture } from '../../../core/test/project-fixture.ts'
 import { freshWorkspace, test, workspace } from './fixture.mjs'
 
+async function paperFrame(page) {
+  return page.evaluate(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector))
+    return {
+      paper: style('#shell').backgroundColor,
+      grid: style('#shell').backgroundImage,
+      header: style('header').borderBottomWidth,
+      project: style('#project-name').boxShadow,
+      reports: style('#report-tools').boxShadow,
+      theme: style('#theme').backgroundColor,
+    }
+  })
+}
+
+async function assertMarker(label) {
+  const marker = await label.evaluate(node => {
+    const style = getComputedStyle(node, '::after')
+    return [style.backgroundColor, style.clipPath]
+  })
+  assert.notEqual(marker[0], 'rgba(0, 0, 0, 0)')
+  assert.match(marker[1], /^polygon/)
+}
+
 test('the project switcher works from the keyboard without taking browser shortcuts', async () => {
   const { page, url } = await workspace()
   await page.goto(url)
@@ -44,6 +67,8 @@ test('the canvas reaches all six full views and only shows modes for the current
   await page.setViewportSize({ width: 320, height: 640 })
   await page.goto(url)
   const canvas = page.locator('[data-mode=overview]')
+  await canvas.waitFor()
+  const frame = await paperFrame(page)
   const actions = page.locator('#view-actions')
   const back = page.locator('#back-to-canvas')
   for (const [key, modes] of [
@@ -56,12 +81,16 @@ test('the canvas reaches all six full views and only shows modes for the current
   ]) {
     await canvas.locator('[data-page=' + key + ']').press('Enter')
     await actions.waitFor()
+    assert.deepEqual(await paperFrame(page), frame, key)
+    await assertMarker(page.locator(modes.length ? '#view-actions [aria-current=true] span' : '.view-title span'))
     assert.equal(await page.locator('#project-menu, #nav, #sidebar, #collapse').count(), 0)
     assert.deepEqual(await actions.locator('[data-page]').evaluateAll(links => links.map(link => link.dataset.page)), modes)
     for (const mode of modes.slice(1)) {
       const link = actions.locator('[data-page=' + mode + ']')
       await link.press('Enter')
       await actions.locator('[data-page=' + mode + '][aria-current=true]').waitFor()
+      await assertMarker(link.locator('span'))
+      assert.deepEqual(await paperFrame(page), frame, mode)
       assert.ok(
         await link.evaluate(node => {
           const row = node.parentElement.getBoundingClientRect()
@@ -73,6 +102,60 @@ test('the canvas reaches all six full views and only shows modes for the current
     }
     await back.press('Enter')
     await canvas.waitFor()
+  }
+})
+
+test('the full project map, records and opened annotations keep the canvas paper and controls', async () => {
+  const { page, cwd, url } = await freshWorkspace()
+  await writeFixture(join(cwd, '.shift/glossary'), '# Terms\n\n## Test\nMeans: An example')
+  await writeFixture(join(cwd, '.shift/annotations/1.md'), '# A title\n\nDescription with **markup**.\n\nMore details')
+  await page.setViewportSize({ width: 2560, height: 1315 })
+  await page.goto(url)
+  const map = page.locator('[data-column=files] [data-page=map]')
+  await map.waitFor()
+  const article = page.locator('#content article')
+  const paper = async frame => {
+    await article.waitFor()
+    assert.deepEqual(await paperFrame(page), frame)
+    const box = await article.evaluate(node => {
+      const style = getComputedStyle(node)
+      return [style.backgroundColor, style.borderLeftWidth, style.boxShadow]
+    })
+    assert.deepEqual(box, ['rgba(0, 0, 0, 0)', '0px', 'none'])
+  }
+  for (const width of [2560, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    if (width === 390) await page.locator('#theme button').last().click()
+    const frame = await paperFrame(page)
+    assert.match(frame.grid, /radial-gradient/)
+    assert.notEqual(frame.project, 'none')
+    assert.notEqual(frame.reports, 'none')
+    await map.press('Enter')
+    const note = article.getByRole('button', { name: '#1', exact: true })
+    await note.waitFor()
+    await paper(frame)
+    await assertMarker(page.locator('[data-page=map][aria-current=true] span'))
+    const arrows = page.locator('.view-modes > button')
+    if (width === 390) {
+      assert.ok(await arrows.first().isDisabled())
+      await arrows.last().press('Enter')
+      assert.ok(await page.locator('[data-page=glossary]').evaluate(link => link === document.activeElement))
+    } else assert.ok(await arrows.first().isHidden())
+    await page.locator('[data-page=glossary]').press('Enter')
+    await article.locator('h1', { hasText: 'Terms' }).waitFor()
+    await paper(frame)
+    await page.locator('[data-page=board]').press('Enter')
+    await article.locator('h1', { hasText: 'Project' }).waitFor()
+    await paper(frame)
+    if (width === 390) assert.ok(await arrows.last().isDisabled())
+    await page.locator('[data-page=map]').press('Enter')
+    await note.press('Enter')
+    await page.locator('article [name=record]').waitFor()
+    await paper(frame)
+    await page.locator('.detail-nav .back').press('Enter')
+    await note.waitFor()
+    await page.locator('#back-to-canvas').press('Enter')
+    await map.waitFor()
   }
 })
 
@@ -120,6 +203,7 @@ test('the chosen theme paints before settings load and follows the user between 
     try {
       await page.reload()
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), expected)
+      assert.ok(await page.locator('#report-tools').isHidden())
     } finally {
       gate.resolve()
     }

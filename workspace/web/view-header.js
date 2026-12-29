@@ -1,4 +1,5 @@
 import { NAMES } from '../../core/src/layout'
+import { sectionDrawing } from './home-art'
 import { labels as sectionLabels } from './home-sections'
 import { t } from './i18n'
 import { $, el, icon, localize, run } from './ui'
@@ -26,6 +27,16 @@ const ruleModes = [
   ['builtins', 'decisionBuiltIn', 'lock'],
   ['instructions', 'instructions', 'instructions'],
 ]
+function material(key) {
+  if (recordTabs.has(key)) return 'files'
+  if (key === 'code') return 'notes'
+  if (key === 'ideas') return 'ideas'
+  const group = modesByPage.get(key)
+  if (group === caseModes) return 'cases'
+  if (group === historyModes) return 'shifts'
+  if (group === ruleModes) return 'decisions'
+}
+
 export const boards = caseModes.map(([name]) => name)
 export const modesByPage = new Map()
 for (const group of [caseModes, historyModes, ruleModes]) {
@@ -38,7 +49,7 @@ function navigationButton(label, symbol, action) {
   const link = el('button')
   link.onclick = () => run(action)
   link.append(
-    icon(symbol),
+    typeof symbol === 'string' ? icon(symbol) : symbol,
     el('span', () => t(label)),
   )
   localize(link, () => {
@@ -59,6 +70,7 @@ export function workspaceHeader(content, show, records, section) {
   const viewLink = (key, label, symbol) => navigationButton(label, symbol, () => show(key))
   const reportTools = el('nav')
   reportTools.id = 'report-tools'
+  reportTools.hidden = true
   localize(reportTools, () => reportTools.setAttribute('aria-label', t('reports')))
   for (const key of reports) {
     const link = viewLink(key, key, key)
@@ -68,13 +80,18 @@ export function workspaceHeader(content, show, records, section) {
   const returnHome = canvasReturn(() => show('home'))
   returnHome.id = 'back-to-canvas'
 
+  const row = el('div', '', 'view-modes')
   const modes = el('div')
+  const previous = navigationButton('homePrevious', 'left', () => scrollModes(-1))
+  const next = navigationButton('homeNext', 'right', () => scrollModes(1))
+  row.append(previous, modes, next)
+  modes.onscroll = updateEdges
   const viewTitle = el('h2', '', 'view-title')
   const actions = el('div')
   actions.hidden = true
   actions.id = 'view-actions'
-  actions.append(returnHome, modes)
-  new ResizeObserver(revealMode).observe(modes)
+  actions.append(row, returnHome)
+  new ResizeObserver(revealMode).observe(row)
   content.before(viewTitle, actions)
   $('theme').before(reportTools)
 
@@ -93,7 +110,12 @@ export function workspaceHeader(content, show, records, section) {
   }
   function viewHeader(key, detail = false) {
     const report = reports.includes(key)
+    const family = key === 'home' ? detail && section() : material(key)
+    const shell = $('shell')
+    if (family) shell.dataset.material = family
+    else delete shell.dataset.material
     document.body.classList.toggle('on-report', report)
+    reportTools.hidden = !key
     for (const link of reportTools.children) {
       if (link.dataset.report === key) link.setAttribute('aria-current', 'page')
       else link.removeAttribute('aria-current')
@@ -101,14 +123,17 @@ export function workspaceHeader(content, show, records, section) {
     actions.hidden = !key || key === 'home'
     const group = detail ? [] : viewModes(key)
     viewTitle.replaceChildren()
-    if (!report && !group.length && (detail || key !== 'home')) {
+    if (family && !group.length) {
       const title = viewLabel(key)
-      if (title) viewTitle.append(el('span', () => t(title)))
+      viewTitle.append(
+        sectionDrawing(family),
+        el('span', () => t(title)),
+      )
     }
     if (modes.children.length !== group.length || group.some(([name], index) => modes.children[index].dataset.page !== name)) {
       modes.replaceChildren(
-        ...group.map(([name, label, symbol]) => {
-          const link = viewLink(name, label, symbol)
+        ...group.map(([name, label, symbol], index) => {
+          const link = viewLink(name, label, index ? symbol : sectionDrawing(family))
           link.dataset.page = name
           if (recordTabs.has(name)) link.dataset.record = name
           return link
@@ -118,9 +143,31 @@ export function workspaceHeader(content, show, records, section) {
     for (const link of modes.children) link.setAttribute('aria-current', String(link.dataset.page === key))
     revealMode()
   }
+  function updateEdges() {
+    previous.disabled = modes.scrollLeft < 1
+    next.disabled = modes.scrollLeft + modes.clientWidth >= modes.scrollWidth - 1
+  }
+  function scrollModes(direction) {
+    const links = [...modes.children]
+    const target =
+      direction < 0
+        ? links.findLast(link => link.offsetLeft < modes.scrollLeft - 1)
+        : links.find(link => link.offsetLeft + link.offsetWidth > modes.scrollLeft + modes.clientWidth + 1)
+    if (!target) return
+    target.focus({ preventScroll: true })
+    centerMode(target)
+  }
+  function centerMode(link) {
+    modes.scrollLeft = link.offsetLeft - (modes.clientWidth - link.offsetWidth) / 2
+    updateEdges()
+  }
   function revealMode() {
     const active = modes.querySelector('[aria-current=true]')
-    if (active) modes.scrollLeft = active.offsetLeft - (modes.clientWidth - active.offsetWidth) / 2
+    row.hidden = !modes.childElementCount
+    if (row.hidden) return
+    row.toggleAttribute('data-overflow', modes.scrollWidth > row.clientWidth + 1)
+    if (active) centerMode(active)
+    else updateEdges()
   }
 
   function detailBar(key, label) {

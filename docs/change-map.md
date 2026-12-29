@@ -244,7 +244,7 @@ Check direct and batched reads, own writes, fresh review warnings and [host chec
 
 Check the [page](../workspace/index.html) before settings arrive, then switch projects from the [header](../workspace/web/components/navigation.tsx). Compare the workspace root and an explicit project URL. Check settings, case editors, source previews and confirmations against the paper colors in both themes. The [browser build](../scripts/build-web.mjs) keeps the early theme and the application in one script so running servers can serve it.
 
-**Tests** — [Browser tests](../workspace/test/browser/navigation.test.mjs) for the initial frame, saved preferences and language.
+**Tests** — [Browser tests](../workspace/test/browser/navigation.test.mjs) for the initial frame, saved preferences, language and the transition from Home to full views.
 
 ### Web archive lifetime
 
@@ -277,6 +277,8 @@ The [project header](../workspace/web/view-header.js) opens Context size and the
 **Start with** [Project views](../workspace/web/main.js), [navigation and refresh](../workspace/web/view-lifecycle.js), [board](../workspace/web/board.tsx), [controls](../workspace/web/components/controls.tsx), [layout](../workspace/web/layout.css).
 
 The [Home canvas](../workspace/web/home.tsx) uses the same [map rows](../workspace/navigation.ts) as the full project map. Check [section lists and selected reads](../workspace/web/home-sections.ts) against the [horizontal tabs and preview](../workspace/web/home-browser.tsx). Keep document paths and shift keys intact. Check both edges of the overview, the bottom toolbar, late replies and the return from a tab. Check the [project selector](../workspace/web/components/navigation.tsx), local view controls and [shared scrolling](../workspace/web/home.module.css) at desktop and phone widths. Keep scrolling text clear of the column headings and dock at each zoom level. Compare [illustrations](../workspace/web/home-art.tsx) and the [shared palette](../workspace/web/tokens.css) in both themes. [Home tests](../workspace/test/browser/home.test.mjs) start with a fresh tab. Exercise the board separately with a remembered section.
+
+Follow the arrow on each heading through the [view header](../workspace/web/view-header.js) to a full page. Check the project controls, active marker and return position as the available width changes. In both themes, compare the [map links](../workspace/web/records.js), a linked annotation and an editable document with the canvas preview. All use the [reader](../workspace/web/components/reader.tsx) and [reading styles](../workspace/web/components/reader.module.css).
 
 The [viewport](../workspace/web/home-viewport.tsx) owns panning, zoom and the shared scroll position. The [list renderer](../workspace/web/components/windowed-list.tsx) measures each column independently with TanStack Virtual Core. Keep the headings outside the measured rows. Only the settled tab should fetch a preview. Use the [canvas tests](../workspace/test/browser/canvas.test.mjs) to check intermediate frames, focus across a refresh, zoom and the last row on a phone.
 

@@ -72,3 +72,21 @@ body {
   --pencil: #e3edee;
   --writing: #adbbc0;
 }
+:is([data-column], [data-tab], [data-section], [data-material]) {
+  --mark: var(--blue);
+}
+:is([data-column="shifts"], [data-tab="shifts"], [data-section="shifts"], [data-material="shifts"]) {
+  --mark: var(--mint);
+}
+:is([data-column="notes"], [data-tab="notes"], [data-section="notes"], [data-material="notes"]) {
+  --mark: var(--gold);
+}
+:is([data-column="cases"], [data-tab="cases"], [data-section="cases"], [data-material="cases"]) {
+  --mark: var(--rose);
+}
+:is([data-column="ideas"], [data-tab="ideas"], [data-section="ideas"], [data-material="ideas"]) {
+  --mark: var(--peach);
+}
+:is([data-column="decisions"], [data-tab="decisions"], [data-section="decisions"], [data-material="decisions"]) {
+  --mark: var(--violet);
+}

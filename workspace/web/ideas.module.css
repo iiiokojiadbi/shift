@@ -10,7 +10,7 @@
   gap: 8px;
   margin-bottom: 12px;
   padding: 6px 0;
-  background: var(--bg);
+  background: var(--paper);
   position: sticky;
   top: var(--sticky-header, 0px);
   z-index: 2;
@@ -18,10 +18,11 @@
 .tools > input {
   min-width: 0;
   max-width: 18rem;
-  border-color: transparent;
-  background: var(--pale);
-  box-shadow: none;
-  border-radius: 6px;
+  min-height: 40px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--sheet-shadow);
 }
 .tools > input:focus {
   border-color: var(--ui-ring);
@@ -33,13 +34,18 @@
 }
 .page {
   padding: 12px 0 40px;
-  font-size: 15px;
+  font-size: 1rem;
+  color: var(--pencil);
   overflow-wrap: anywhere;
 }
 .group {
-  padding-bottom: 8px;
+  padding-block-end: 16px;
+  border-bottom: 1px dashed var(--line);
   scroll-margin-top: 60px;
   outline: none;
+}
+.group + .group {
+  padding-block-start: 8px;
 }
 .page .heading {
   font-size: 20px;
@@ -145,6 +151,7 @@
     flex-direction: column;
     align-items: stretch;
     top: 12px;
+    background: transparent;
     padding: 0;
   }
   .actions {

@@ -17,7 +17,9 @@
   overflow-wrap: anywhere;
 }
 .instructions article {
-  font-size: 0.9375rem;
+  padding-block-start: 18px;
+  border-top: 1px dashed var(--border);
+  font-size: 1rem;
 }
 .instructions article h1 {
   font-size: 1.2rem;

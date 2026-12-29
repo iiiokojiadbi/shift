@@ -200,24 +200,6 @@
   height: 17px;
 }
 
-:is([data-column], [data-tab], [data-section]) {
-  --mark: var(--blue);
-}
-:is([data-column="shifts"], [data-tab="shifts"], [data-section="shifts"]) {
-  --mark: var(--mint);
-}
-:is([data-column="notes"], [data-tab="notes"], [data-section="notes"]) {
-  --mark: var(--gold);
-}
-:is([data-column="cases"], [data-tab="cases"], [data-section="cases"]) {
-  --mark: var(--rose);
-}
-:is([data-column="ideas"], [data-tab="ideas"], [data-section="ideas"]) {
-  --mark: var(--peach);
-}
-:is([data-column="decisions"], [data-tab="decisions"], [data-section="decisions"]) {
-  --mark: var(--violet);
-}
 .heading {
   display: flex;
   position: sticky;
@@ -562,21 +544,8 @@
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
-.reading > article {
-  padding: 12px 2px 40px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  font-size: 1rem;
-  line-height: 1.75;
-}
 .reading > h2 {
   margin-block: 18px;
-}
-.reading article h1 {
-  white-space: normal;
-  max-width: none;
-  overflow: visible;
 }
 .caption {
   display: flex;

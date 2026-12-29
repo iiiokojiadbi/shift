@@ -1,5 +1,10 @@
 .search {
   width: 100%;
+  min-height: 42px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--sheet-shadow);
+  border-radius: 10px;
 }
 .links {
   margin: 20px 0;
@@ -23,11 +28,11 @@
   padding: 10px;
   border: none;
   border-radius: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px dashed var(--line);
   background: transparent;
 }
 .point:hover:enabled {
-  background: var(--pale);
+  background: color-mix(in srgb, var(--gold) 18%, var(--paper));
 }
 .point small, .note small {
   display: block;

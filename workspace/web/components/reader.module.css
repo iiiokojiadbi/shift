@@ -2,12 +2,10 @@
   min-width: 0;
 }
 .article {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--ui-radius);
-  padding: clamp(16px, 3vw, 32px);
-  line-height: 1.65;
-  font-size: 15px;
+  padding: 12px 2px 40px;
+  color: var(--pencil);
+  line-height: 1.75;
+  font-size: 1rem;
   overflow: auto;
   overflow-wrap: anywhere;
 }
@@ -21,10 +19,11 @@
   overflow: visible;
 }
 .article h1 {
-  font-size: 26px;
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
 }
 .article h2 {
-  font-size: 21px;
+  font-size: 1.35rem;
 }
 .article > :first-child {
   margin-top: 0;
@@ -117,21 +116,45 @@
 }
 .article button {
   display: inline;
-  color: inherit;
+  color: var(--accent);
+  text-align: start;
   text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
   text-underline-offset: 3px;
   padding: 0;
   overflow-wrap: anywhere;
 }
+.article ul:has(> [data-map-note]) {
+  padding-inline-start: 0;
+}
+.article [data-map-note] {
+  display: grid;
+  grid-template-columns: 3.2rem minmax(0, 1fr);
+  padding-block: 12px;
+  border-block-end: 1px dashed var(--line);
+  color: var(--writing);
+  font-size: 0.96rem;
+  line-height: 1.6;
+}
+.article [data-map-note] strong {
+  color: var(--pencil);
+}
+.article [data-map-note] > button {
+  align-self: start;
+  font: 600 0.9rem/1.7 ui-monospace, monospace;
+  color: var(--warning);
+  text-decoration: none;
+  outline-offset: -2px;
+  min-height: 36px;
+  margin-block: -6px;
+  padding-inline: 4px;
+}
 .draft {
   min-width: 0;
   margin: 0;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  padding: clamp(12px, 2.5vw, 32px) clamp(14px, 2.5vw, 36px) 40px clamp(6px, 1.4vw, 22px);
-  box-shadow: var(--sheet-shadow);
-  font-size: 15px;
-  border-radius: var(--ui-radius);
+  color: var(--pencil);
+  padding: 12px 4px 40px;
+  font-size: 0.9375rem;
   overflow-wrap: anywhere;
 }
 .source {
@@ -142,7 +165,7 @@
   font: 14px/1.6 monospace;
   tab-size: 2;
   color: var(--ink);
-  background: var(--panel);
+  background: transparent;
   border: 0;
 }
 .draft :is(pre, table) {
@@ -158,7 +181,7 @@
   position: sticky;
   z-index: 2;
   top: var(--sticky-header, 0px);
-  background: var(--bg);
+  background: var(--paper);
 }
 .actions {
   flex: 1 0 auto;

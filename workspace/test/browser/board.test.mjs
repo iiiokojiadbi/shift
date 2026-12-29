@@ -603,6 +603,21 @@ test('board filters reflow at 320px with larger browser fonts in both languages'
   }
 })
 
+test('a child and its filtered parent fit the case list at large text sizes', async () => {
+  const { page, run, url } = await workspace({ section: 'list' })
+  run('case', 'prefix', 'PROJECTTASK')
+  const parent = run('case', 'create', 'Plan', '--kind', 'epic', '--status', 'Done')
+  const child = run('case', 'create', 'Work', '--parent', parent.id)
+  await page.setViewportSize({ width: 320, height: 720 })
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 32 } })
+  await page.goto(url)
+  await page.locator('.filters').getByText('Незавершенные').click()
+  const reference = page.locator('.case-row small', { hasText: child.id + ' · ' + parent.id })
+  assert.ok(await reference.evaluate(node => node.scrollWidth <= node.clientWidth))
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+})
+
 test('filters can use the right margin while new case starts next to the first row', async () => {
   const { page, url, run } = await workspace()
   run('case', 'create', 'Open')
