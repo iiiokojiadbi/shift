@@ -2,6 +2,21 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.95.3
+
+### Upgrade note
+
+- Finish any pending shift before updating. [Restart the client](docs/install.md#upgrade-an-existing-project) to load the new plugin. Projects on 0.95.0 through 0.95.2 need no conversion. For 0.94.0 or earlier, [prepare a separate project](docs/upgrade.md#upgrading-an-existing-project) first.
+- If a script reads shift IDs from messages, accept short hexadecimal IDs such as `s-7`. JSON from `sft history` and exports from `shift_history` keep the full archive key.
+
+### Changed
+
+- Letters, continuation prompts, history lists and the [workspace](docs/workspace-context.md#read-saved-shifts) show shift IDs without leading zeros. Copy the displayed ID into [`shift_history` or `sft history`](docs/project-memory.md#retention-and-transfer). The full 16-digit ID also works. A partially padded ID such as `s-07` is rejected.
+
+### Fixed
+
+- The workspace preserves examples of Shift message tags inside fenced code blocks in a saved continuation.
+
 ## 0.95.2
 
 ### Upgrade note
