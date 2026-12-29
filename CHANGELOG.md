@@ -2,6 +2,21 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.95.1
+
+### Upgrade note
+
+- Projects on 0.95.0 need no conversion. If you still use 0.94.0 or earlier, keep the matching clients and a complete backup. [Prepare a separate project](docs/upgrade.md#upgrading-an-existing-project) before switching. When [moving a project](docs/upgrade.md#private-memory-versions), compare the original and restored maps, including local files and skill access.
+
+### Fixed
+
+- The [startup map](docs/map.md#startup-map-budget) now fits document descriptions, annotation rows, manual paths and assets into one token budget. A separate 4,000-character limit could hide annotations even with room left. The default remains 12,000 tokens.
+- [Context size](docs/workspace-context.md#context-size) shows omitted rows separately from document paths outside the budget. Refreshing an unchanged map with an empty documentation folder no longer reports an update just because the source list was shortened.
+
+### Changed
+
+- [Hint inspection and preparation](docs/document-hints.md#batch-edits-and-virtual-sections) return only `title` for ordinary headings. Keep search terms in the file description. Named ranges can still have a private summary.
+
 ## 0.95.0
 
 ### Upgrade note
