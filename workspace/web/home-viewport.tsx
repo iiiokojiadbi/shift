@@ -6,7 +6,8 @@ import { t } from './i18n'
 import { icon } from './ui'
 import styles from './home.module.css'
 
-const holdDelay = 300
+const dragThreshold = 4
+const holdDelay = 220
 const initialCenter = { section: 'shifts', fraction: 0.5 } as const
 
 export function createViewport(position: Home['position'], history: Promise<unknown>) {
@@ -71,6 +72,7 @@ export function createViewport(position: Home['position'], history: Promise<unkn
     viewport.setPointerCapture(press.id)
     if (!viewport.hasPointerCapture(press.id)) return stop()
     restore = false
+    window.clearTimeout(press.timer)
     press.timer = undefined
     press.x += viewport.scrollLeft
     press.y += viewport.scrollTop
@@ -81,9 +83,10 @@ export function createViewport(position: Home['position'], history: Promise<unkn
     if (press?.id !== event.pointerId) return
     if (!(event.buttons & 1)) return stop()
     if (press.timer !== undefined) {
-      press.x = event.clientX
-      press.y = event.clientY
-      return
+      // Measure from pointerdown so slow drags count and the first movement is preserved.
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < dragThreshold) return
+      grab()
+      if (!press) return
     }
     viewport.scrollLeft = press.x - event.clientX
     viewport.scrollTop = press.y - event.clientY

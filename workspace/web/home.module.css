@@ -37,7 +37,7 @@
   --edge: min(4.5%, 64px);
   mask-image: linear-gradient(to right, #0004, #000 var(--edge), #000 calc(100% - var(--edge)), #0004);
 }
-.viewport[data-hand] button {
+.viewport:is([data-hand], [data-holding]) button {
   cursor: grab;
 }
 .viewport:is([data-holding], [data-moving]) {

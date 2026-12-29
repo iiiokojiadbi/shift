@@ -24,9 +24,9 @@ On Home and in full views, the two buttons next to project settings open [Contex
 
 **Shifts** lists saved descriptions with local times, newest first. The reader shows the archived letter. Open [the full shift](workspace-context.md#read-saved-shifts) to check what the client prepared and whether it confirmed delivery. Use **Open full view** for existing tools such as editing and source checks.
 
-In the overview, click a row or heading to open it. To move the canvas from the same spot, hold the mouse button until the cursor changes to a closed hand, then drag. Releasing the button leaves the canvas where you put it, even between columns. Dragging the background works immediately. On a touchscreen, swipe to move around.
+In the overview, click a row or heading to open it, or drag it to move the canvas. You can start dragging right away. A few pixels of movement distinguish a drag from a click. Holding still until the cursor changes to a closed hand also grabs the canvas. Releasing the button leaves the canvas where you put it, even between columns. On a touchscreen, swipe to move around.
 
-The toolbar at the bottom of a large overview includes the hand tool for dragging over a list without waiting. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the initial columns. Press Tab to reach the toolbar and use the arrow keys to move between its controls.
+Dragging the background works from the first pixel. On large screens, select the hand tool at the bottom of the overview to get the same behavior over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the initial columns. Press Tab to reach the toolbar and use the arrow keys to move between its controls.
 
 Use the arrow beside a heading in the overview to open its full view. The colored underline marks the current view. When the related views do not fit, scroll the row sideways or use its arrows to bring another label into focus. Select the label to open that view. **Back to canvas** returns to the overview.
 

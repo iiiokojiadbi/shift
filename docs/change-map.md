@@ -280,7 +280,7 @@ The [Home canvas](../workspace/web/home.tsx) uses the same [map rows](../workspa
 
 Follow the arrow on each heading through the [view header](../workspace/web/view-header.js) to a full page. Check the project controls, active marker and return position as the available width changes. In both themes, compare the [map links](../workspace/web/records.js), a linked annotation and an editable document with the canvas preview. All use the [reader](../workspace/web/components/reader.tsx) and [reading styles](../workspace/web/components/reader.module.css).
 
-The [viewport](../workspace/web/home-viewport.tsx) owns panning, zoom and the shared scroll position. The overview can stop between columns. Keep horizontal scroll snapping on the open section track only. Compare a click with a held press on the same row, then check the return from a full view.
+The [viewport](../workspace/web/home-viewport.tsx) owns panning, zoom and the shared scroll position. The overview can stop between columns. Keep horizontal scroll snapping on the open section track only. Compare a click, an immediate drag and a stationary hold on the same row. Pause the clock to verify that movement alone starts the drag, then advance it to catch a second grab from a pending timer.
 
 The [list renderer](../workspace/web/components/windowed-list.tsx) measures each column independently with TanStack Virtual Core. Keep the headings outside the measured rows. Only the settled tab should fetch a preview. Use the [canvas tests](../workspace/test/browser/canvas.test.mjs) to check intermediate frames, focus across a refresh, zoom and the last row on a phone.
 
