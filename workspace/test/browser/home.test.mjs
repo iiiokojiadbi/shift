@@ -68,13 +68,17 @@ test('a fresh project opens its map on the canvas and returns to the last sectio
   await home.waitFor()
   await page.reload()
   await home.waitFor()
-  const menu = page.locator('#collapse button')
-  await menu.click()
-  await page.locator('[data-page=home][aria-current=true]').waitFor()
+  const picker = page.locator('#project-name button')
+  const menu = page.locator('#project-menu')
+  assert.ok(await page.locator('#collapse').isHidden())
+  assert.ok(await page.locator('#sidebar').isHidden())
+  await picker.press('Enter')
+  await menu.getByRole('button', { name: 'Архив', exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  assert.equal(await menu.getAttribute('aria-expanded'), 'false')
-  await menu.click()
-  await page.locator('[data-page=cases]').click()
+  await menu.waitFor({ state: 'hidden' })
+  assert.ok(await picker.evaluate(node => node === document.activeElement))
+  await picker.click()
+  await menu.locator('[data-destination=cases]').click()
   await page.locator('.board').waitFor()
   await page.reload()
   await page.locator('.board').waitFor()
@@ -175,8 +179,8 @@ test('a failed map keeps the menu usable and a missing shift leaves a readable e
   const banner = await page.locator('#error').boundingBox()
   const header = await page.locator('header').boundingBox()
   assert.ok(banner.y >= header.y + header.height)
-  await page.locator('#collapse button').click()
-  await page.locator('[data-page=cases]').click()
+  await page.locator('#project-name button').click()
+  await page.locator('#project-menu [data-destination=cases]').click()
   await page.locator('.board').waitFor()
 })
 
@@ -582,6 +586,7 @@ test('report shortcuts and their return action use the selected project language
   await page.goto(url)
   await page.getByRole('button', { name: 'English' }).click()
   await page.locator('#project-name button').click()
+  await page.locator('#project-menu').getByRole('button', { name: 'Projects', exact: true }).click()
   await page.locator('.entry.project').filter({ hasText: 'other' }).click()
   const button = page.locator('[data-report=journal]')
   await button.waitFor()
@@ -616,4 +621,158 @@ test('a superseded return from a report never blocks the next return', async () 
   await (await done).finished()
   await page.evaluate(() => new Promise(requestAnimationFrame))
   assert.equal(await page.locator('[data-tab=cases]').getAttribute('aria-selected'), 'true')
+})
+
+test('canvas controls fit inside the floating frames and leave the last row reachable', async () => {
+  const { page, url } = await freshWorkspace()
+  const shifts = Array.from({ length: 25 }, (_, i) => ({
+    id: 's-' + (i + 1).toString(16).padStart(16, '0'),
+    about: 'Продолжение ' + (i + 1),
+  }))
+  await page.route('**/history', route => route.fulfill({ json: shifts }))
+  const rows = Array.from({ length: 25 }, (_, i) => ({ id: 'CASE-' + (i + 1), title: 'Проверка ' + (i + 1), status: 'To Do', revision: 1 }))
+  await page.route('**/cases?view=board', route => route.fulfill({ json: rows }))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1536, height: 860 })
+  await page.goto(url)
+  const last = page.locator('[data-column=shifts]').getByText('s-1', { exact: true })
+  await last.waitFor()
+  const toolbar = page.getByRole('button', { name: 'Перемещать полотно' }).locator('..')
+  for (const width of [1536, 1160]) {
+    await page.setViewportSize({ width, height: 860 })
+    for (const selector of ['#project-name button', '[data-report=sizes]', '[data-report=journal]', '#project-settings']) {
+      const button = page.locator(selector)
+      await button.hover()
+      const gaps = await button.evaluate(node => {
+        const child = node.getBoundingClientRect()
+        const parent = node.parentElement.getBoundingClientRect()
+        return [child.top - parent.top, parent.bottom - child.bottom, child.left - parent.left, parent.right - child.right]
+      })
+      assert.ok(Math.min(...gaps) >= 4, selector + ' ' + gaps)
+      assert.ok(Math.abs(gaps[0] - gaps[1]) <= 1)
+    }
+    const dock = await toolbar.boundingBox()
+    assert.ok(Math.abs(dock.x + dock.width / 2 - width / 2) < 1)
+    assert.ok(860 - dock.y - dock.height < 30)
+  }
+  await last.scrollIntoViewIfNeeded()
+  const edge = await last.boundingBox()
+  assert.ok(edge.y + edge.height < (await toolbar.boundingBox()).y)
+  await page.locator('[data-column=cases] h2 button').click()
+  await toolbar.waitFor({ state: 'hidden' })
+  const cards = page.locator('[data-status="To Do"] .cards')
+  const scroll = await cards.evaluate(node => {
+    node.scrollTop = node.scrollHeight
+    const item = node.lastElementChild.getBoundingClientRect()
+    const box = node.getBoundingClientRect()
+    return [node.scrollTop, box.left + node.clientWidth - item.right, box.bottom - item.bottom]
+  })
+  assert.ok(scroll[0] > 0 && scroll[1] >= 8 && scroll[2] >= 8, scroll.join(', '))
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.locator('[data-tab=shifts]').click()
+  const caption = page.locator('[data-preview]').locator('strong').first()
+  const back = page.getByRole('button', { name: 'Обзор', exact: true })
+  const [a, b] = await Promise.all([back.boundingBox(), caption.boundingBox()])
+  assert.ok(a.x + a.width <= b.x && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 2)
+  await back.click()
+  await toolbar.waitFor()
+})
+
+test('journal search and session choice survive new reads, detail navigation and a phone layout', async () => {
+  const { page, url, cwd } = await freshWorkspace()
+  const session = 'first-test-session-00000012345678'
+  const log = (host, role, path, text) =>
+    archiveCall(join(cwd, '.shift/history.db'), {
+      action: 'context-put',
+      host,
+      role,
+      session,
+      source: 'shift-read',
+      kind: 'read',
+      path,
+      text,
+    })
+  await log('pi', 'main', 'one.md', 'Текст 1')
+  await log('pi', 'worker', 'two.md', 'Текст 2')
+  await log('omp', 'main', 'three.md', 'Текст 3')
+  await page.goto(url)
+  await page.locator('[data-report=journal]').click()
+  const items = page.locator('.entry.context')
+  await items.filter({ hasText: 'one.md' }).waitFor()
+  assert.equal(await items.count(), 3)
+  const filter = page.getByRole('searchbox', { name: 'Файл, раздел или сессия' })
+  await filter.fill('first-test-session')
+  assert.equal(await items.count(), 3)
+  const selected = page.getByRole('button', { name: /pi \/ main/ }).filter({ hasText: session })
+  await selected.click()
+  assert.equal(await items.count(), 1)
+  await filter.fill('one')
+  await log('pi', 'main', 'another-one.md', 'Еще одно чтение')
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await items.filter({ hasText: 'another-one.md' }).waitFor()
+  assert.equal(await items.count(), 2)
+  assert.ok(await filter.evaluate(node => node === document.activeElement))
+  await items.filter({ hasText: 'another-one.md' }).click()
+  await page.locator('article').getByText('Еще одно чтение').waitFor()
+  await page.locator('.back').click()
+  await items.first().waitFor()
+  assert.equal(await filter.inputValue(), 'one')
+  assert.equal(await selected.getAttribute('aria-pressed'), 'true')
+  await page.setViewportSize({ width: 360, height: 680 })
+  const pick = page.getByRole('combobox', { name: 'Сессии' })
+  await pick.waitFor()
+  assert.match(await pick.inputValue(), /pi.*main/)
+  await log('pi', 'main', 'last-one.md', 'Последний файл')
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await items.filter({ hasText: 'last-one.md' }).waitFor()
+  assert.match(await pick.inputValue(), /pi.*main/)
+  await pick.selectOption({ index: 0 })
+  await filter.fill('TWO')
+  await items.filter({ hasText: 'two.md' }).waitFor()
+  assert.equal(await items.count(), 1)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360)
+})
+
+test('a reopened project menu closes when the pending catalog replaces its owner', async () => {
+  const { page, url } = await freshWorkspace()
+  await page.goto(url)
+  const menu = page.locator('#project-menu')
+  const trigger = page.locator('#project-name button')
+  await trigger.click()
+  const next = Promise.withResolvers()
+  await page.route('**/api/projects', next.resolve, { times: 1 })
+  await menu.getByRole('button', { name: 'Проекты', exact: true }).click()
+  const route = await next.promise
+  await trigger.click()
+  await menu.waitFor()
+  await route.continue()
+  await page.locator('.entry.project').first().waitFor()
+  assert.ok(await menu.isHidden())
+})
+
+test('when a session drops out of the journal it cannot silently reapply its filter', async () => {
+  const { page, url } = await freshWorkspace()
+  const read = id => ({ id, kind: 'read', at: '2026-01-01T12:00:00Z', host: 'pi', role: 'main', session: id, path: id + '.md' })
+  const a = read('first')
+  const b = read('other')
+  let entries = [a, b]
+  await page.route('**/contexts', route => route.fulfill({ json: entries }))
+  await page.goto(url)
+  await page.locator('[data-report=journal]').click()
+  const select = page.locator('#content button[aria-pressed]').filter({ has: page.locator('small', { hasText: 'first' }) })
+  const items = page.locator('.entry.context')
+  const refresh = async next => {
+    entries = next
+    const request = page.waitForResponse('**/contexts')
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await (await request).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
+  await select.click()
+  assert.equal(await items.count(), 1)
+  await refresh([b])
+  await items.filter({ hasText: 'other.md' }).waitFor()
+  await refresh([b, a])
+  assert.equal(await items.count(), 2)
+  assert.equal(await page.getByRole('button', { name: /Все сессии/ }).getAttribute('aria-pressed'), 'true')
 })

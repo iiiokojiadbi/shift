@@ -95,6 +95,7 @@ function documentBudget(report: NonNullable<SizeTree['documents']>, navigation: 
         <div>
           <span>{t('sizeStart')}</span>
           <strong>{pair(startup)}</strong>
+          {limit > 0 && <meter class={styles.usage} aria-label={t('sizeDocs')} min={0} max={limit} value={startup.tokens - reserveUsed} />}
           <span>{t('sizeLimit', { used: number(startup.tokens - reserveUsed), limit: number(limit) })}</span>
           <span>{t('sizeReserve', { n: number(overflow), used: number(reserveUsed), limit: number(reserve) })}</span>
           <Show when={report.omittedRows > 0}>
@@ -119,7 +120,7 @@ function documentBudget(report: NonNullable<SizeTree['documents']>, navigation: 
               onClick={() => setActive(active() === key ? null : key)}
             >
               <span class="control-label">
-                {t(key)} · {number(filters[key].length)}
+                {t(key)} <span>{number(filters[key].length)}</span>
               </span>
             </Button>
           )}
@@ -269,20 +270,22 @@ export function renderSizes(root: HTMLElement, view: ReturnType<typeof sizeRepor
           {report => (
             <>
               {report.documents && documentBudget(report.documents, navigation)}
-              <ul>
-                <For each={report.included}>{row => branch(row, role, report.total)}</For>
-              </ul>
-              {role === 'worker' && <p>{t('sizeWorkerNote')}</p>}
-              {report.included.some(group => group.children?.some(row => row.kind === 'estimate')) && <p>{t('sizeLetterNote')}</p>}
-              {!!report.outside.length && (
-                <div class={styles.outside}>
-                  <h3>{t('sizeOutside')}</h3>
-                  <p>{t('sizeOnDemand')}</p>
-                  <ul>
-                    <For each={report.outside}>{row => branch(row, role, row.tokens)}</For>
-                  </ul>
-                </div>
-              )}
+              <div class={styles.breakdown}>
+                <ul>
+                  <For each={report.included}>{row => branch(row, role, report.total)}</For>
+                </ul>
+                {role === 'worker' && <p>{t('sizeWorkerNote')}</p>}
+                {report.included.some(group => group.children?.some(row => row.kind === 'estimate')) && <p>{t('sizeLetterNote')}</p>}
+                {!!report.outside.length && (
+                  <div class={styles.outside}>
+                    <h3>{t('sizeOutside')}</h3>
+                    <p>{t('sizeOnDemand')}</p>
+                    <ul>
+                      <For each={report.outside}>{row => branch(row, role, row.tokens)}</For>
+                    </ul>
+                  </div>
+                )}
+              </div>
             </>
           )}
         </Show>

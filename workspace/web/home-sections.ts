@@ -50,7 +50,6 @@ export interface Home {
   edit: (id: string | null) => Promise<void>
   follow: (href: string) => Promise<void>
   document: (path: string, section?: string, options?: { anchor?: string }) => Promise<void>
-  dismissMenu: () => void
 }
 export interface Item {
   key: string

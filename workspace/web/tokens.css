@@ -48,3 +48,33 @@ body {
   --note-tint: #77dcc624;
   --warning: #f3b963;
 }
+
+:is(.on-home, .on-report) {
+  --paper: #fafaf7;
+  --dot: #e3e7e4;
+  --rose: #f0a9ab;
+  --peach: #ffcc88;
+  --violet: #c6b5f2;
+  --leaf: #fffefa;
+  --gold: #ffc75c;
+  --blue: #adcffa;
+  --mint: #8de3cc;
+  --pencil: #29363c;
+  --writing: #57686e;
+  --paper-grid: radial-gradient(var(--dot) 1px, transparent 1.1px) 0 0 / 22px 22px var(--paper);
+  --chrome: 0 2px 5px #14292b16;
+  --marker: polygon(2% 8%, 98% 0%, 100% 64%, 95% 70%, 96% 85%, 1% 100%, 3% 83%, 0 72%);
+}
+[data-theme="dark"] :is(.on-home, .on-report) {
+  --paper: #172125;
+  --dot: #263538;
+  --rose: #a05462;
+  --peach: #c78645;
+  --violet: #8077b0;
+  --leaf: #223136;
+  --gold: #f6b958;
+  --blue: #5281ad;
+  --mint: #52c4aa;
+  --pencil: #e3edee;
+  --writing: #adbbc0;
+}

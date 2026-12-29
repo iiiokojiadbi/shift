@@ -22,11 +22,11 @@ The two buttons next to project settings open [Context size](workspace-context.m
 
 **Shifts** lists saved descriptions with local times, newest first. The reader shows the archived letter. Open [the full shift](workspace-context.md#read-saved-shifts) to check what the client prepared and whether it confirmed delivery. Use **Open full view** for existing tools such as editing and source checks.
 
-On a large screen, drag the background to move the canvas. The hand tool also lets you drag over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the initial columns.
+On a large screen, drag the background to move the canvas. The toolbar at the bottom of the overview includes the hand tool for dragging over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the initial columns.
 
-Open the menu to reach the board and other sections. Choose **Home** in the sidebar to return to the canvas. Select the project name on Home or **Projects** at the top of the sidebar to open another registered project in the same window. The catalog uses the full window and keeps open project tabs in the header.
+Select the project name on Home or either report to open the project menu. It includes the standalone board, case archive, session context, memory versions, code map, instructions and project records. Select **Projects** to open the catalog in the same window. The catalog keeps open project tabs in the header.
 
-You can open or close the sidebar without scrolling back to the top. On small screens, use the menu button in the pinned header. On desktop, use the arrow on the edge of the sidebar. The icons stay visible when the sidebar is collapsed. Hover over an icon or focus it with Tab to see its group over the current view. A document folder shows just that folder and its files. Select an item directly from the preview or press Escape to dismiss it. Previewing a folded section leaves it folded.
+Standalone pages have a sidebar. Choose **Home** there to return to the canvas. On small screens, use the menu button in the pinned header. On desktop, use the arrow on the edge of the sidebar. The icons stay visible when the sidebar is collapsed. Hover over an icon or focus it with Tab to see its group over the current view. A document folder shows just that folder and its files. Select an item directly from the preview or press Escape to dismiss it. Previewing a folded section leaves it folded.
 
 The project tabs remember the last section you visited. In the expanded sidebar, indentation groups files under their folders. Opening a document from the map marks its file in the sidebar. If the folder is closed, its name changes color until you open it. When you switch projects, the current view stays available while the next one loads. Finish or discard card edits before switching projects.
 

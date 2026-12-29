@@ -17,6 +17,7 @@ import { startDraft } from './draft'
 import { mountEditor } from './editor'
 import { renderHome } from './home'
 import { renderIdeas } from './ideas'
+import { renderJournal } from './journal'
 import { projectSettings } from './project-settings'
 import { recordLabel } from './record-labels'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
@@ -111,24 +112,23 @@ function appearance() {
 function preferenceKey(name) {
   return `${name}:${selected || 'overview'}`
 }
-const overlayMenu = () => narrow.matches || document.body.classList.contains('on-home')
 const toggle = tool(
   t('collapse'),
   () => {
-    document.body.classList.toggle(overlayMenu() ? 'expanded' : 'collapsed')
+    document.body.classList.toggle(narrow.matches ? 'expanded' : 'collapsed')
     updateMenu()
-    if (overlayMenu() && document.body.classList.contains('expanded')) catalog.focus()
+    if (narrow.matches && document.body.classList.contains('expanded')) catalog.focus()
   },
   'left',
 )
 function updateMenu() {
   clearPreview()
-  const closed = overlayMenu() ? !document.body.classList.contains('expanded') : document.body.classList.contains('collapsed')
-  nav.toggleAttribute('data-compact', !overlayMenu() && closed)
+  const closed = narrow.matches ? !document.body.classList.contains('expanded') : document.body.classList.contains('collapsed')
+  nav.toggleAttribute('data-compact', !narrow.matches && closed)
   toggle.setAttribute('aria-expanded', String(!closed))
   toggle.title = closed ? t('expand') : t('collapse')
   toggle.setAttribute('aria-label', toggle.title)
-  const symbol = overlayMenu() ? (closed ? 'menu' : 'close') : closed ? 'right' : 'left'
+  const symbol = narrow.matches ? (closed ? 'menu' : 'close') : closed ? 'right' : 'left'
   if (toggle.dataset.icon !== symbol) {
     toggle.dataset.icon = symbol
     toggle.replaceChildren(icon(symbol))
@@ -157,6 +157,7 @@ function theme() {
 }
 
 function dismissMenu() {
+  if (projectMenu.matches(':popover-open')) projectMenu.hidePopover()
   document.body.classList.remove('expanded')
   updateMenu()
 }
@@ -197,29 +198,81 @@ for (const key of reports) {
 }
 const returnHome = reportLink('home', 'backToCanvas', 'left')
 returnHome.id = 'back-to-canvas'
-$('collapse').after(returnHome)
+content.before(returnHome)
 $('theme').before(reportTools)
 // Reports opened from Home share a compact header, including their drill-down views.
 function reportHeader(key, fromHome = document.body.matches('.on-home, .on-report')) {
   const active = reports.includes(key) && fromHome
   document.body.classList.toggle('on-report', active)
+  titleBar()
   for (const link of reportTools.children) {
     if (active && link.dataset.report === key) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
 }
 const catalog = button(() => t('projects'), overview, 'projects')
+const projectMenu = el('nav')
+projectMenu.id = 'project-menu'
+projectMenu.popover = 'auto'
+document.body.append(projectMenu)
+projectMenu.addEventListener('beforetoggle', event => {
+  if (event.newState !== 'open') return
+  projectMenu.setAttribute('aria-label', t('sections'))
+  const projects = button(() => t('projects'), overview, 'projects')
+  projects.autofocus = true
+  projectMenu.replaceChildren(projects)
+  function group(items) {
+    const group = el('div')
+    for (const [key, label, symbol] of items) {
+      const link = button(
+        () => t(label),
+        () => show(key),
+        symbol,
+      )
+      link.dataset.destination = key
+      group.append(link)
+    }
+    projectMenu.append(group)
+  }
+  group([
+    ['cases', 'cases', 'board'],
+    ['list', 'list', 'list'],
+    ['archive', 'archive', 'archive'],
+  ])
+  group([
+    ['contexts', 'contexts', 'chat'],
+    ['backup', 'backup', 'archive'],
+    ['code', 'codeMap', 'code'],
+  ])
+  group([
+    ['instructions', 'instructions', 'instructions'],
+    ['builtins', 'decisionBuiltIn', 'lock'],
+    ...records.map(({ name }) => {
+      const [symbol, label] = recordTabs.get(name)
+      return [name === NAMES.map ? 'map' : name, label, symbol]
+    }),
+  ])
+})
 function titleBar() {
+  // A user can reopen the picker while navigation is still waiting for data.
+  if (projectMenu.matches(':popover-open')) projectMenu.hidePopover()
   const title = known.find(p => p.id === selected)?.name || t('projects')
-  $('project-name').textContent = title
-  $('project-name').title = title
+  const heading = $('project-name')
+  if (selected && document.body.matches('.on-home, .on-report')) {
+    const picker = el('button')
+    picker.popoverTargetElement = projectMenu
+    picker.append(icon('layers'), el('span', title), icon('down'))
+    localize(picker, () => picker.setAttribute('aria-label', t('sections') + ' — ' + title))
+    heading.replaceChildren(picker)
+  } else heading.textContent = title
+  heading.title = title
   document.title = `${title} · Shift`
 }
 function frame(settings) {
   currentSettings = settings
   setMissingView(false)
   appearance()
-  translateLabels($('project-name').parentElement)
+  translateLabels($('shell'))
   titleBar()
   document.body.classList.toggle('catalog', !selected)
   history.replaceState(null, '', selected ? `/?project=${selected}` : '/')
@@ -260,7 +313,7 @@ function clearPreview() {
   current.style.removeProperty('--folder-width')
 }
 function previewGroup(target) {
-  if (overlayMenu() || !document.body.classList.contains('collapsed')) return
+  if (narrow.matches || !document.body.classList.contains('collapsed')) return
   const group = target.closest('.nav-group')
   if (group?.classList.contains('preview')) return
   const anchor = group?.firstElementChild.getBoundingClientRect()
@@ -403,7 +456,7 @@ function sidebar() {
   )
 }
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !currentDraft && !e.defaultPrevented) {
+  if (e.key === 'Escape' && !currentDraft && !e.defaultPrevented && !projectMenu.matches(':popover-open')) {
     if (document.body.classList.contains('expanded')) toggle.focus()
     dismissMenu()
   }
@@ -423,6 +476,11 @@ const views = viewLifecycle({
       index(view.home ? 'cases' : page, model.data())
     } else if (view.signature === JSON.stringify(visibleRecords(page, data))) {
       view.etag = etag
+    } else if (view.journal) {
+      const reads = visibleRecords(page, data)
+      view.journal.update(reads)
+      view.signature = JSON.stringify(reads)
+      view.etag = etag
     } else {
       clearContent()
       render(page, view.section, data, etag)
@@ -435,6 +493,7 @@ function clearContent() {
   dispose = undefined
   views.guard(undefined)
   content.classList.remove('reading')
+  delete content.dataset.reportView
   content.replaceChildren()
 }
 function loadView(start) {
@@ -531,6 +590,7 @@ async function overview(projects) {
 const homePositions = new Map()
 let latestCaseRead
 let sizeRole = 'main'
+let journalFilters = { query: '', session: '' }
 const sizeReports = new Map()
 function sectionPath(key) {
   if (key === 'map' || key === 'home') return mapPath
@@ -589,6 +649,7 @@ async function activate(id) {
   if (!board) resetView()
   selected = id
   sizeRole = 'main'
+  journalFilters = { query: '', session: '' }
   sizeReports.clear()
   filters = {}
   reportHeader(key, !!report)
@@ -707,15 +768,7 @@ function render(key, section, data, etag, activeCases, resume = false) {
     document.body.classList.remove('collapsed')
     document.body.classList.add('on-home')
     updateMenu()
-    const title = $('project-name')
-    const project = title.textContent
-    const picker = button('', overview, 'layers')
-    picker.append(el('span', project), icon('down'))
-    localize(picker, () => {
-      picker.title = t('projects')
-      picker.setAttribute('aria-label', t('projects') + ' — ' + project)
-    })
-    title.replaceChildren(picker)
+    titleBar()
     if (!homePositions.has(selected)) homePositions.set(selected, { query: '', scroll: 0 })
     const root = endpoint('')
     const rows = boardRows(activeCases ?? [])
@@ -758,27 +811,30 @@ function render(key, section, data, etag, activeCases, resume = false) {
       open: path => open.document(path, undefined, { back: 'home' }),
       shift: id => open.shift(id, 'home'),
       show,
-      dismissMenu,
     })
     latestCaseRead = undefined
     dispose = () => {
       home()
-      title.textContent = project
       document.body.classList.remove('on-home')
+      titleBar()
       document.body.classList.toggle('collapsed', collapsed)
       updateMenu()
     }
     return
   }
   if (!boards.includes(key)) content.classList.add('reading')
+  const report = document.body.classList.contains('on-report')
+  if (report) content.dataset.reportView = key
   if (section === 'contexts') {
     data = visibleRecords(key, data)
-    watch({ section, etag, signature: JSON.stringify(data) })
-    if (key === 'journal' && document.body.classList.contains('on-report')) {
-      const heading = el('h2', () => t('journal'), 'heading')
-      heading.append(el('span', String(data.length), 'count'))
-      content.append(heading)
+    const signature = JSON.stringify(data)
+    if (report && key === 'journal') {
+      const journal = renderJournal(content, data, journalFilters, id => open.context(id, key), views.cancel)
+      watch({ section, etag, signature, journal })
+      dispose = journal.dispose
+      return
     }
+    watch({ section, etag, signature })
   }
   if (boards.includes(key)) {
     const board = renderBoard(content, { ...boardOptions(), page: key, data })

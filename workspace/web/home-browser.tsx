@@ -21,7 +21,16 @@ import styles from './home.module.css'
 
 export const drawings = { files: Folder, shifts: Change, notes: Pencil, cases: Checklist, ideas: Bulb, decisions: Seal }
 
-function ReadItem(props: { home: Home; section: ReadableSection; item: Item; list: () => void }) {
+function Overview(props: { back: () => void }) {
+  return (
+    <button class="back" onClick={props.back}>
+      {icon('left')}
+      {t('homeOverview')}
+    </button>
+  )
+}
+
+function ReadItem(props: { back: () => void; home: Home; section: ReadableSection; item: Item; list: () => void }) {
   const { item, section, home } = props
   const [result, setResult] = createSignal<Preview | null>()
   function load() {
@@ -32,11 +41,11 @@ function ReadItem(props: { home: Home; section: ReadableSection; item: Item; lis
   return (
     <div class={styles.reading} data-preview={item.key}>
       <div class={styles.caption}>
-        <button class={styles.toList} onClick={props.list}>
-          {icon('left')}
-          {t('homeList')}
-        </button>
+        <Overview back={props.back} />
         <strong>{section === 'shifts' ? t('homeLetter') + ' ' + item.label : (item.label ?? item.title)}</strong>
+        <button class={styles.toList} onClick={props.list} title={t('homeList')} aria-label={t('homeList')}>
+          {icon('list')}
+        </button>
         <button onClick={() => run(() => openItem(home, section, item))} title={t('homeFull')} aria-label={t('homeFull')}>
           {icon('openFile')}
         </button>
@@ -67,7 +76,7 @@ function ReadItem(props: { home: Home; section: ReadableSection; item: Item; lis
   )
 }
 
-function CaseBoard(props: { home: Home; query: string }) {
+function CaseBoard(props: { back: () => void; home: Home; query: string }) {
   const { home } = props
   const [filters, setFilters] = createSignal(home.board.filters)
   const items = createMemo(() => {
@@ -76,6 +85,7 @@ function CaseBoard(props: { home: Home; query: string }) {
   })
   return (
     <div class={styles.kanban}>
+      <Overview back={props.back} />
       <Show when={home.cases() == null}>
         <div class={styles.blank}>
           <p>{t(home.cases() === null ? 'homeUnavailable' : 'loadingLinks')}</p>
@@ -99,7 +109,15 @@ function CaseBoard(props: { home: Home; query: string }) {
   )
 }
 
-function Panel(props: { home: Home; section: ReadableSection; initial?: string; query: string; rows?: Item[] | null; retry: () => void }) {
+function Panel(props: {
+  back: () => void
+  home: Home
+  section: ReadableSection
+  initial?: string
+  query: string
+  rows?: Item[] | null
+  retry: () => void
+}) {
   const { home, section } = props
   const [key, setKey] = createSignal(props.initial)
   const [list, showList] = createSignal(false)
@@ -109,6 +127,7 @@ function Panel(props: { home: Home; section: ReadableSection; initial?: string; 
     <div class={styles.split} data-list={list() ? '' : undefined}>
       <Show when={!filtered().length}>
         <div class={styles.blank}>
+          <Overview back={props.back} />
           <p>
             {t(props.rows === undefined ? 'loadingLinks' : props.rows === null ? 'homeUnavailable' : props.query ? 'homeEmpty' : 'empty')}
           </p>
@@ -116,9 +135,14 @@ function Panel(props: { home: Home; section: ReadableSection; initial?: string; 
         </div>
       </Show>
       <Show keyed when={current()}>
-        {item => <ReadItem home={home} section={section} item={item} list={() => showList(true)} />}
+        {item => <ReadItem back={props.back} home={home} section={section} item={item} list={() => showList(true)} />}
       </Show>
       <Show when={filtered().length}>
+        <Show when={list()}>
+          <div class={styles.listBack}>
+            <Overview back={props.back} />
+          </div>
+        </Show>
         <div class={styles.choices} data-list-items={section}>
           <For each={filtered()}>
             {row => (
@@ -303,9 +327,10 @@ export function browser(home: Home, query: () => string, sources: Sources) {
           >
             <Show when={active() === section}>
               {section === 'cases' ? (
-                <CaseBoard home={home} query={query()} />
+                <CaseBoard back={back} home={home} query={query()} />
               ) : (
                 <Panel
+                  back={back}
                   home={home}
                   section={section}
                   initial={initial()}

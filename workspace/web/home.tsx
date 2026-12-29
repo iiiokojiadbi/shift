@@ -198,18 +198,13 @@ export function renderHome(content: HTMLElement, home: Home) {
         data-canvas=""
         data-mode={tabs.overview() ? 'overview' : 'section'}
         onKeyDown={event => {
-          if (event.key === 'Escape' && !tabs.overview() && !event.defaultPrevented && !document.body.classList.contains('expanded')) {
+          if (event.key === 'Escape' && !tabs.overview() && !event.defaultPrevented) {
             event.preventDefault()
             tabs.back()
           }
         }}
       >
-        <div class={styles.backdrop} onClick={home.dismissMenu} />
         <div class={styles.controlBar}>
-          <button hidden={tabs.overview()} class="back" onClick={tabs.back}>
-            {icon('left')}
-            {t('homeOverview')}
-          </button>
           <div class={styles.find}>
             {icon('search')}
             <input
@@ -233,38 +228,6 @@ export function renderHome(content: HTMLElement, home: Home) {
                 {icon('close')}
               </button>
             </Show>
-          </div>
-          <div class={styles.tools} hidden={!tabs.overview()}>
-            <button
-              title={t('homeSelect')}
-              aria-label={t('homeSelect')}
-              aria-pressed={hand() ? 'false' : 'true'}
-              onClick={() => setHand(false)}
-            >
-              {icon('pointer')}
-            </button>
-            <button title={t('homePan')} aria-label={t('homePan')} aria-pressed={hand() ? 'true' : 'false'} onClick={() => setHand(true)}>
-              {icon('hand')}
-            </button>
-            <button title={t('homeOut')} aria-label={t('homeOut')} disabled={zoom() <= 60} onClick={() => scale(zoom() - 20)}>
-              {icon('minus')}
-            </button>
-            <button title={t('homeReset')} aria-label={t('homeReset')} onClick={() => scale(100)}>
-              {zoom()}%
-            </button>
-            <button title={t('homeIn')} aria-label={t('homeIn')} disabled={zoom() >= 180} onClick={() => scale(zoom() + 20)}>
-              {icon('plus')}
-            </button>
-            <button
-              title={t('homeCenter')}
-              aria-label={t('homeCenter')}
-              onClick={() => {
-                restore = false
-                center()
-              }}
-            >
-              {icon('center')}
-            </button>
           </div>
         </div>
         {tabs.bar()}
@@ -314,6 +277,38 @@ export function renderHome(content: HTMLElement, home: Home) {
             </div>
           </div>
           {tabs.panels()}
+          <div class={styles.tools} hidden={!tabs.overview()}>
+            <button
+              title={t('homeSelect')}
+              aria-label={t('homeSelect')}
+              aria-pressed={hand() ? 'false' : 'true'}
+              onClick={() => setHand(false)}
+            >
+              {icon('pointer')}
+            </button>
+            <button title={t('homePan')} aria-label={t('homePan')} aria-pressed={hand() ? 'true' : 'false'} onClick={() => setHand(true)}>
+              {icon('hand')}
+            </button>
+            <button title={t('homeOut')} aria-label={t('homeOut')} disabled={zoom() <= 60} onClick={() => scale(zoom() - 20)}>
+              {icon('minus')}
+            </button>
+            <button title={t('homeReset')} aria-label={t('homeReset')} onClick={() => scale(100)}>
+              {zoom()}%
+            </button>
+            <button title={t('homeIn')} aria-label={t('homeIn')} disabled={zoom() >= 180} onClick={() => scale(zoom() + 20)}>
+              {icon('plus')}
+            </button>
+            <button
+              title={t('homeCenter')}
+              aria-label={t('homeCenter')}
+              onClick={() => {
+                restore = false
+                center()
+              }}
+            >
+              {icon('center')}
+            </button>
+          </div>
         </div>
       </div>
     )

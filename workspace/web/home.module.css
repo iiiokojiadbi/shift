@@ -1,17 +1,5 @@
 .canvas {
-  --paper: #fafaf7;
-  --dot: #e3e7e4;
-  --rose: #f0a9ab;
-  --peach: #ffcc88;
-  --violet: #c6b5f2;
-  --leaf: #fffefa;
-  --gold: #ffc75c;
-  --blue: #adcffa;
-  --mint: #8de3cc;
-  --pencil: #29363c;
-  --writing: #57686e;
-
-  background: radial-gradient(var(--dot) 1px, transparent 1.1px) 0 0 / 22px 22px var(--paper);
+  background: var(--paper-grid);
   color: var(--pencil);
   min-height: 0;
   display: flex;
@@ -19,19 +7,6 @@
   flex: 1;
   position: relative;
   isolation: isolate;
-}
-:global([data-theme="dark"]) .canvas {
-  --paper: #172125;
-  --dot: #263538;
-  --rose: #a05462;
-  --peach: #c78645;
-  --violet: #8077b0;
-  --leaf: #223136;
-  --gold: #f6b958;
-  --blue: #5281ad;
-  --mint: #52c4aa;
-  --pencil: #e3edee;
-  --writing: #adbbc0;
 }
 .canvas [hidden] {
   display: none;
@@ -57,9 +32,14 @@
   overscroll-behavior: contain;
   cursor: grab;
   container-type: size;
-  scroll-padding-top: 90px;
+  scroll-padding-block: 90px 88px;
   background: radial-gradient(var(--dot) 1px, transparent 1.1px) 0 0 / 24px 24px var(--paper);
   background-attachment: local;
+}
+@media (min-width: 801px) and (min-height: 661px) {
+  .viewport {
+    bottom: 72px;
+  }
 }
 .viewport[data-hand] button {
   cursor: grab;
@@ -72,7 +52,7 @@
 .space {
   --column: 25cqw;
   width: max-content;
-  padding-bottom: 5rem;
+  padding-bottom: 3rem;
 }
 .scene {
   display: grid;
@@ -108,7 +88,8 @@
   right: 12px;
 }
 .viewport {
-  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent), linear-gradient(to top, transparent, #000 28px);
+  mask-composite: intersect;
 }
 .canvas :where(button:not([data-slot])) {
   color: inherit;
@@ -126,7 +107,7 @@
   background: none;
 }
 .controlBar {
-  width: min(602px, 94%);
+  width: min(32rem, 94%);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -135,7 +116,7 @@
 }
 @media (min-width: 1160px) {
   .controlBar {
-    width: min(602px, 100% - 620px);
+    width: min(32rem, 100% - 620px);
   }
 }
 
@@ -156,7 +137,7 @@
   color: var(--sub);
 }
 .find input {
-  height: 36px;
+  height: 44px;
   flex: 1;
   min-width: 0;
   padding: 0;
@@ -173,12 +154,19 @@
   display: none;
 }
 .tools {
-  padding: 3px;
+  position: absolute;
+  z-index: 3;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  inset-inline: 0;
+  margin-inline: auto;
+  width: fit-content;
+  box-shadow: var(--chrome), var(--sheet-shadow);
+  padding: 5px;
   gap: 3px;
 }
 .tools button {
-  height: 30px;
-  min-width: 30px;
+  height: 34px;
+  min-width: 34px;
   padding-inline: 7px;
   border-radius: 7px;
   font: 550 13px var(--ui-font-sans);
@@ -207,12 +195,6 @@
 .tools svg {
   width: 17px;
   height: 17px;
-}
-
-:global(.on-home.expanded) .backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
 }
 
 :is([data-column], [data-tab], [data-section]) {
@@ -279,7 +261,7 @@
   z-index: -1;
   opacity: 0.72;
   transform: rotate(-1.6deg);
-  clip-path: polygon(2% 8%, 98% 0%, 100% 64%, 95% 70%, 96% 85%, 1% 100%, 3% 83%, 0 72%);
+  clip-path: var(--marker);
 }
 .heading > span {
   font-size: 0.97rem;
@@ -551,7 +533,28 @@
   margin-top: 4px;
 }
 .reading {
+  container-type: inline-size;
   scroll-padding-block-start: 64px;
+}
+.canvas :global(.back) {
+  color: var(--sub);
+  padding-inline: 6px 10px;
+  font-size: 0.9rem;
+  flex: none;
+  white-space: nowrap;
+}
+.canvas :global(.back:hover) {
+  color: var(--accent);
+}
+@container (min-width: 55rem) {
+  .caption :global(.back) {
+    position: absolute;
+    inset-inline-end: calc(100% + 14px);
+    background: var(--paper);
+  }
+}
+.listBack {
+  display: none;
 }
 .reading article,
 .caption,
@@ -595,9 +598,11 @@
 .caption strong {
   font-weight: 540;
   min-width: 0;
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
 }
 .caption button:last-child {
-  margin-left: auto;
+  flex: none;
 }
 .toList {
   display: none;
@@ -677,6 +682,13 @@
   .reading {
     height: 100%;
   }
+  .split[data-list] {
+    display: flex;
+    flex-direction: column;
+  }
+  .listBack {
+    display: block;
+  }
   .split:not([data-list]) .choices,
   .split[data-list] .reading {
     display: none;
@@ -687,7 +699,6 @@
   .toList {
     display: flex;
     flex: none;
-    padding-left: 0;
   }
   .caption strong {
     overflow: hidden;
@@ -748,9 +759,33 @@
   max-width: 1850px;
   margin-inline: auto;
 }
+.kanban > :global(.back) {
+  align-self: flex-start;
+}
 .kanban :global(.filters) {
   margin-inline: 6px;
   flex: none;
+}
+@media (min-width: 721px) {
+  .kanban {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(320px, 1fr);
+    column-gap: 16px;
+  }
+  .kanban :global(.board) {
+    grid-column: 1/-1;
+  }
+  .kanban :global(.cards) {
+    scrollbar-gutter: stable;
+    scrollbar-color: var(--border) transparent;
+    padding-inline: 2px 10px;
+    margin-inline: -2px -10px;
+    padding-bottom: 12px;
+  }
+  .kanban :global(.cards:hover) {
+    scrollbar-color: var(--sub) transparent;
+  }
 }
 .kanban :global(.board) {
   gap: clamp(8px, 1.3vw, 24px);
@@ -812,12 +847,14 @@
 @media (min-width: 901px) {
   .kanban :global(.board) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    flex-basis: 200px;
   }
 }
 @media (max-width: 720px) {
   .kanban {
     padding: 8px 10px 16px;
+  }
+  .kanban > :global(.back) {
+    margin-bottom: 8px;
   }
   .kanban :global(.board) {
     grid-template-columns: 1fr;

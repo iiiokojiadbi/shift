@@ -969,98 +969,20 @@ body:has(#modal-error) #connection,
   }
 }
 
+/* Home and its two reports share the project picker and floating controls. */
 #report-tools,
 #back-to-canvas,
-.on-report #collapse,
-.on-report #sidebar,
+:is(.on-home, .on-report) :is(#collapse, #sidebar),
 .on-home #report-tools span {
   display: none;
 }
-.on-report #shell {
+:is(.on-home, .on-report) #shell {
   --sidebar-width: 0px;
+
+  min-height: 100dvh;
+  background: var(--paper-grid);
 }
-.on-report header {
-  padding-inline: 16px;
-}
-.on-report #back-to-canvas {
-  display: inline-flex;
-  flex: none;
-  padding-inline-start: 4px;
-  color: var(--accent);
-}
-:is(.on-home, .on-report) #report-tools {
-  display: flex;
-  margin-left: auto;
-  flex: none;
-  gap: 2px;
-}
-:is(.on-home, .on-report) #theme {
-  margin-left: 0;
-}
-#report-tools button {
-  min-height: 36px;
-  min-width: 36px;
-  justify-content: center;
-  color: var(--sub);
-  font-weight: 550;
-}
-#report-tools button[aria-current] {
-  background: var(--active);
-  color: var(--accent);
-}
-.on-home #report-tools button {
-  padding: 0;
-}
-@media (max-width: 900px) {
-  .on-report #report-tools {
-    order: 2;
-    width: 100%;
-    justify-content: center;
-  }
-  .on-report header {
-    flex-wrap: wrap;
-    padding: 4px 10px;
-    height: auto;
-    gap: 4px;
-  }
-  .on-report #theme {
-    margin-left: auto;
-  }
-  .on-report #project-name {
-    flex: 1 1 0;
-  }
-  .on-report #open-projects:not(:empty) {
-    order: 1;
-    flex-basis: 100%;
-    margin: 0;
-    max-width: 100%;
-  }
-}
-@media (max-width: 800px) {
-  :root:has(.on-report) {
-    --sticky-header: 88px;
-  }
-  :root:has(.on-report #open-projects:not(:empty)) {
-    --sticky-header: 128px;
-  }
-}
-@media (max-width: 420px) {
-  .on-home header {
-    gap: 2px;
-    padding-inline: 6px;
-  }
-  .on-report #project-name {
-    display: none;
-  }
-  #report-tools button {
-    padding-inline: 6px;
-    gap: 4px;
-  }
-}
-/* On the canvas the existing menu opens above the drawing at every width. */
 .on-home #shell {
-  --chrome: 0 2px 5px #14292b16;
-  --sidebar-width: 0px;
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -1073,58 +995,288 @@ body:has(#modal-error) #connection,
   min-height: 0;
   flex: 1;
 }
-.on-home #sidebar {
-  display: none;
-}
-.on-home.expanded #sidebar {
-  display: flex;
-  top: var(--sticky-header, 60px);
-  box-shadow: 0 0 0 100vmax #0003;
-}
-.on-home header {
+:is(.on-home, .on-report) header {
+  --control: 34px;
+
   z-index: 5;
-  padding-left: 12px;
-}
-.on-home #collapse {
-  position: static;
-}
-.on-home #collapse .tool {
-  width: 44px;
-  min-height: 44px;
+  padding: 12px 16px;
+  background: var(--paper);
   border: none;
-  color: var(--ink);
+  height: auto;
 }
-.on-home #collapse svg {
-  width: 20px;
-  height: 20px;
+:is(.on-home, .on-report) :is(#project-name, #theme, #language),
+.on-home #report-tools {
+  display: flex;
+  align-items: center;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--chrome);
+  background: var(--panel);
+  gap: 3px;
 }
-.on-home #project-name button {
+:is(.on-home, .on-report) :is(#project-name, #language, #theme) button,
+.on-home #report-tools button {
+  min-height: var(--control);
+  height: var(--control);
+  border-radius: 7px;
+}
+:is(.on-home, .on-report) #project-name button {
   display: flex;
   max-width: 100%;
-  height: 100%;
-  gap: 8px;
-  padding-inline: 8px;
+  padding: 0 8px;
+  gap: 9px;
 }
-.on-home #project-name span {
+:is(.on-home, .on-report) #project-name span {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.on-home #project-name svg:first-child {
+:is(.on-home, .on-report) #project-name svg:first-child {
   color: var(--accent);
   fill: var(--active);
   width: 21px;
   height: 21px;
 }
+:is(.on-home, .on-report) #theme svg,
+#report-tools svg {
+  width: 18px;
+  height: 18px;
+}
+.on-home #theme {
+  margin-left: 0;
+}
+.on-home #report-tools {
+  margin-left: auto;
+  flex: none;
+}
+.on-home #report-tools button {
+  width: var(--control);
+  justify-content: center;
+  padding: 0;
+  color: var(--sub);
+}
+#project-menu {
+  position: fixed;
+  inset: 68px auto auto 16px;
+  width: min(17rem, 100% - 32px);
+  max-height: calc(100dvh - 86px);
+  padding: 6px;
+  margin: 0;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px #122d3221, var(--chrome);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#project-menu div {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  margin-top: 4px;
+}
+#project-menu button {
+  display: flex;
+  width: 100%;
+  padding: 10px 12px;
+  gap: 12px;
+}
+#project-menu button:focus-visible {
+  outline-offset: -2px;
+}
+#project-menu svg {
+  color: var(--sub);
+}
+@media (min-width: 1160px) and (min-height: 661px) {
+  .on-home header:has(#open-projects:empty) {
+    position: absolute;
+    top: 16px;
+    inset-inline: 16px;
+    background: transparent;
+    pointer-events: none;
+    padding: 0;
+  }
+  .on-home header:has(#open-projects:empty) > * {
+    pointer-events: auto;
+  }
+  .on-home header:has(#open-projects:empty) #project-name {
+    max-width: min(260px, calc(50% - 320px));
+  }
+  .on-home #shell:has(#error:not(:empty), #notice:not(:empty), .connection, .reconnected) header {
+    position: relative;
+    inset: auto;
+    margin: 8px 16px;
+  }
+}
+.on-report header {
+  padding-block: 16px;
+  background: transparent;
+  position: relative;
+}
+.on-report #report-tools {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(8px, 1.6vw, 24px);
+  position: absolute;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+}
+.on-report #report-tools button {
+  --mark: var(--mint);
+
+  flex: none;
+  position: relative;
+  isolation: isolate;
+  gap: 10px;
+  font-size: 1.06rem;
+  color: var(--writing);
+  font-weight: 550;
+}
+.on-report #report-tools [data-report="journal"] {
+  --mark: var(--gold);
+}
+.on-report #report-tools svg {
+  rotate: -4deg;
+  stroke: var(--pencil);
+  stroke-width: 1.45;
+  fill: var(--mark);
+  width: 26px;
+  height: 26px;
+}
+.on-report #report-tools button[aria-current] {
+  font-weight: 700;
+  color: var(--pencil);
+}
+.on-report #report-tools span {
+  position: relative;
+}
+.on-report #report-tools [aria-current] span::after {
+  content: "";
+  position: absolute;
+  inset: auto -3% 0.05em;
+  height: 0.42em;
+  background: var(--mark);
+  opacity: 0.72;
+  transform: rotate(-1.6deg);
+  clip-path: var(--marker);
+  z-index: -1;
+}
+.on-report #project-name {
+  max-width: min(250px, 23%);
+}
+.on-report #open-projects {
+  max-width: max(0px, 50% - 496px);
+}
+.on-report main {
+  --report-width: 75rem;
+  --report-side: minmax(320px, 32%);
+  --report-gap: clamp(32px, 4vw, 72px);
+
+  max-width: calc(var(--report-width) + 2 * clamp(20px, 4vw, 64px));
+  margin-inline: auto;
+  padding: 0 clamp(20px, 4vw, 64px) 40px;
+}
+.on-report #back-to-canvas {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 18px -6px;
+  padding-inline: 6px 10px;
+  color: var(--sub);
+  font-size: 0.9rem;
+}
+.on-report #back-to-canvas:hover {
+  color: var(--accent);
+}
+.on-report #content[data-report-view] {
+  max-width: none;
+  margin: 0;
+}
+.on-report #content > article {
+  background: var(--paper);
+}
+@media (max-width: 1160px) {
+  .on-report header:has(#open-projects:not(:empty)) {
+    flex-wrap: wrap;
+  }
+  .on-report #open-projects {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+    margin: 0;
+  }
+  .on-report #report-tools {
+    top: 18px;
+  }
+}
+@media (max-width: 920px) {
+  .on-report header {
+    flex-wrap: wrap;
+  }
+  .on-report #report-tools {
+    position: static;
+    transform: none;
+    order: 2;
+    flex-basis: 100%;
+  }
+  .on-report #project-name {
+    max-width: calc(100% - 200px);
+  }
+}
+@media (max-width: 800px) {
+  :is(.on-home, .on-report) header {
+    padding: 8px;
+    gap: 6px;
+  }
+  .on-report main {
+    padding-inline: 16px;
+  }
+  .on-report #back-to-canvas {
+    margin-block: 0 12px;
+  }
+}
 @media (max-width: 540px) {
+  :is(.on-home, .on-report) header {
+    --control: 32px;
+
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  :is(.on-home, .on-report) :is(#project-name, #theme, #language),
+  .on-home #report-tools {
+    gap: 1px;
+    padding: 3px;
+    border-radius: 10px;
+  }
+  :is(.on-home, .on-report) #project-name {
+    flex: 0 1 auto;
+  }
+  :is(.on-home, .on-report) #project-name button {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  :is(.on-home, .on-report) #theme button {
+    width: 32px;
+  }
+  .on-report #report-tools {
+    gap: 4px;
+  }
+  .on-report #report-tools button {
+    padding-inline: 5px;
+    gap: 5px;
+    font-size: 0.91rem;
+  }
+  .on-report #report-tools svg {
+    width: 22px;
+    height: 22px;
+  }
   .on-home #project-name svg:first-child {
     display: none;
   }
-}
-@media (max-width: 420px) {
-  .on-home #project-name button {
-    padding-inline: 2px;
-    gap: 2px;
+  #project-menu {
+    inset: 56px auto auto 8px;
   }
 }
 @media (max-width: 360px) {
@@ -1133,44 +1285,5 @@ body:has(#modal-error) #connection,
   }
   .on-home #project-name :is(span, svg:last-child) {
     display: none;
-  }
-}
-@media (min-width: 1160px) and (min-height: 661px) {
-  .on-home header:has(#open-projects:empty) {
-    position: absolute;
-    top: 16px;
-    height: 44px;
-    inset-inline: 16px;
-    background: transparent;
-    pointer-events: none;
-    padding: 0;
-    gap: 0;
-    border: none;
-  }
-  .on-home header:has(#open-projects:empty) > :is(#collapse, #project-name, #report-tools, #theme, #language) {
-    pointer-events: auto;
-    background: var(--panel);
-    height: 44px;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    box-shadow: var(--chrome);
-    padding-inline: 6px;
-    align-content: center;
-  }
-  .on-home header:has(#open-projects:empty) #project-name {
-    max-width: min(260px, calc(50% - 430px));
-    padding-inline: 4px;
-    margin-left: 8px;
-  }
-  .on-home header:has(#open-projects:empty) :is(#theme, #language) {
-    margin-left: 8px;
-  }
-  .on-home.expanded #sidebar {
-    top: 68px;
-  }
-  .on-home #shell:has(#error:not(:empty), #notice:not(:empty), .connection, .reconnected) header {
-    position: relative;
-    inset: auto;
-    margin: 8px 16px;
   }
 }

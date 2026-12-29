@@ -76,13 +76,13 @@
   gap: 10px;
   padding-inline: 8px;
 }
-.sizes > ul > li > .row,
+.breakdown > ul > li > .row,
 .outside > ul > li > .row {
   min-height: 44px;
   font-weight: 600;
   border-top: 1px solid var(--line);
 }
-.sizes > ul > li > ul {
+.breakdown > ul > li > ul {
   margin-bottom: 10px;
 }
 .row:focus-within {
@@ -251,5 +251,144 @@
     padding-inline-start: calc(var(--indent) + 24px);
     font-size: 13px;
     color: var(--sub);
+  }
+}
+
+.breakdown {
+  container-type: inline-size;
+  min-width: 0;
+}
+.usage {
+  display: none;
+}
+:global(.on-report) .sizes {
+  color: var(--pencil);
+  font-size: 0.92rem;
+}
+:global(.on-report) .head h2 {
+  font-size: 1.3rem;
+  font-weight: 680;
+}
+:global(.on-report) .head strong {
+  color: var(--accent);
+  font-size: 1.65rem;
+  font-weight: 650;
+  min-width: 0;
+}
+:global(.on-report) .breakdown > ul > li > .row,
+:global(.on-report) .outside > ul > li > .row {
+  min-height: 52px;
+  border-top: 1px dashed var(--border);
+}
+:global(.on-report) .row {
+  min-height: 40px;
+}
+:global(.on-report) .track {
+  height: 7px;
+}
+:global(.on-report) .track span {
+  background: color-mix(in srgb,var(--accent) 68%,var(--mint));
+}
+:global(.on-report) .outside .track span {
+  background: color-mix(in srgb,var(--blue) 76%,var(--pencil));
+}
+:global(.on-report) .budget {
+  font-size: 0.88rem;
+  border: none;
+  border-radius: 0;
+  padding-inline: 0;
+}
+:global(.on-report) .budget h3,
+:global(.on-report) .outside h3 {
+  font-size: 1.05rem;
+  font-weight: 660;
+  margin-bottom: 16px;
+}
+:global(.on-report) .stats {
+  row-gap: 16px;
+  margin-bottom: 12px;
+}
+:global(.on-report) .stats div {
+  font-size: 0.86rem;
+}
+:global(.on-report) .usage {
+  appearance: none;
+  border: none;
+  display: block;
+  height: 9px;
+  width: 100%;
+  margin: 5px 0;
+  background: var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.usage::-webkit-meter-bar {
+  background: var(--line);
+  border: 0;
+}
+.usage::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.usage::-moz-meter-bar {
+  background: var(--accent);
+}
+:global(.on-report) .filters {
+  display: grid;
+  gap: 2px;
+}
+:global(.on-report) .filters button {
+  font-size: 0.91rem;
+  border: 0;
+  border-radius: 7px;
+  padding: 8px 10px;
+  text-align: left;
+}
+:global(.on-report) .filters button::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-inline-end: 1.5px solid var(--sub);
+  border-block-end: 1.5px solid var(--sub);
+  transform: rotate(-45deg);
+}
+:global(.on-report) .filters button[aria-pressed="true"]::after {
+  transform: rotate(45deg);
+}
+:global(.on-report) .filters button > span {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+}
+:global(.on-report) .filters button span span {
+  color: var(--sub);
+}
+:global(.on-report) .filters button[aria-pressed="true"] {
+  background: var(--active);
+  box-shadow: inset 3px 0 var(--mint);
+  color: var(--accent);
+}
+@media (min-width: 981px) {
+  :global(.on-report) .sizes:has(.budget) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--report-side);
+    grid-template-rows: auto auto 1fr;
+    column-gap: var(--report-gap);
+  }
+  :global(.on-report) .budget {
+    grid-column: 2;
+    grid-row: 1 / 4;
+    align-self: start;
+    margin: 0;
+    padding: 6px 12px 0 26px;
+    border-left: 1px solid var(--line);
+  }
+}
+@media (max-width: 980px) {
+  :global(.on-report) .budget {
+    border-block: 1px dashed var(--border);
+  }
+  :global(.on-report) .filters {
+    grid-template-columns: repeat(auto-fit, minmax(min(13rem,100%), 1fr));
   }
 }

@@ -260,7 +260,7 @@ Pass the web transport through [routes](../workspace/server/routes.mjs) to [proj
 
 Check `shift_sizes` and the [size view](../workspace/web/sizes.tsx). Keep reports separate by project and role. A save in the same tab invalidates pending counts for both roles.
 
-The [project header](../workspace/web/main.js) opens Context size and Activity log outside Home. Check the return to the selected tab and item, including after a role switch or a visit to a log entry.
+The [project header](../workspace/web/main.js) opens Context size and the [activity timeline](../workspace/web/journal.tsx) outside the six Home sections. Check the return to the selected tab and item, including after a role switch or a visit to a log entry. A log refresh must preserve the search and the session selected by host, role and ID.
 
 **Tests** — [Browser tests](../workspace/test/browser/sizes.test.mjs) for delayed responses, navigation, saves and retries.
 
@@ -276,7 +276,7 @@ The [project header](../workspace/web/main.js) opens Context size and Activity l
 
 **Start with** [Sidebar](../workspace/web/main.js), [navigation and refresh](../workspace/web/view-lifecycle.js), [board](../workspace/web/board.tsx), [controls](../workspace/web/components/controls.tsx), [layout](../workspace/web/layout.css).
 
-The [Home canvas](../workspace/web/home.tsx) shares [map rows](../workspace/navigation.ts) with the sidebar. Check [section lists and selected reads](../workspace/web/home-sections.ts) against the [horizontal tabs and preview](../workspace/web/home-browser.tsx). Keep document paths and shift keys intact. Check both edges of the overview, late replies and the return from a tab. Check [shared scrolling](../workspace/web/home.module.css) and [illustrations](../workspace/web/home-art.tsx) at desktop and phone widths. [Home tests](../workspace/test/browser/home.test.mjs) start with a fresh tab. Exercise the board separately with a remembered section.
+The [Home canvas](../workspace/web/home.tsx) shares [map rows](../workspace/navigation.ts) with the sidebar on standalone pages. Check [section lists and selected reads](../workspace/web/home-sections.ts) against the [horizontal tabs and preview](../workspace/web/home-browser.tsx). Keep document paths and shift keys intact. Check both edges of the overview, the bottom toolbar, late replies and the return from a tab. Check the project menu and [shared scrolling](../workspace/web/home.module.css) at desktop and phone widths. Compare [illustrations](../workspace/web/home-art.tsx) and the [shared palette](../workspace/web/tokens.css) in both themes. [Home tests](../workspace/test/browser/home.test.mjs) start with a fresh tab. Exercise the board separately with a remembered section.
 
 Compare the Home board, standalone board, list and archive with [shared filters](../workspace/visibility.mjs). Check that a move, a save and a late poll keep the overview and board in sync. Check the list and [idea search](../workspace/web/ideas.module.css) with and without room for actions beside the page. Test the [case editor](../workspace/web/editor.tsx) from the overview and both boards. Check a drag and a keyboard status change in [case properties](../workspace/web/properties.tsx), including the phone switch. Follow a file from the map into a folded folder and back.
 
