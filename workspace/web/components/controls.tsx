@@ -88,6 +88,36 @@ export function Segments(props: ChoiceProps) {
   )
 }
 
+export function SearchField(props: { label: string; value: string; change: (value: string) => void; class: string; clear?: string }) {
+  let field!: HTMLInputElement
+  return (
+    <div class={props.class}>
+      {icon('search')}
+      <input
+        ref={node => {
+          field = node
+          field.setAttribute('type', 'search')
+        }}
+        aria-label={props.label}
+        placeholder={props.label}
+        value={props.value}
+        onInput={event => props.change(event.currentTarget.value)}
+      />
+      <Show when={props.clear && props.value}>
+        <button
+          aria-label={props.clear}
+          onClick={() => {
+            props.change('')
+            field.focus()
+          }}
+        >
+          {icon('close')}
+        </button>
+      </Show>
+    </div>
+  )
+}
+
 interface TextProps {
   label: string
   name?: string

@@ -16,13 +16,15 @@ Install the shared npm package globally to expose `sft`. Run `sft web` from a pr
 
 The first visit to a project opens the **Home** canvas. Documents, shifts and annotations start in view on a wide screen. Scroll sideways or use the arrows to bring cases, ideas and decisions into view. Each arrow stops when the outermost list on its side is fully visible. Vertical scrolling moves the lists together. Search the canvas by path, number, title or description.
 
+For long lists, the workspace renders the rows near the screen and keeps the selected or focused row reachable. Use the canvas search to find items anywhere in the list. The browser's Find command can only search rows currently in the page.
+
 Select **Cases** to open the [board](cases.md#board-and-list-views). Select a case in the overview or on the board to open its editor. Search filters both views. The other headings open the first matching item with its list on the right. Select a row to start there. On a phone, use **Show list** to switch items. Scroll horizontally between sections or use the left and right arrow keys on the tabs. Select the active tab again, choose **Overview** or press Escape to return to the canvas.
 
 The two buttons next to project settings open [Context size](workspace-context.md#context-size) and the [Activity log](workspace-context.md#session-context-and-activity) on a separate screen. Switch reports in the header. Choose **Back to canvas** to return to the current section and search.
 
 **Shifts** lists saved descriptions with local times, newest first. The reader shows the archived letter. Open [the full shift](workspace-context.md#read-saved-shifts) to check what the client prepared and whether it confirmed delivery. Use **Open full view** for existing tools such as editing and source checks.
 
-On a large screen, drag the background to move the canvas. The toolbar at the bottom of the overview includes the hand tool for dragging over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the initial columns.
+On a large screen, drag the background to move the canvas. The toolbar at the bottom of the overview includes the hand tool for dragging over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the initial columns. Press Tab to reach the toolbar and use the arrow keys to move between its controls.
 
 Use the arrow beside a heading in the overview to open its full view. **Back to canvas** returns to the overview. On a narrow screen, scroll the row of related views sideways.
 

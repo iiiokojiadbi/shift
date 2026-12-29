@@ -25,6 +25,7 @@ export default {
   homeOut: 'Zoom out',
   homeCenter: 'Center canvas',
   homePan: 'Pan canvas',
+  homeTools: 'Canvas controls',
   homeSelect: 'Select on canvas',
   homeReset: 'Reset zoom',
   codeMoved: 'Moved',

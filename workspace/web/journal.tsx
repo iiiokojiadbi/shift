@@ -1,5 +1,6 @@
 import { render } from '@solidjs/web'
 import { createMemo, createSignal, For, Show } from 'solid-js'
+import { SearchField } from './components/controls'
 import { date, locale, t } from './i18n'
 import { recordLabel } from './record-labels'
 import { icon, run } from './ui'
@@ -92,20 +93,16 @@ export function renderJournal(
             <h2>
               {t('journalReads')} <span>{filtered().length}</span>
             </h2>
-            <label class={styles.search}>
-              {icon('search')}
-              <input
-                type="search"
-                aria-label={t('journalSearch')}
-                placeholder={t('journalSearch')}
-                value={query()}
-                onInput={e => {
-                  cancel()
-                  state.query = e.currentTarget.value
-                  setQuery(state.query)
-                }}
-              />
-            </label>
+            <SearchField
+              class={styles.search}
+              label={t('journalSearch')}
+              value={query()}
+              change={value => {
+                cancel()
+                state.query = value
+                setQuery(value)
+              }}
+            />
           </div>
           <Show when={groups().size}>
             <select class={styles.pick} aria-label={t('journalSessions')} value={active()} onChange={e => choose(e.currentTarget.value)}>

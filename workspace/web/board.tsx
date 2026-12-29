@@ -1,7 +1,9 @@
+import './board.css'
 import { render } from '@solidjs/web'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { visibleCards } from '../visibility.mjs'
 import { Action, Choice, Segments } from './components/controls'
+import { WindowedList } from './components/windowed-list'
 import { type configure, date, locale, t } from './i18n'
 import { icon, run } from './ui.js'
 
@@ -112,8 +114,8 @@ export function Board(props: BoardProps) {
           {names()[status]}
           <span class="count">{items().length}</span>
         </h3>
-        <div class="cards">
-          <For each={items()} fallback={<p class="empty">{t('empty')}</p>}>
+        <div class="cards" data-row-scroll="">
+          <WindowedList each={items()} key={row => row.id} estimate={126} fallback={<p class="empty">{t('empty')}</p>}>
             {row => {
               const progress = row.cases ?? row
               return (
@@ -168,7 +170,7 @@ export function Board(props: BoardProps) {
                 </button>
               )
             }}
-          </For>
+          </WindowedList>
         </div>
       </fieldset>
     )
@@ -205,7 +207,7 @@ export function Board(props: BoardProps) {
         </div>
       </div>
       {board() ? (
-        <div class="board">
+        <div class="board" data-row-group="">
           <For each={Object.keys(names())}>{column}</For>
         </div>
       ) : (

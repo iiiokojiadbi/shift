@@ -16,7 +16,6 @@ import { reader } from './components/reader'
 import { startDraft } from './draft'
 import { mountEditor } from './editor'
 import { renderHome } from './home'
-import { labels as sectionLabels } from './home-sections'
 import { renderIdeas } from './ideas'
 import { renderJournal } from './journal'
 import { projectSettings } from './project-settings'
@@ -24,22 +23,8 @@ import { recordLabel } from './record-labels'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
 import { shiftCleanup } from './shift-cleanup'
 import { renderSizes, sizeReport } from './sizes'
-import {
-  $,
-  api,
-  button,
-  checkHealth,
-  Disconnected,
-  el,
-  icon,
-  localize,
-  projectWrites,
-  request,
-  run,
-  scheduleHealth,
-  tool,
-  translateLabels,
-} from './ui'
+import { $, api, checkHealth, Disconnected, el, icon, projectWrites, request, run, scheduleHealth, tool, translateLabels } from './ui'
+import { boards, modesByPage, recordTabs, reports, workspaceHeader } from './view-header'
 import { viewLifecycle } from './view-lifecycle'
 
 const content = $('content'),
@@ -48,11 +33,6 @@ const opened = new Map(JSON.parse(sessionStorage.getItem('open-projects') || '[]
 let page,
   filters = {}
 const mapPath = 'map?view=index'
-const recordTabs = new Map([
-  [NAMES.map, ['board', 'projectMap']],
-  [NAMES.glossary, ['book', 'projectGlossary']],
-  [NAMES.board, ['tasks', 'projectBoard']],
-])
 const boardPath = 'cases?view=board'
 const [known, setKnown] = createSignal([])
 const [selected, setSelected] = createSignal(null)
@@ -136,115 +116,18 @@ async function openSettings() {
 }
 const settingsButton = tool('', openSettings, 'settings')
 settingsButton.id = 'project-settings'
-const reports = ['sizes', 'journal']
-const reportTools = el('nav')
-reportTools.id = 'report-tools'
-localize(reportTools, () => reportTools.setAttribute('aria-label', t('reports')))
-// These controls survive navigation. A superseded request must never disable
-// a shortcut on the new page. The view lifecycle accepts only the last choice.
-function viewLink(key, label, symbol) {
-  const link = el('button')
-  link.onclick = () => run(() => show(key))
-  link.append(
-    icon(symbol),
-    el('span', () => t(label)),
-  )
-  localize(link, () => {
-    link.title = t(label)
-    link.setAttribute('aria-label', link.title)
-  })
-  return link
-}
-for (const key of reports) {
-  const link = viewLink(key, key, key)
-  link.dataset.report = key
-  reportTools.append(link)
-}
-const returnHome = viewLink('home', 'backToCanvas', 'left')
-returnHome.id = 'back-to-canvas'
-returnHome.className = 'canvas-return'
-const modes = el('div')
-const viewTitle = el('h2', '', 'view-title')
-const actions = el('div')
-actions.hidden = true
-actions.id = 'view-actions'
-actions.append(returnHome, modes)
-new ResizeObserver(revealMode).observe(modes)
-content.before(viewTitle, actions)
-$('theme').before(reportTools)
-
 let glossaryPath,
   records = [],
   knowledge = [],
   always = [],
   docs = []
 
-// Only offer other views of the open material. The canvas owns section changes.
-const caseModes = [
-  ['cases', 'cases', 'board'],
-  ['list', 'list', 'list'],
-  ['archive', 'archive', 'archive'],
-]
-const historyModes = [
-  ['history', 'history', 'history'],
-  ['contexts', 'contexts', 'chat'],
-  ['backup', 'backup', 'archive'],
-]
-const ruleModes = [
-  ['decisions', 'decisionPermanent', 'check'],
-  ['temporary', 'decisionTemporary', 'history'],
-  ['builtins', 'decisionBuiltIn', 'lock'],
-  ['instructions', 'instructions', 'instructions'],
-]
-const boards = caseModes.map(([name]) => name)
-const modesByPage = new Map()
-for (const group of [caseModes, historyModes, ruleModes]) {
-  for (const [name] of group) modesByPage.set(name, group)
-}
-function viewModes(key) {
-  if (recordTabs.has(key))
-    return records.map(({ name }) => {
-      const [symbol, label] = recordTabs.get(name)
-      return [name, label, symbol]
-    })
-  return modesByPage.get(key) ?? []
-}
-function viewLabel(key) {
-  if (key === 'home') return sectionLabels[homePositions.get(selected())?.section]
-  if (key === 'code') return 'codeMap'
-  return recordTabs.get(key)?.[1] ?? key
-}
-function viewHeader(key, detail = false) {
-  const report = reports.includes(key)
-  document.body.classList.toggle('on-report', report)
-  for (const link of reportTools.children) {
-    if (link.dataset.report === key) link.setAttribute('aria-current', 'page')
-    else link.removeAttribute('aria-current')
-  }
-  actions.hidden = !key || key === 'home'
-  const group = detail ? [] : viewModes(key)
-  viewTitle.replaceChildren()
-  if (!report && !group.length && (detail || key !== 'home')) {
-    const title = viewLabel(key)
-    if (title) viewTitle.append(el('span', () => t(title)))
-  }
-  if (modes.children.length !== group.length || group.some(([name], index) => modes.children[index].dataset.page !== name)) {
-    modes.replaceChildren(
-      ...group.map(([name, label, symbol]) => {
-        const link = viewLink(name, label, symbol)
-        link.dataset.page = name
-        if (recordTabs.has(name)) link.dataset.record = name
-        return link
-      }),
-    )
-  }
-  for (const link of modes.children) link.setAttribute('aria-current', String(link.dataset.page === key))
-  revealMode()
-}
-function revealMode() {
-  const active = modes.querySelector('[aria-current=true]')
-  if (active) modes.scrollLeft = active.offsetLeft - (modes.clientWidth - active.offsetWidth) / 2
-}
+const { viewHeader, detailBar, revealMode } = workspaceHeader(
+  content,
+  show,
+  () => records,
+  () => homePositions.get(selected())?.section,
+)
 
 function frame(settings) {
   currentSettings = settings
@@ -676,25 +559,6 @@ async function detail(key, path, render, label) {
   page = key
   const bar = detailBar(key, label)
   dispose = render(data, bar)
-}
-function detailBar(key, label) {
-  content.classList.add('reading')
-  const bar = el('div', '', 'detail-nav')
-  bar.append(
-    button(
-      () => t(key === 'home' ? 'backToCanvas' : 'back'),
-      () => show(key),
-      'left',
-      key === 'home' ? 'back canvas-return' : 'back',
-    ),
-  )
-  if (label) {
-    const path = el('small', label)
-    path.title = label
-    bar.append(path)
-  }
-  content.append(bar)
-  return bar
 }
 function workingCopy(data, path, key) {
   if (typeof data === 'string') return { text: data }

@@ -1,12 +1,12 @@
-import { createMemo, createSignal, flush, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, flush, onSettled, Show } from 'solid-js'
 import { Board } from './board'
 import { article } from './components/reader'
-import { Bulb, Change, Checklist, Folder, Pencil, Seal } from './home-art'
+import { WindowedList } from './components/windowed-list'
+import { SectionLabel, ShiftTime } from './home-art'
 import {
   caseItem,
   type Home,
   type Item,
-  labels,
   matches,
   openItem,
   type Preview,
@@ -14,30 +14,32 @@ import {
   readItem,
   type Section,
   sections,
+  type Sources,
 } from './home-sections'
-import { locale, t } from './i18n'
+import { t } from './i18n'
 import { icon, run } from './ui'
+import { canvasReturn } from './view-header'
 import styles from './home.module.css'
 
-export const drawings = { files: Folder, shifts: Change, notes: Pencil, cases: Checklist, ideas: Bulb, decisions: Seal }
-
 function Overview(props: { back: () => void }) {
-  return (
-    <button class="back canvas-return" onClick={props.back}>
-      {icon('left')}
-      {t('homeOverview')}
-    </button>
-  )
+  return canvasReturn(props.back, true)
 }
 
-function ReadItem(props: { back: () => void; home: Home; section: ReadableSection; item: Item; list: () => void }) {
+function ReadItem(props: { active: boolean; back: () => void; home: Home; section: ReadableSection; item: Item; list: () => void }) {
   const { item, section, home } = props
   const [result, setResult] = createSignal<Preview | null>()
   function load() {
     setResult(undefined)
     void readItem(home, section, item).then(setResult, () => setResult(null))
   }
-  onSettled(load)
+  // While swiping, show the adjacent list and its local caption. Only a
+  // settled selection may issue a document or letter request.
+  createEffect(
+    () => props.active,
+    active => {
+      if (active) load()
+    },
+  )
   return (
     <div class={styles.reading} data-preview={item.key}>
       <div class={styles.caption}>
@@ -52,7 +54,7 @@ function ReadItem(props: { back: () => void; home: Home; section: ReadableSectio
       </div>
       {section === 'ideas' && <h2>{item.title}</h2>}
       <Show when={result() === undefined}>
-        <p>{t('loadingLinks')}</p>
+        <p>{props.active ? t('loadingLinks') : item.description || item.title}</p>
       </Show>
       <Show when={result() === null}>
         <p role="alert">
@@ -84,7 +86,7 @@ function CaseBoard(props: { back: () => void; home: Home; query: string }) {
     return props.query ? rows.filter(row => matches(caseItem(row, home.board.preferences), props.query)) : rows
   })
   return (
-    <div class={styles.kanban}>
+    <div class="canvas-board" data-row-scroll="">
       <Overview back={props.back} />
       <Show when={home.cases() == null}>
         <div class={styles.blank}>
@@ -110,6 +112,7 @@ function CaseBoard(props: { back: () => void; home: Home; query: string }) {
 }
 
 function Panel(props: {
+  active: boolean
   back: () => void
   home: Home
   section: ReadableSection
@@ -121,7 +124,7 @@ function Panel(props: {
   const { home, section } = props
   const [key, setKey] = createSignal(props.initial)
   const [list, showList] = createSignal(false)
-  const filtered = createMemo(() => props.rows?.filter(row => matches(row, props.query)) ?? [])
+  const filtered = () => props.rows ?? []
   const current = () => filtered().find(row => row.key === key()) ?? filtered()[0]
   return (
     <div class={styles.split} data-list={list() ? '' : undefined}>
@@ -135,7 +138,7 @@ function Panel(props: {
         </div>
       </Show>
       <Show keyed when={current()}>
-        {item => <ReadItem back={props.back} home={home} section={section} item={item} list={() => showList(true)} />}
+        {item => <ReadItem active={props.active} back={props.back} home={home} section={section} item={item} list={() => showList(true)} />}
       </Show>
       <Show when={filtered().length}>
         <Show when={list()}>
@@ -143,8 +146,8 @@ function Panel(props: {
             <Overview back={props.back} />
           </div>
         </Show>
-        <div class={styles.choices} data-list-items={section}>
-          <For each={filtered()}>
+        <div class={styles.choices} data-list-items={section} data-row-scroll="">
+          <WindowedList each={filtered()} key={row => row.key} estimate={92} initial={props.initial}>
             {row => (
               <button
                 aria-current={current() === row ? 'true' : 'false'}
@@ -154,39 +157,25 @@ function Panel(props: {
                   home.position.item = row.key
                   showList(false)
                 }}
-                ref={button => {
-                  if (row.key === props.initial)
-                    requestAnimationFrame(() => {
-                      if (button.isConnected && button.offsetParent) button.parentElement!.scrollTop = button.offsetTop - 12
-                    })
-                }}
               >
                 <strong>
                   {row.label && <b>{row.label}</b>}
                   {row.title}
                 </strong>
                 {row.description && <small>{row.description}</small>}
-                {row.at && Number.isFinite(Date.parse(row.at)) && (
+                {row.at && (
                   <small>
-                    {new Date(row.at).toLocaleString(locale(), {
-                      day: 'numeric',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hourCycle: 'h23',
-                    })}
+                    <ShiftTime at={row.at} />
                   </small>
                 )}
               </button>
             )}
-          </For>
+          </WindowedList>
         </div>
       </Show>
     </div>
   )
 }
-
-type Sources = Record<Section, { read: () => Item[] | null | undefined; retry: () => void }>
 
 // The track owns horizontal movement. A panel only reads the current item,
 // even when a tab click travels past several other panels.
@@ -196,7 +185,7 @@ export function browser(home: Home, query: () => string, sources: Sources) {
   let track!: HTMLDivElement
   let tabs!: HTMLDivElement
   let returnTo: HTMLElement | undefined
-  let timer: ReturnType<typeof setTimeout>
+  const [crossing, setCrossing] = createSignal<Section[]>([])
   const overview = () => !active()
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   function focusTab(page: Section, focus = true) {
@@ -213,34 +202,51 @@ export function browser(home: Home, query: () => string, sources: Sources) {
   if (!home.resume) changeSection()
   function back() {
     home.cancel()
-    clearTimeout(timer)
+    setCrossing([])
     changeSection()
     requestAnimationFrame(() => returnTo?.focus({ preventScroll: true }))
   }
   function select(page: Section, key?: string) {
     if (active() === page) return back()
     home.cancel()
-    const first = overview()
-    if (first) returnTo = document.activeElement as HTMLElement
-    clearTimeout(timer)
+    const previous = active()
+    if (!previous) returnTo = document.activeElement as HTMLElement
+    setCrossing([])
     changeSection(page, key)
-    // Measure and snap only after the new panel is mounted and no longer inert.
     flush()
-    track.scrollTo({ left: track.clientWidth * sections.indexOf(page), behavior: first || reduced.matches ? 'instant' : 'smooth' })
+    const index = sections.indexOf(page)
+    // Move straight to the requested page. Scrolling through unmounted pages
+    // would display an empty track and load unrelated records.
+    track.scrollTo({ left: track.clientWidth * index, behavior: 'instant' })
+    if (previous && !reduced.matches) {
+      const direction = Math.sign(index - sections.indexOf(previous))
+      track.children[index]?.firstElementChild?.animate([{ translate: direction * 48 + 'px 0' }, { translate: '0 0' }], {
+        duration: 180,
+        easing: 'ease-out',
+      })
+    }
     requestAnimationFrame(() => {
       if (active() === page) focusTab(page)
     })
   }
   function settle() {
-    clearTimeout(timer)
-    timer = setTimeout(() => {
-      const page = sections[Math.round(track.scrollLeft / track.clientWidth)]
-      if (page && active() && active() !== page) {
-        home.cancel()
-        changeSection(page)
-        focusTab(page, tabs.contains(document.activeElement))
-      }
-    }, 110)
+    setCrossing([])
+    const page = sections[Math.round(track.scrollLeft / track.clientWidth)]
+    if (!page || !active() || active() === page) return
+    home.cancel()
+    changeSection(page)
+    focusTab(page, tabs.contains(document.activeElement))
+  }
+  function swipe() {
+    if (!active() || !track.clientWidth) return
+    const offset = track.scrollLeft / track.clientWidth
+    const left = Math.floor(offset)
+    if (!('onscrollend' in document.documentElement) && Math.abs(offset - Math.round(offset)) * track.clientWidth < 1) {
+      settle()
+      return
+    }
+    const pages = sections.slice(Math.max(0, left), Math.ceil(offset) + 1)
+    setCrossing(pages.filter(page => page !== active()))
   }
   function keys(event: KeyboardEvent) {
     const current = sections.indexOf(active()!)
@@ -268,9 +274,10 @@ export function browser(home: Home, query: () => string, sources: Sources) {
       resize()
       focusTab(page)
     }
+    track.addEventListener('scrollend', settle)
     window.addEventListener('resize', resize)
     return () => {
-      clearTimeout(timer)
+      track.removeEventListener('scrollend', settle)
       window.removeEventListener('resize', resize)
     }
   })
@@ -291,8 +298,7 @@ export function browser(home: Home, query: () => string, sources: Sources) {
       >
         {sections.map(page => {
           const current = () => active() === page
-          const label = () => t(labels[page])
-          const Drawing = drawings[page]
+
           return (
             <button
               id={'tab-' + page}
@@ -303,8 +309,7 @@ export function browser(home: Home, query: () => string, sources: Sources) {
               data-tab={page}
               onClick={() => select(page)}
             >
-              <Drawing />
-              <span>{label()}</span>
+              <SectionLabel section={page} />
             </button>
           )
         })}
@@ -316,7 +321,7 @@ export function browser(home: Home, query: () => string, sources: Sources) {
         ref={node => {
           track = node
         }}
-        onScroll={settle}
+        onScroll={swipe}
         inert={overview()}
       >
         {sections.map(section => (
@@ -327,15 +332,16 @@ export function browser(home: Home, query: () => string, sources: Sources) {
             inert={active() !== section}
             data-section={section}
           >
-            <Show when={active() === section}>
+            <Show when={active() === section || crossing().includes(section)}>
               {section === 'cases' ? (
                 <CaseBoard back={back} home={home} query={query()} />
               ) : (
                 <Panel
+                  active={active() === section}
                   back={back}
                   home={home}
                   section={section}
-                  initial={initial()}
+                  initial={active() === section ? initial() : undefined}
                   query={query()}
                   rows={sources[section].read()}
                   retry={sources[section].retry}

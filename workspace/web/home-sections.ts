@@ -1,9 +1,11 @@
+import { createMemo, createSignal } from 'solid-js'
 import { shiftLabel } from '../../core/src/layout'
 import { shiftMetadata } from '../../core/src/shift/about'
 import { decisionPage } from '../decisions'
 import type { BoardProps, Card } from './board'
+import type { ListMeasurements } from './components/windowed-list'
 import { t } from './i18n'
-import { api } from './ui'
+import { api, run } from './ui'
 
 export const sections = ['cases', 'files', 'shifts', 'notes', 'ideas', 'decisions'] as const
 export type Section = (typeof sections)[number]
@@ -35,7 +37,14 @@ interface Idea {
 export interface Home {
   root: string
   unavailable: boolean
-  position: { query: string; scroll: number; center?: Section; section?: Section; item?: string }
+  position: {
+    query: string
+    scroll: number
+    center?: Section
+    section?: Section
+    item?: string
+    sizes?: Partial<Record<Section, ListMeasurements>>
+  }
   resume: boolean
   documents: Row[]
   notes: Row[]
@@ -118,7 +127,7 @@ export function caseItem(row: Card, preferences: BoardProps['preferences']): Ite
   }
 }
 
-export async function loadSection(home: Home, section: ReadableSection): Promise<Item[]> {
+async function loadSection(home: Home, section: ReadableSection): Promise<Item[]> {
   switch (section) {
     case 'files':
     case 'notes':
@@ -176,4 +185,58 @@ export function openItem(home: Home, section: ReadableSection, item: Item) {
     case 'decisions':
       return home.show(item.page || 'decisions')
   }
+}
+
+function source(home: Home, section: Section) {
+  if (section === 'cases') {
+    const cards = new WeakMap<Card, Item>()
+    const read = createMemo(() => {
+      const rows = home.cases()
+      if (!rows) return rows
+      return rows.toReversed().map(row => {
+        if (!cards.has(row)) cards.set(row, caseItem(row, home.board.preferences))
+        return cards.get(row)!
+      })
+    })
+    return { read, retry: home.loadCases }
+  }
+  const [rows, setRows] = createSignal<Item[] | null>()
+  const load = async () => {
+    setRows(undefined)
+    setRows(await loadSection(home, section).catch(() => null))
+  }
+  void load()
+  function retry() {
+    if (section === 'files' || section === 'notes') return run(() => home.show('home'))
+    if (section === 'shifts') home.history = api(home.root + 'history')
+    void load()
+  }
+  return { read: rows, retry }
+}
+
+export const fullViews = {
+  files: ['map', 'projectMap'],
+  notes: ['code', 'codeMap'],
+  cases: ['cases', 'cases'],
+  shifts: ['history', 'history'],
+  ideas: ['ideas', 'ideas'],
+  decisions: ['decisions', 'decisions'],
+} as const
+
+export type Sources = Record<Section, ReturnType<typeof source>>
+
+// The overview and the selection list share one filter, including rows
+// outside both scrolling windows.
+export function sectionSources(home: Home, query: () => string): Sources {
+  return Object.fromEntries(
+    sections.map(section => {
+      const data = source(home, section)
+      const read = createMemo(() => {
+        const rows = data.read()
+        const text = query()
+        return rows && text ? rows.filter(row => matches(row, text)) : rows
+      })
+      return [section, { read, retry: data.retry }]
+    }),
+  ) as Sources
 }

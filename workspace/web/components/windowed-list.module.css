@@ -1,0 +1,11 @@
+.list {
+  position: relative;
+  overflow-anchor: none;
+}
+.list > div {
+  display: flow-root;
+}
+.list[data-windowed] > div {
+  position: absolute;
+  inset-inline: 0;
+}

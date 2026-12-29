@@ -1,6 +1,8 @@
+import { labels, type Section } from './home-sections'
+import { locale, t } from './i18n'
 import styles from './home.module.css'
 
-export function Change() {
+function Change() {
   return (
     <svg viewBox="0 0 47 40" class={styles.sketch} aria-hidden="true">
       <path fill="var(--mint)" d="m4 7 26-1-1-5 15 11-13 11-1-6-27 1Z" />
@@ -10,7 +12,7 @@ export function Change() {
   )
 }
 
-export function Folder() {
+function Folder() {
   return (
     <svg viewBox="0 0 44 36" class={styles.sketch} aria-hidden="true">
       <path fill="var(--blue)" d="M3 30 2 5Q1 2 5 3l10-1 6 6 17-1q3 0 2 4l-1 20-31 1q-4 0-5-2Z" />
@@ -20,7 +22,7 @@ export function Folder() {
     </svg>
   )
 }
-export function Pencil() {
+function Pencil() {
   return (
     <svg viewBox="0 0 42 40" class={styles.sketch} aria-hidden="true">
       <path fill="var(--leaf)" d="M8 22 29 2q3-2 7 3 4 3 2 6L16 31 4 35Z" />
@@ -31,7 +33,7 @@ export function Pencil() {
   )
 }
 
-export function Checklist() {
+function Checklist() {
   return (
     <svg viewBox="0 0 44 40" class={styles.sketch} aria-hidden="true">
       <path fill="var(--leaf)" d="M7 6 36 4l2 32L8 38z" />
@@ -41,7 +43,7 @@ export function Checklist() {
   )
 }
 
-export function Bulb() {
+function Bulb() {
   return (
     <svg viewBox="0 0 44 40" class={styles.sketch} aria-hidden="true">
       <path fill="var(--peach)" d="M17 29c1-7-8-7-6-16C13 1 32 2 33 14c1 8-7 9-6 14z" />
@@ -50,11 +52,39 @@ export function Bulb() {
   )
 }
 
-export function Seal() {
+function Seal() {
   return (
     <svg viewBox="0 0 44 40" class={styles.sketch} aria-hidden="true">
       <path fill="var(--violet)" d="M6 7Q14 6 22 2q8 5 16 6-1 23-16 29C11 32 7 24 6 7Z" />
       <path d="m14 18 6 6 10-12M9 10q0 15 12 23" />
     </svg>
+  )
+}
+
+const drawings = { files: Folder, shifts: Change, notes: Pencil, cases: Checklist, ideas: Bulb, decisions: Seal }
+
+export function SectionLabel(props: { section: Section }) {
+  const Drawing = drawings[props.section]
+  return (
+    <>
+      <Drawing />
+      <span>{t(labels[props.section])}</span>
+    </>
+  )
+}
+
+export function ShiftTime(props: { at: string }) {
+  const date = new Date(props.at)
+  if (!Number.isFinite(date.getTime())) return null
+  return (
+    <time datetime={props.at}>
+      {date.toLocaleString(locale(), {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })}
+    </time>
   )
 }

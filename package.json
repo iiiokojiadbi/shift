@@ -50,6 +50,7 @@
     "@opencode/plugin": "2.1.4",
     "@solidjs/vite-plugin": "3.0.1",
     "@solidjs/web": "2.0.5",
+    "@tanstack/virtual-core": "3.22.3",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-list": "3.35.2",
     "@tiptap/extension-table": "3.35.2",

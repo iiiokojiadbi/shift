@@ -25,6 +25,7 @@ export default {
   homeOut: 'Отдалить',
   homeCenter: 'Вернуть полотно в центр',
   homePan: 'Перемещать полотно',
+  homeTools: 'Управление полотном',
   homeSelect: 'Выбирать на полотне',
   homeReset: 'Вернуть исходный масштаб',
   codeMoved: 'Строки сместились',
