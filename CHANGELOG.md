@@ -2,6 +2,24 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.95.2
+
+### Upgrade note
+
+- [Restart each client in a fresh conversation](docs/install.md#upgrade-an-existing-project) to load the new instructions and tool definitions. Projects on 0.95.0 or 0.95.1 need no conversion. For 0.94.0 or earlier, [prepare a separate project](docs/upgrade.md#upgrading-an-existing-project) before switching.
+- If you automate annotation edits, pass the `r-` revision you read when preparing a full [text replacement or detach](docs/annotations.md#edit-a-mark). Confirm with the returned `n-` revision. For [source bindings](docs/source-checks.md#bind-and-recheck-a-claim) on an annotation, start `bind`, `sft source --from` and `sft source --recheck` with `r-` and confirm with `s-`. This also applies when clearing the source list.
+
+### Fixed
+
+- An intervening edit now stops a full rewrite or source check before it can overwrite another editor’s work or confirm a claim you have not read.
+- Working [bookmarks](docs/annotations.md#find-and-review-marks) no longer crowd the review queue. Changed claims and broken routes come first. Reading an independently checked section no longer shows an unrelated warning about a navigation link on the whole note.
+- Related annotations favor an exact text and place match over a shared link to a file. The growth warning counts individual places consistently, including several symbols in one file.
+
+### Changed
+
+- Previews warn before an edit removes the [last supporting source](docs/source-checks.md#check-knowledge-against-project-sources) or a first skill attachment [narrows access](docs/annotations.md#visibility-and-missing-places) to the whole note.
+- The instructions show how to read an explanation or a single section before requesting every numbered place. A source map with no binding on the whole note points readers to the outline for section names.
+
 ## 0.95.1
 
 ### Upgrade note
