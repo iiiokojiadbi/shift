@@ -52,7 +52,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves DECISION
   assert.equal((await fetch(`${api}?id=BOARD.md`, { method: 'POST' })).status, 405)
   await page.evaluate(id => sessionStorage.setItem('open-projects', JSON.stringify([[id, 'letter']])), root.searchParams.get('project'))
   await page.reload()
-  await page.locator('.board').waitFor()
+  await page.locator('[data-canvas]').waitFor()
   assert.equal(await page.locator('[data-record="letter"]').count(), 0)
   assert.equal(await readFixture(join(cwd, '.shift/letter')), '## Next\n\nResume here')
 })

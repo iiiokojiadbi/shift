@@ -24,6 +24,12 @@ export function el(tag, text, cls) {
   return node
 }
 const paths = {
+  home: 'M3 10L12 3 21 10V21H15V14H9V21H3Z',
+  search: 'M17 17L21 21M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+  minus: 'M5 12h14',
+  center: 'M8 4H4V8M16 4H20V8M8 20H4V16M16 20H20V16M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  hand: 'M7 12V6a1.5 1.5 0 0 1 3 0v4V4a1.5 1.5 0 0 1 3 0v6V5.5a1.5 1.5 0 0 1 3 0V11 8a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-12 5L2.5 13.5C2 12 4 11 5 12l2 2Z',
+  pointer: 'M4 3 20 13 13 14 9 21Z',
   pin: 'M9 3h6M10 3v6l-4 4v2h12v-2l-4-4V3M12 15v6',
   heading: 'M10 4L6 20M18 4l-4 16M4 9h17M3 15h17',
   quote: 'M5 6h5v6c0 4-2 6-5 7M5 6v6h5M14 6h5v6c0 4-2 6-5 7M14 6v6h5',

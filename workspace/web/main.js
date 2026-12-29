@@ -15,6 +15,7 @@ import { languageSwitch } from './components/navigation'
 import { reader } from './components/reader'
 import { startDraft } from './draft'
 import { mountEditor } from './editor'
+import { renderHome } from './home'
 import { renderIdeas } from './ideas'
 import { projectSettings } from './project-settings'
 import { recordLabel } from './record-labels'
@@ -110,22 +111,24 @@ function appearance() {
 function preferenceKey(name) {
   return `${name}:${selected || 'overview'}`
 }
+const overlayMenu = () => narrow.matches || document.body.classList.contains('on-home')
 const toggle = tool(
   t('collapse'),
   () => {
-    document.body.classList.toggle(narrow.matches ? 'expanded' : 'collapsed')
+    document.body.classList.toggle(overlayMenu() ? 'expanded' : 'collapsed')
     updateMenu()
+    if (overlayMenu() && document.body.classList.contains('expanded')) catalog.focus()
   },
   'left',
 )
 function updateMenu() {
   clearPreview()
-  const closed = narrow.matches ? !document.body.classList.contains('expanded') : document.body.classList.contains('collapsed')
-  nav.toggleAttribute('data-compact', !narrow.matches && closed)
+  const closed = overlayMenu() ? !document.body.classList.contains('expanded') : document.body.classList.contains('collapsed')
+  nav.toggleAttribute('data-compact', !overlayMenu() && closed)
   toggle.setAttribute('aria-expanded', String(!closed))
   toggle.title = closed ? t('expand') : t('collapse')
   toggle.setAttribute('aria-label', toggle.title)
-  const symbol = narrow.matches ? (closed ? 'menu' : 'close') : closed ? 'right' : 'left'
+  const symbol = overlayMenu() ? (closed ? 'menu' : 'close') : closed ? 'right' : 'left'
   if (toggle.dataset.icon !== symbol) {
     toggle.dataset.icon = symbol
     toggle.replaceChildren(icon(symbol))
@@ -219,7 +222,7 @@ function clearPreview() {
   current.style.removeProperty('--folder-width')
 }
 function previewGroup(target) {
-  if (narrow.matches || !document.body.classList.contains('collapsed')) return
+  if (overlayMenu() || !document.body.classList.contains('collapsed')) return
   const group = target.closest('.nav-group')
   if (group?.classList.contains('preview')) return
   const anchor = group?.firstElementChild.getBoundingClientRect()
@@ -301,7 +304,7 @@ function sidebar() {
     )
     topics = el('div')
     topics.id = 'project-topics'
-    nav.replaceChildren(cases, ideas, history, topics)
+    nav.replaceChildren(tab('home', 'home', 'home'), cases, ideas, history, topics)
   } else {
     translateLabels(nav)
     markPage()
@@ -362,7 +365,10 @@ function sidebar() {
   )
 }
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !currentDraft && !e.defaultPrevented) dismissMenu()
+  if (e.key === 'Escape' && !currentDraft && !e.defaultPrevented) {
+    if (document.body.classList.contains('expanded')) toggle.focus()
+    dismissMenu()
+  }
 })
 let dispose
 const views = viewLifecycle({
@@ -477,10 +483,11 @@ async function overview(projects) {
   }
   if (!known.length) content.append(el('p', () => t('noProjects'), 'empty'))
 }
+const homePositions = new Map()
 let sizeRole = 'main'
 const sizeReports = new Map()
 function sectionPath(key) {
-  if (key === 'map') return mapPath
+  if (key === 'map' || key === 'home') return mapPath
   if (recordTabs.has(key)) return `records?id=${encodeURIComponent(key)}`
   if (key === 'temporary') return 'decisions'
   if (key === 'journal') return 'contexts'
@@ -502,6 +509,7 @@ async function activate(id) {
     (recordTabs.has(saved) ||
       boards.includes(saved) ||
       [
+        'home',
         'builtins',
         'contexts',
         'decisions',
@@ -517,7 +525,7 @@ async function activate(id) {
         'usage',
       ].includes(saved))
       ? saved
-      : 'cases'
+      : 'home'
   const path = suffix => `project/${id}/${suffix}`
   // Do not change the active project or its handlers while the next view is loading.
   const section = sectionPath(key)
@@ -556,7 +564,7 @@ function readIndex(data) {
   docs = files.filter(item => !item.knowledge && !item.always)
 }
 function index(key, data) {
-  if (key === 'map') readIndex(data)
+  if (key === 'map' || key === 'home') readIndex(data)
   else if (['cases', 'list'].includes(key)) {
     if (caseCount !== data.length) {
       caseCount = data.length
@@ -582,6 +590,8 @@ async function viewRequest(path, key) {
   try {
     return await request(path)
   } catch (error) {
+    // A failed index must not block access to the board and the other sections.
+    if (key === 'home' && (error.status || error instanceof Disconnected)) return { data: null }
     if (
       (key === 'backup' || key === 'ideas' || key === 'instructions' || key === 'builtins' || recordTabs.has(key)) &&
       error.status === 404
@@ -615,6 +625,41 @@ function visibleRecords(key, data) {
   return data
 }
 function render(key, section, data, etag) {
+  if (key === 'home') {
+    const collapsed = document.body.classList.contains('collapsed')
+    document.body.classList.remove('collapsed')
+    document.body.classList.add('on-home')
+    updateMenu()
+    const title = $('project-name')
+    const project = title.textContent
+    const picker = button('', overview, 'layers')
+    picker.append(el('span', project), icon('down'))
+    localize(picker, () => {
+      picker.title = t('projects')
+      picker.setAttribute('aria-label', t('projects') + ' — ' + project)
+    })
+    title.replaceChildren(picker)
+    if (!homePositions.has(selected)) homePositions.set(selected, { query: '', scroll: 0 })
+    const home = renderHome(content, {
+      unavailable: data === null,
+      position: homePositions.get(selected),
+      documents: [...always, ...docs],
+      notes: knowledge,
+      history: api(endpoint('history')),
+      open: path => open.document(path, undefined, { back: 'home' }),
+      shift: id => open.shift(id, 'home'),
+      show,
+      dismissMenu,
+    })
+    dispose = () => {
+      home()
+      title.textContent = project
+      document.body.classList.remove('on-home')
+      document.body.classList.toggle('collapsed', collapsed)
+      updateMenu()
+    }
+    return
+  }
   if (!boards.includes(key)) content.classList.add('reading')
   if (section === 'contexts') {
     data = visibleRecords(key, data)
@@ -732,8 +777,7 @@ function render(key, section, data, etag) {
 async function detail(key, path, render, label) {
   const data = await views.load(async () => {
     try {
-      if (key === 'map' || ((key === 'sizes' || key === 'code') && path.startsWith('document?') && !path.includes('&view=worker')))
-        return (await recordRequest(endpoint(path))).data
+      if (path.startsWith('document?') && !path.includes('&view=worker')) return (await recordRequest(endpoint(path))).data
       return await api(endpoint(path))
     } catch (error) {
       if (path.startsWith('history?') && error.status === 400) throw Error(t('missedShift'))
@@ -794,7 +838,7 @@ function sizeDocument(path, section, options) {
   return open.document(path, section, { ...options, back: 'sizes' })
 }
 function readDocument(data, path, section, anchor, bar) {
-  if (page === 'map') markPage(path)
+  if (page === 'map' || page === 'home') markPage(path)
   const navigate = page === 'sizes' ? sizeDocument : open.document
   return reader(content, {
     ...workingCopy(data, path),
@@ -817,11 +861,11 @@ const open = {
     if (section && !address) query.set('heading', section)
     return detail(back, `document?${query}`, (data, bar) => readDocument(data, path, section, anchor, bar), section || recordLabel(path))
   },
-  shift: id => {
+  shift: (id, back = 'history') => {
     const path = `history?id=${encodeURIComponent(id)}`
     const target = endpoint(path)
     return detail(
-      'history',
+      back,
       path,
       data => {
         const current = views.current()

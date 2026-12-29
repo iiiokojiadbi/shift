@@ -968,3 +968,107 @@ body:has(#modal-error) #connection,
     display: none;
   }
 }
+
+/* On the canvas the existing menu opens above the drawing at every width. */
+.on-home #shell {
+  --chrome: 0 2px 5px #14292b16;
+  --sidebar-width: 0px;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.on-home main,
+.on-home #content {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.on-home #sidebar {
+  display: none;
+}
+.on-home.expanded #sidebar {
+  display: flex;
+  top: var(--sticky-header, 60px);
+  box-shadow: 0 0 0 100vmax #0003;
+}
+.on-home header {
+  z-index: 5;
+  padding-left: 12px;
+}
+.on-home #collapse {
+  position: static;
+}
+.on-home #collapse .tool {
+  width: 44px;
+  min-height: 44px;
+  border: none;
+  color: var(--ink);
+}
+.on-home #collapse svg {
+  width: 20px;
+  height: 20px;
+}
+.on-home #project-name button {
+  display: flex;
+  max-width: 100%;
+  height: 100%;
+  gap: 8px;
+  padding-inline: 8px;
+}
+.on-home #project-name span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.on-home #project-name svg:first-child {
+  color: var(--accent);
+  fill: var(--active);
+  width: 21px;
+  height: 21px;
+}
+@media (max-width: 540px) {
+  .on-home #project-name svg:first-child {
+    display: none;
+  }
+}
+@media (min-width: 1160px) and (min-height: 661px) {
+  .on-home header:has(#open-projects:empty) {
+    position: absolute;
+    top: 16px;
+    height: 44px;
+    inset-inline: 16px;
+    background: transparent;
+    pointer-events: none;
+    padding: 0;
+    gap: 0;
+    border: none;
+  }
+  .on-home header:has(#open-projects:empty) > :is(#collapse, #project-name, #theme, #language) {
+    pointer-events: auto;
+    background: var(--panel);
+    height: 44px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: var(--chrome);
+    padding-inline: 6px;
+    align-content: center;
+  }
+  .on-home header:has(#open-projects:empty) #project-name {
+    max-width: min(260px, calc(50% - 430px));
+    padding-inline: 4px;
+    margin-left: 8px;
+  }
+  .on-home header:has(#open-projects:empty) #language {
+    margin-left: 8px;
+  }
+  .on-home.expanded #sidebar {
+    top: 68px;
+  }
+  .on-home #shell:has(#error:not(:empty), #notice:not(:empty), .connection, .reconnected) header {
+    position: relative;
+    inset: auto;
+    margin: 8px 16px;
+  }
+}

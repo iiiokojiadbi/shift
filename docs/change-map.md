@@ -274,6 +274,8 @@ Check `shift_sizes` and the [size view](../workspace/web/sizes.tsx). Keep report
 
 **Start with** [Sidebar](../workspace/web/main.js), [navigation and refresh](../workspace/web/view-lifecycle.js), [board](../workspace/web/board.tsx), [controls](../workspace/web/components/controls.tsx), [layout](../workspace/web/layout.css).
 
+The [Home canvas](../workspace/web/home.tsx) uses the sidebar's [map rows](../workspace/navigation.ts) and the history list. Keep document paths and shift keys intact when shortening labels. Check [shared scrolling](../workspace/web/home.module.css) and [illustrations](../workspace/web/home-art.tsx) at desktop and phone widths. [Home tests](../workspace/test/browser/home.test.mjs) start with a fresh tab. Exercise the board separately with a remembered section.
+
 Compare the board, list and archive with [shared filters](../workspace/visibility.mjs). Check the list and [idea search](../workspace/web/ideas.module.css) with and without room for actions beside the page. Check a drag and a keyboard status change in [case properties](../workspace/web/properties.tsx). Follow a file from the map into a folded folder and back.
 
 **Tests** — [View lifecycle tests](../workspace/test/view-lifecycle.test.mjs) and [browser tests](../workspace/test/browser/board.test.mjs) for delayed replies, counts, keyboard focus, collapsed previews and larger text. Compare [workspace screenshots](development.md#workspace-design-review).

@@ -14,7 +14,18 @@ const executablePath = process.env.SHIFT_TEST_BROWSER
 export const test = browserTest.skipIf(!executablePath)
 const cli = fileURLToPath(new URL('../../cli.mjs', import.meta.url))
 
+// Exercise the existing sections with a project tab that last visited the board.
+// A fresh tab exercises the default landing page in home.test.mjs.
 export async function workspace(launch = {}) {
+  const fixture = await freshWorkspace(launch)
+  await fixture.page.addInitScript(() => {
+    const id = new URLSearchParams(location.search).get('project')
+    if (id && !sessionStorage.getItem('open-projects')) sessionStorage.setItem('open-projects', JSON.stringify([[id, 'cases']]))
+  })
+  return fixture
+}
+
+export async function freshWorkspace(launch = {}) {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const cwd = await mkdtemp(join(base, 'browser-'))

@@ -76,6 +76,9 @@ test('context size opens before the count finishes and reuses only the active pr
     assert.deepEqual(await heading(), initial)
     await page.locator('#projects button').click()
     await page.locator('.entry.project').filter({ hasText: 'other' }).click()
+    await page.locator('[data-canvas]').waitFor()
+    await page.locator('#collapse button').click()
+    await page.locator('[data-page=cases]').click()
     await page.locator('.board').waitFor()
     assert.equal(page.url(), second.url)
     await sizes.click()
@@ -148,6 +151,8 @@ test('context size keeps a pending count when a save in the previous project fin
   assert.equal(response.status(), 200)
   await page.locator('#projects button').click()
   await page.locator('.entry.project').filter({ hasText: 'other' }).click()
+  await page.locator('[data-canvas]').waitFor()
+  await page.locator('#collapse button').click()
   await page.locator('[data-page=sizes]').click()
   const count = await pending.promise
   const saved = page.waitForResponse('**/cases')

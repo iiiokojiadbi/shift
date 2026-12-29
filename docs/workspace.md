@@ -14,7 +14,11 @@ Agents maintain project knowledge while they work, even with the workspace close
 
 Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the global catalog. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
 
-Select Projects at the top of the sidebar to open another registered project in the same window. The catalog uses the full window and keeps open project tabs in the header. Returning to a project restores the sidebar.
+The first visit to a project opens **Home**. Scroll anywhere on the canvas to move the three columns together. The document list shows paths and file descriptions. The annotation list shows numbers and captions. Between them, **Shifts** lists saved descriptions with local times, newest first. Select a shift for [the full details and delivery status](workspace-context.md#read-saved-shifts). The arrow beside **Documents** opens the full project map.
+
+Search across the lists by file path, annotation number, shift ID or description. Select a result and use **Back** to return to your search. On a large screen, drag the background to move the canvas. The hand tool also lets you drag over a list. Switch back to the pointer to select a row. Use the percentage to restore the original scale or the target to return to the top. On a phone, use the section names below search to jump between lists.
+
+Open the menu to reach the board and other sections. Choose **Home** in the sidebar to return to the canvas. Select the project name on Home or **Projects** at the top of the sidebar to open another registered project in the same window. The catalog uses the full window and keeps open project tabs in the header.
 
 You can open or close the sidebar without scrolling back to the top. On small screens, use the menu button in the pinned header. On desktop, use the arrow on the edge of the sidebar. The icons stay visible when the sidebar is collapsed. Hover over an icon or focus it with Tab to see its group over the current view. A document folder shows just that folder and its files. Select an item directly from the preview or press Escape to dismiss it. Previewing a folded section leaves it folded.
 
