@@ -10,6 +10,8 @@ Use this interface to connect a local host to the same [tool implementations](ar
 
 ## Start the process
 
+For an embedded installation, run `bun run build:runtime` in the Shift checkout and ship `dist/runtime/` as a directory. It includes the CLI, archive, core and stdio host. The manifest lists every payload file and a digest of the ordered name and content hashes. Check the manifest and the protocol handshake before use. The host adapters and web application ship separately.
+
 Run `sft-host` from the installed package on Linux, or run `bun --no-env-file --no-install /absolute/path/to/host.ts` using the package entry. Write one UTF-8 JSON object per line. Read one reply per ID. The interface opens no network listener. Close standard input when the session ends.
 
 ```json
@@ -44,6 +46,7 @@ The last three flags default to false. The [client profile](workflow.md#client-p
 - `catalog` returns the identity, role, available tools and startup state. Install each tool with its own name, description and JSON schema. An untouched project offers only main's `shift_start`. Follow the owner's request before starting.
 - `context` prepares the current session block. Pass `fresh: true` at startup and after a confirmed context change. Keep the delivered block fixed during the same history. Append each `notice` and place any `recovery` before acting on new input. Prompt preparation advances the in-process change observer. Keep the prepared output through a retry. Delivery of a waiting letter requires an explicit receipt.
 - `tool` runs a currently available tool. Deliver `result.text`. Refresh the catalog after startup. The optional `reading` on context and tool requests carries the current token count, window and automatic threshold. Use [the host checklist](adding-a-host.md#find-the-automatic-compaction-threshold) for the units, background preparation and unknown limits.
+- The main conversation can use [shift_tasks](cases.md#work-on-a-case) through `tool`. For example, send `"name":"shift_tasks","args":{"args":["case","list"]}` with its scope. Task writes emit a `tasks` change with an opaque event ID. A disconnected write can have committed. Check the current card or idea before trying again.
 - `reference` reads a shared `annotation` such as `C#1`. The reply includes its source identifier, revision, digest and text. Pass that digest as `expected` when acting on a prior decision. A mismatch stops the read. The reference grants no additional access.
 - `usage` returns aggregate item counts for this scope since its observer started. The process retains up to 32 recent observers. This adapter keeps no separate transcript or activity log of reads. The archive still commits edits and delivery receipts.
 

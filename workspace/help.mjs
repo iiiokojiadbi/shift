@@ -1,4 +1,4 @@
-import { statuses } from '../storage/cases.mjs'
+import { statuses } from './cases/cases.mjs'
 export const commands = {
   'backup enable': [
     '[--history] [--letters]',
@@ -246,17 +246,19 @@ const hints = {
   from: 'FILE   Read from a file or from stdin with --from -.',
 }
 
-export function help(key = '') {
+export function help(key = '', inline = false) {
   if (!key || key === 'docs' || key === 'backup' || key === 'case' || key === 'idea') {
     const lines = []
     for (const [title, names] of sections) {
       if (key && !names[0].startsWith(`${key} `)) continue
       lines.push(title)
-      const rows = names.map(name => {
-        const [args, hint] = commands[name]
-        const usage = key ? `sft ${name} ${args}`.trim() : `sft ${name}`
-        return { usage, hint }
-      })
+      const rows = names
+        .filter(name => !inline || name !== 'idea save')
+        .map(name => {
+          const [args, hint] = commands[name]
+          const usage = key ? `sft ${name} ${args}`.trim() : `sft ${name}`
+          return { usage, hint }
+        })
       const width = key ? Math.max(...rows.map(row => row.usage.length)) : 23
       for (const { usage, hint } of rows) lines.push(`  ${usage.padEnd(width)}  ${hint}`)
       lines.push('')
@@ -293,13 +295,15 @@ export function help(key = '') {
     hint,
     `Usage: sft ${key} ${args}`.trimEnd(),
     '',
-    ...[...optionsFor(key), 'project', 'json'].map(name => {
-      const [arg, detail] = flag(name).split(/ {2,}/)
-      return `  ${`--${name} ${arg}`.padEnd(29)} ${detail}`
-    }),
+    ...[...optionsFor(key), 'project', 'json']
+      .filter(name => !inline || !['from', 'summary-from', 'project'].includes(name))
+      .map(name => {
+        const [arg, detail] = flag(name).split(/ {2,}/)
+        return `  ${`--${name} ${arg}`.padEnd(29)} ${detail}`
+      }),
     '',
     `Example: sft ${example}`,
-    ...(examples[key] ?? []),
+    ...(examples[key] ?? []).filter(line => !inline || !line.includes('--from')),
   ].join('\n')
 }
 const examples = {

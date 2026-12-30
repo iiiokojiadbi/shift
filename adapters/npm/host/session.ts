@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
@@ -39,7 +39,7 @@ import {
 import { archiveCall } from '../../../core/src/project/archive'
 import { article, formatArticle } from '../../../core/src/records/annotations'
 import { agentRevision } from '../../../core/src/records/revisions'
-import { archive, nodeStore, startupPort } from '../store'
+import { archive, nodeStore, startupPort } from '../../../storage/node'
 import { finish } from './transition'
 
 type Fields = Record<string, unknown>
@@ -72,7 +72,7 @@ function session(key: string) {
 
 // One Bun process can use the packaged archive directly. The store still opens and closes each transaction.
 const runtime = join(dirname(archive), 'archive.mjs')
-type Change = { kind: 'record' | 'annotation'; id: string }
+type Change = { kind: 'record' | 'annotation' | 'tasks'; id: string }
 function storage(state: State, diagnostics: boolean, changes: Change[], chat?: string, intent?: string): Store {
   return {
     ...nodeStore,
@@ -91,6 +91,7 @@ function storage(state: State, diagnostics: boolean, changes: Change[], chat?: s
       }
       const { archiveCall } = await import(runtime)
       const result = await archiveCall(join(root, '.shift/history.db'), fields)
+      if (fields.action === 'tasks' && result.changed) changes.push({ kind: 'tasks', id: randomUUID() })
       if (fields.action === 'annotation-save')
         changes.push({
           kind: 'annotation',

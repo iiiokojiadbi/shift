@@ -99,6 +99,7 @@ import {
   TOOLS,
   workerEditing,
 } from '../../core/src/index'
+import { startupPort, toolPath } from '../../storage/node'
 import {
   branchProject,
   branchWait,
@@ -116,7 +117,6 @@ import {
 } from './pi/branch'
 import { piWorker } from './pi/worker'
 import { branchReminder } from './reminders'
-import { startupPort, toolPath } from './store'
 
 const skillEntry = 'shift:skills'
 type SkillDelivery = {

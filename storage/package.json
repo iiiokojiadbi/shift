@@ -1,0 +1,9 @@
+{
+  "name": "@shift-internal/storage",
+  "private": true,
+  "type": "module",
+  "exports": "./archive.mjs",
+  "scripts": {
+    "test": "bun run --cwd .. test:archive"
+  }
+}

@@ -1,5 +1,5 @@
 import { parseIdeaChanges } from '../project.mjs'
-import { ideas } from '../storage/ideas.mjs'
+import { ideas } from './ideas.mjs'
 
 function number(value, label) {
   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw Error(`Expected a positive ${label}.`)

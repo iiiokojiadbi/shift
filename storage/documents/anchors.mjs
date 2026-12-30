@@ -163,7 +163,7 @@ export function anchorIndex(text, mode = true) {
       parsed = null
       if (normalized.length <= 256 * 1024) {
         try {
-          parsed = require('../../workspace/markdown-source.ts').markdownSource.parse(normalized)
+          parsed = require('./markdown.ts').markdownSource.parse(normalized)
         } catch {
           // No structural evidence. References fall back to whole-file validity.
         }

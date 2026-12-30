@@ -92,7 +92,9 @@ Compare Full and Full + Exp, the wait-only OMP tool schema, worker access on res
 
 ### Board and case status
 
-**Start with** [Case snapshots](../core/src/context/tasks.ts), [archive reader](../storage/archive.mjs) and [preparation](../core/src/shift/preparation.ts).
+**Start with** [case summaries](../core/src/context/tasks.ts), [task snapshots](../storage/tasks.mjs) and [preparation](../core/src/shift/preparation.ts).
+
+For `shift_tasks` check the [role guard](../core/src/tools/registry.ts), [archive dispatch](../storage/archive.mjs), [argument parser](../workspace/arguments.mjs) and [shared commands](../workspace/cases/commands.mjs). Exercise [case](../workspace/cases/cases.mjs) and [idea](../workspace/cases/ideas.mjs) revisions through the terminal, host and web. Test a reserved SQLite write lock, a worker and a Global session outside its archive folder in the [task](../workspace/test/tasks.test.mjs) and [stdio](../adapters/npm/test/host.test.ts) suites.
 
 Keep the optional list outside [board revisions](../core/src/tools/shift-read.ts), [returned records](../core/src/shift/flows.ts) and saved letters. Measure it separately in the continuation. Check full, numbered and helper reads, unavailable stores and restoration after a status change.
 
@@ -315,6 +317,8 @@ Interpolate the same constant that validation uses into the instructions. Keep d
 ### New hosts
 
 For external clients follow the [stdio contract](stdio.md) from [input framing](../adapters/npm/host.ts) through [role and project selection](../adapters/npm/host/session.ts) to [history confirmation](../adapters/npm/host/transition.ts). Check [process recovery](../adapters/npm/test/host.test.ts) with the package check below.
+
+Follow [product assembly](../scripts/pack-npm.ts) through [shared readers](../scripts/build-readers.ts), [the Node store](../storage/node.ts), [web discovery](../workspace/cli/web.mjs) and the [server](../workspace/server/lifecycle.mjs). Verify a plugin without a browser, a standalone runtime without other adapters, and the web package beside the CLI. Check [verification selection](../scripts/check-plan.ts) when a file gains a new consumer.
 
 Keep command entries and modules loaded by URL in [Knip](../knip.json). Update the [package inventory](../scripts/workspace-files.ts) and [npm files](../adapters/npm/package.json) when adding entry points. [Assembly](../scripts/pack-npm.ts) and the [installed package check](../scripts/check-packed-npm.ts) validate [relative imports](../scripts/package-imports.ts) inside the package.
 

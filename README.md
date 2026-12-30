@@ -137,8 +137,10 @@ The main chat owns shifts. Workers receive the documentation map, applicable dec
 
 Curious what the agents have learned? The local workspace shows annotations beside the passages they refer to, procedures the agents have tested and explanations of how the code works. You can leave it closed while the agents work.
 
+The Shift plugin includes the terminal commands. Add the optional Shift Web package for the browser. The main agent can also work with cards through `shift_tasks` without either a browser or a global CLI.
+
 ```sh
-npm install -g @iiiokojiadbi/shift
+npm install -g @iiiokojiadbi/shift @iiiokojiadbi/shift-web
 sft web
 ```
 

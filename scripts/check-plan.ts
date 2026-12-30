@@ -88,12 +88,16 @@ export function plan(changes: Change[]) {
       add('check', 'typecheck', 'suite:claude-code', 'validate:plugin')
     } else if (
       path.startsWith('adapters/npm/') &&
-      path !== 'adapters/npm/store.ts' &&
       path !== 'adapters/npm/test/scratch.ts' &&
       path !== 'adapters/npm/test/native-history.ts'
     ) {
       add('check', 'typecheck', 'suite:npm')
-    } else if (path.startsWith('workspace/web/') || path.startsWith('workspace/test/browser/')) {
+    } else if (
+      path.startsWith('workspace/web/') ||
+      path.startsWith('workspace/server/') ||
+      path === 'scripts/build-web.mjs' ||
+      path.startsWith('workspace/test/browser/')
+    ) {
       add('check', 'typecheck', 'suite:workspace')
     } else {
       return { jobs: full, reason: 'shared or unclassified input ' + path }
@@ -103,6 +107,18 @@ export function plan(changes: Change[]) {
   if (changes.some(change => change.removed)) add('test:links')
   if (jobs.has('suite:workspace')) jobs.delete('decisions')
   return { jobs: [...jobs], reason: changes.length ? 'changed paths ' + changes.map(c => c.path).join(', ') : 'no changes' }
+}
+
+// Build only for consumers that will actually run. The plugin and web
+// builds both prepare the shared readers, and only the web build needs Vite.
+export function buildsFor(jobs: ReadonlySet<Job>) {
+  const targets = []
+  if (jobs.has('suite:npm')) targets.push('build:runtime')
+  if (jobs.has('suite:workspace') || jobs.has('decisions')) targets.push('build:web')
+  const pluginJobs: Job[] = ['suite:npm', 'suite:codex', 'suite:claude-code', 'validate:plugin']
+  if (pluginJobs.some(job => jobs.has(job))) targets.push('build')
+  if (!targets.length && [...jobs].some(job => job !== 'check' && job !== 'typecheck')) targets.push('build:guide')
+  return targets
 }
 
 export function command(job: Job) {

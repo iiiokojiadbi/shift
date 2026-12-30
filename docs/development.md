@@ -55,13 +55,18 @@ Verify findings against the screen. A draggable card can be taller than a toolba
 
 | Command | What it does |
 |---|---|
-| `bun run build` | builds the workspace, bundled runtime and one local plugin in `dist/plugin/` with both catalogs under `dist/` |
+| `bun run build` or `bun run build:plugin` | builds the self-contained plugin and CLI in `dist/plugin/` and both catalogs under `dist/`, without building browser assets |
+| `bun run build:runtime` or `bun run build:cli` | prepares the private `dist/runtime/` directory for an external host with CLI and stdio entry points |
+| `bun run build:web` | builds the independent server and browser in `dist/web/` |
+| `bun run pack:web /absolute/new/folder` | assembles the optional Shift Web npm archive |
+| `bun run test:cases`, `test:host`, `test:cli` | check task behavior, stdio and terminal commands respectively |
+| `bun run verify:affected` | selects builds and tests from local changes |
 | `bun run build:guide` | embeds the upgrade chapter in the core for direct source imports |
 | `bun run setup:types` | opens a local plugin session to generate type declarations for the adapter |
 | `bun run shift:sizes [project]` | runs the detailed [context size report](workspace-context.md#context-size) for main. Prints counts and paths without file contents |
 | `bun run lint` | runs `bun lint` with type-aware rules and `import/named`. Warnings fail the check |
 | `bun run knip` | checks for unused files, dependencies, exports, types and duplicate exports with the [runtime entry points](../knip.json) |
-| `bun run check` | runs Knip, checks lint, formatting and import order, builds the local plugin and checks its relative imports |
+| `bun run check` | runs Knip, checks lint, formatting and import order |
 | `bun run build:workspace` | builds the browser assets and Bun bundles for the checkout CLI |
 | `bun run fix` | applies lint, import and formatting fixes |
 | `bun run types:quick` | checks each TypeScript project incrementally with Bun, including workspace tests |
@@ -79,7 +84,9 @@ Verify findings against the screen. A draggable card can be taller than a toolba
 
 Edit `workspace/index.html` and the browser sources under `workspace/web/`. Start with the standard `@ui-sdk/core/web.css` theme, use CSS Modules for component layout and share values through `tokens.css`. Keep UI SDK imports inside `web/components/`. To add a language, add the ID to `workspace/options.ts`, copy the English catalog into `web/locales/`, translate its values and register the catalog and language name in `web/i18n.ts`. The workspace tests check matching keys and interpolation fields.
 
-For changes to the client or CLI, `bun run build:workspace` produces `workspace/app.js`, `workspace/style.css`, `workspace/project.mjs` and `workspace/cli/case-list.mjs`. Run `./workspace/cli.mjs` to try them. A full build also prepares the local catalogs and their shared plugin. Packaging builds from source in a fresh staging directory. Files left in `dist/` never enter npm. The [package check](../scripts/package-imports.ts) resolves relative imports in every shipped module during assembly and again after installing the tarball. It checks literal paths, including re-exports and dynamic imports. Keep computed URLs and host entry points in the explicit inventory and exercise them in the installed package.
+Private Bun workspaces keep core, storage, the stdio host, cases, CLI and browser code in their existing source directories. Publish only product archives. To try the web package with the bundled CLI, set `SHIFT_WEB_ROOT` to the absolute path of `dist/web` and run `bun dist/runtime/workspace/cli.mjs web --no-open` from a checkout with both products built. Use `--project PATH` to select a different project.
+
+For changes to the client or CLI, `bun run build:workspace` produces `workspace/app.js`, `workspace/style.css`, `workspace/project.mjs` and `workspace/cases/case-list.mjs`. Run `./workspace/cli.mjs` to try them. The plugin build also prepares the local catalogs. Packaging builds from source in a fresh staging directory. Files left in `dist/` never enter npm. The [package check](../scripts/package-imports.ts) resolves relative imports in every shipped module during assembly and again after installing the tarball. It checks literal paths, including re-exports and dynamic imports. Keep computed URLs and host entry points in the explicit inventory and exercise them in the installed package.
 
 The [upgrade chapter](upgrade.md#upgrading-an-existing-project) supplies `shift_guide(section="migration")`. Edit the chapter and run `bun run build:guide` before using the changed guide directly from source. Installation, full builds and packaging generate it automatically.
 
@@ -101,7 +108,7 @@ When all suites are needed, the workspace and app server suites run alongside a 
 
 ## Tests
 
-For the [stdio interface](stdio.md) run `bun test adapters/npm/test/host.test.ts`. The process test uses temporary projects and a private home. The installed package check exercises the published entry point.
+For the [stdio interface](stdio.md) run `bun run test:host`. It rebuilds `dist/runtime` first. The process tests run the assembled host with temporary projects and a private home. The installed package check exercises the published entry point.
 
 Bun runs each test file with a fresh global object and module registry. The multi-file suites use `--isolate` or `--parallel`, which implies it. Tests in the same file still share state. Use `onTestFinished` for per-test cleanup and `afterAll` for shared resources. To check order dependence, run `bun test --isolate --randomize --seed=192 core/test`.
 

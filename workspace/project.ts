@@ -1,7 +1,6 @@
 // Bundle the same read paths used by the harnesses for the standalone Bun CLI.
 import { existsSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { nodeStore, runArchive, startupPort } from '../adapters/npm/store'
 import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
 import { sessionSnapshot } from '../core/src/context/session'
 import { contextSizes } from '../core/src/context/sizes'
@@ -27,6 +26,7 @@ import { fileBlock } from '../core/src/texts/prompts'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules } from '../core/src/texts/user'
 import type { SupportLevel } from '../core/src/types'
+import { nodeStore, runArchive, startupPort } from '../storage/node'
 import { mapLabels, mapLinks, sessionTargets } from './navigation'
 import { workspaceSettings } from './settings'
 

@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { backup, runtime } from './backup.mjs'
 
 const { openStore } = await import(new URL('sqlite.mjs', runtime))
+export const { taskSnapshot } = await import(new URL('tasks.mjs', runtime))
 const queues = new Map()
 export async function transact(directory, operation) {
   const physical = join(realpathSync(dirname(directory)), basename(directory))

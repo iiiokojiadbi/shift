@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { cases } from '../cases/cases.mjs'
+import { ideas } from '../cases/ideas.mjs'
 import {
   codeMap,
   discardShift,
@@ -14,9 +16,7 @@ import {
   workspaceSettings,
 } from '../project.mjs'
 import { backup } from '../storage/backup.mjs'
-import { cases } from '../storage/cases.mjs'
 import { projectIdentity, projects, registeredProject } from '../storage/catalog.mjs'
-import { ideas } from '../storage/ideas.mjs'
 
 export function routes({ catalog, port, origin, archive }) {
   const hosts = new Set([new URL(origin).host, new URL(`http://localhost:${port}`).host])
@@ -61,7 +61,8 @@ export function routes({ catalog, port, origin, archive }) {
         })
         return res.end(readFileSync(new URL(`../${asset[0]}`, import.meta.url)))
       }
-      if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { service: 'shift', catalog, storage: 'sqlite-v1' })
+      if (req.method === 'GET' && url.pathname === '/api/health')
+        return send(200, { service: 'shift', catalog, storage: 'sqlite-v1', webApi: 1 })
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
       const match =

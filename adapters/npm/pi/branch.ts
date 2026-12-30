@@ -16,7 +16,7 @@ import {
   type SkillFile,
   type Suggestions,
 } from '../../../core/src/index'
-import { projectAt } from '../store'
+import { projectAt } from '../../../storage/node'
 
 // The custom entry that keeps a wait note across a reload: the extension's own state lives only as long as its runtime.
 export const DELIVERY_ENTRY = `${MOD}:delivery`

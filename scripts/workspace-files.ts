@@ -24,26 +24,29 @@ export const archiveFiles = [
   'skills.mjs',
   'sqlite.mjs',
   'store.mjs',
+  'tasks.mjs',
   'usage.mjs',
 ]
-export const workspaceFiles = [
-  'cli.mjs',
-  'cli/cases.mjs',
-  'cli/commands.mjs',
-  'cli/help.mjs',
-  'cli/ideas.mjs',
-  'cli/input.mjs',
-  'cli/items.mjs',
-  'cli/case-list.mjs',
+// Both the CLI and the local server use the same readers and revision checks.
+export const projectFiles = [
+  'project.mjs',
+  'arguments.mjs',
+  'help.mjs',
+  'cases/cases.mjs',
+  'cases/ideas.mjs',
+  'cases/cards.mjs',
+  'cases/groups.mjs',
+  'cases/items.mjs',
+  'cases/commands.mjs',
+  'cases/case-list.mjs',
   'visibility.mjs',
-  'cli/output.mjs',
   'criteria.mjs',
-  'storage/cases.mjs',
   'storage/backup.mjs',
-  'cli/backup.mjs',
-  'storage/ideas.mjs',
   'storage/catalog.mjs',
   'storage/transactions.mjs',
+]
+export const cliFiles = ['cli.mjs', 'cli/commands.mjs', 'cli/input.mjs', 'cli/output.mjs', 'cli/backup.mjs', 'cli/web.mjs']
+export const webFiles = [
   'server/archive.mjs',
   'server/archive-worker.mjs',
   'server/lifecycle.mjs',
@@ -51,5 +54,4 @@ export const workspaceFiles = [
   'index.html',
   'app.js',
   'style.css',
-  'project.mjs',
 ]

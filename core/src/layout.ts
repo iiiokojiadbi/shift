@@ -42,6 +42,8 @@ export const MENTIONS_TOOL = 'docs_mentioning'
 
 export const RESUME_COMMAND = 'unshift'
 
+export const TASKS_TOOL = 'shift_tasks'
+
 export const TASKS_COMMAND = 'shift-tasks'
 
 export const SHIFT_COMMAND = 'shift'

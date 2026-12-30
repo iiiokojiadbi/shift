@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { annotationIndex, annotationReport, prepareAnnotation } from './annotations.mjs'
 import { commitWrite, report, retryIfNeeded } from './backup/operations.mjs'
 import { contextCall } from './context.mjs'
@@ -16,6 +16,7 @@ import { globalNote, ownerSkills, rememberSkills, skillReport, skillView } from 
 import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
+import { boardCases, readCases, taskCounts } from './tasks.mjs'
 
 function request(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('expected an archive request object')
@@ -124,113 +125,6 @@ async function withAnnotations(history, paths, use, scan = false) {
   }
 }
 
-// These optional stores never participate in a history transaction. Startup requests only counts. Reading cards is always explicit.
-async function taskCounts(dir) {
-  privateDirectory(dir, false)
-  const counts = { todo: 0, hold: 0, inProgress: 0, ideas: 0 }
-  for (const name of ['cases', 'ideas']) {
-    const path = join(dir, name)
-    const info = lstatSync(path, { throwIfNoEntry: false })
-    if (!info) continue
-    if (!info.isDirectory() || !lstatSync(join(path, 'data.mdb')).isFile()) throw Error('Invalid task store')
-    const db = openStore(path, true)
-    try {
-      readStore(db, transaction => {
-        if (name === 'ideas') {
-          counts.ideas = db.getKeysCount({ start: 'idea/', end: 'idea0', transaction })
-          return
-        }
-        for (const { value: row } of db.getRange({ start: 'case/', end: 'case0', transaction })) {
-          if (row.archived) continue
-          if (row.status === 'To Do') counts.todo++
-          if (row.status === 'Hold') counts.hold++
-          if (row.status === 'In Progress') counts.inProgress++
-        }
-      })
-    } finally {
-      db.close()
-    }
-  }
-  return counts
-}
-
-// Use the case store directly so a read never initializes a board or loads
-// the workspace server. Keep the card and its children in one snapshot.
-function readCases(dir, key) {
-  const listing = key === 'list' || key === 'archived'
-  if (!listing && (typeof key !== 'string' || !/^[A-Z][A-Z0-9]{0,11}-[1-9]\d*$/.test(key))) throw Error('Invalid case ID.')
-  return withCases(dir, listing ? [] : null, (rows, get) => {
-    if (listing) {
-      const result = []
-      for (const { value: row } of rows()) {
-        if (!!row.archived !== (key === 'archived')) continue
-        const { id, kind = 'case', status, title, parent = '' } = row
-        result.push({ id, kind, status, title, parent })
-      }
-      return result
-    }
-    const row = get(key)
-    if (!row) return null
-    const {
-      id,
-      kind = 'case',
-      parent = '',
-      status,
-      title,
-      archived,
-      description,
-      source,
-      sources,
-      criteria,
-      decision,
-      summary,
-      comments,
-    } = row
-    const children =
-      kind === 'epic'
-        ? Array.from(rows())
-            .filter(({ value }) => value.parent === id)
-            .map(({ value }) => value.id)
-        : undefined
-    return { id, kind, parent, status, title, archived, description, source, sources, criteria, decision, summary, comments, children }
-  })
-}
-
-function withCases(dir, missing, read) {
-  privateDirectory(dir, false)
-  const path = join(dir, 'cases')
-  const info = lstatSync(path, { throwIfNoEntry: false })
-  if (!info) return missing
-  if (!info.isDirectory()) throw Error('Invalid case store.')
-  const db = openStore(path, true, { create: false })
-  try {
-    return readStore(db, transaction =>
-      read(
-        () => db.getRange({ start: 'case/', end: 'case0', transaction }),
-        id => db.get('case/' + id, { transaction }),
-      ),
-    )
-  } finally {
-    db.close()
-  }
-}
-
-// Preparation only checks the references in the authored focus. A board
-// preview needs a small sample of titles, never the cards or their comments.
-function boardCases(dir, references) {
-  return withCases(dir, null, (rows, get) => {
-    if (references) return references.filter(id => get(id)?.status === 'Done')
-    const active = []
-    let total = 0
-    for (const { value: row } of rows()) {
-      if (row.archived || row.status !== 'In Progress') continue
-      total++
-      if (active.length < 5) active.push({ id: row.id, title: row.title })
-    }
-    return { active, total }
-  })
-}
-
 // Prepare against a read snapshot. Publish only after rechecking the same
 // directory on both sides of acquiring the writer, including retries.
 function publishClaims(path, raw, preview, prepare) {
@@ -282,6 +176,10 @@ export async function archiveCall(path, raw) {
   }
   requireReady(dirname(path))
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
+  if (raw?.action === 'tasks') {
+    const { hostTasks } = await import('../workspace/cases/commands.mjs')
+    return hostTasks(dirname(dirname(path)), raw.args)
+  }
   if (raw?.action === 'case-read') return readCases(dirname(path), raw.key)
   if (raw?.action === 'board-cases') return boardCases(dirname(path), raw.references)
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))

@@ -1,7 +1,7 @@
+import { fields } from '../help.mjs'
 import { workspaceSettings } from '../project.mjs'
-import { cases, statuses } from '../storage/cases.mjs'
 import { visibleCards } from '../visibility.mjs'
-import { fields } from './help.mjs'
+import { cases, statuses } from './cases.mjs'
 
 export async function caseCommand(root, key, rest, values) {
   if (key === 'case list') {

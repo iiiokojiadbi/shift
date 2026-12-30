@@ -103,7 +103,7 @@ Check the result against the request. Can the next reader find the corrected ins
 
 ### If the project uses cases and ideas
 
-An idea is a possibility to explore later. Use sft idea. ${CASE_READING} When delegating work on a tracked case, give the helper its ID. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Save at the current revision. Use sft web --no-open for a workspace URL. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
+An idea is a possibility to explore later. ${CASE_READING} When delegating work on a tracked case, give the helper its ID. Use shift_tasks in this session's project. Check the language with shift_tasks(args=["settings"]). Pass one array item per argument, for example shift_tasks(args=["case","edit","CASE-1","--revision","2","--status","Done"]). Read the current revision before editing. For ideas, use ["idea","list"] or ["idea","create","Title"]. For flags use ["case","edit","--help"]. In a project terminal use sft settings --json, sft case list, sft case show ID --json and sft case edit --help. With Shift Web installed, use sft web --no-open for a workspace URL. Shift works without the CLI or a case.`
 
 export const LETTER_FORMAT = `Copy these four Markdown headings exactly, without trailing punctuation. Put the text on the next line. Write "none" for empty sections.
 

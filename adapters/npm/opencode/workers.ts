@@ -9,7 +9,7 @@ import {
   type WorkerMemory,
   type WorkerWatch,
 } from '../../../core/src/index'
-import { projectAt } from '../store'
+import { projectAt } from '../../../storage/node'
 import type { Admission, Reservation } from './admission'
 import { type sessionStore } from './sessions'
 

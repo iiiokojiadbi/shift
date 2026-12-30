@@ -1,5 +1,6 @@
 import type { WorkerWatch } from '../context/changes'
 import { type KnowledgeOptions, type WorkerMemory, workerMemory } from '../context/session'
+import { TASKS_TOOL } from '../layout'
 import type { Project } from '../project/load'
 import { MAIN_SHIFT_TOOLS } from '../project/role'
 import type { LetGoHarness } from '../shift/loop'
@@ -22,6 +23,10 @@ export function handoverModules(level: SupportLevel, shift: () => ShiftPorts) {
 // Some tool callers fill every optional field, including an empty or repeated
 // single read alongside the batch. Accept only an unambiguous request.
 export function normalizeReadInput(name: string, args: Record<string, unknown>) {
+  if (name === TASKS_TOOL) {
+    const { i: _intent, ...rest } = args
+    return rest
+  }
   if (name === 'shift_record' && args.full === false) {
     const { full: _default, ...rest } = args
     args = rest

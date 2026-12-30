@@ -17,7 +17,7 @@ import {
   type Replacement,
   type WaitNote,
 } from '../../../core/src/index'
-import { projectAt } from '../store'
+import { projectAt } from '../../../storage/node'
 import type { AssistantMessage, CompactEvent, Context, OmpPort, Stop, Summary } from './port'
 import { type loadTodoSettings, openTodos, StopReminders } from './todos'
 

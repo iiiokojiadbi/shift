@@ -23,7 +23,7 @@ export async function startServer(cwd, env) {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt || env.SHIFT_WEB_PORT === undefined) env.SHIFT_WEB_PORT = await freePort()
     const { origin, catalog } = workspaceEndpoint(env.SHIFT_WORKSPACE_HOME, env.SHIFT_WEB_PORT)
-    const server = spawn(process.execPath, [join(import.meta.dirname, '../cli.mjs'), 'serve'], { cwd, env, stdio: 'inherit' })
+    const server = spawn(process.execPath, [join(import.meta.dirname, '../server/lifecycle.mjs')], { cwd, env, stdio: 'inherit' })
     const ended = once(server, 'exit')
     onTestFinished(async () => {
       server.kill()

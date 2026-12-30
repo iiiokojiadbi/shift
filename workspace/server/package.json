@@ -1,0 +1,14 @@
+{
+  "name": "@iiiokojiadbi/shift-web",
+  "version": "0.1.0",
+  "description": "Local web workspace for Shift projects. Open it with sft web.",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "shiftWebApi": 1,
+  "engines": {
+    "bun": ">=1.4.5"
+  },
+  "files": [
+    "LICENSE"
+  ]
+}

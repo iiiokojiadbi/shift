@@ -42,7 +42,7 @@ import {
   workingLetterHint,
   wrap,
 } from '../../../core/src'
-import { projectAt } from '../../npm/store'
+import { projectAt } from '../../../storage/node'
 import { bindRole, checkpoint, checkpointRole, forkRole, saveCheckpoint, sessionState } from '../checkpoint'
 import { freshSample, sample } from '../gauge'
 import { queuedShift, readHandover, readyHandover, replacedSince } from '../handover'

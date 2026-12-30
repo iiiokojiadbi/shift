@@ -12,7 +12,7 @@ Agents maintain project knowledge while they work, even with the workspace close
 
 ## Open a project
 
-Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the workspace at its root address. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
+Install [the CLI and Shift Web](install.md#workspace-cli) together to expose `sft web`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the workspace at its root address. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
 
 The first visit to a project opens the **Home** canvas. Documents, shifts and annotations start in view on a wide screen. Scroll sideways or use the arrows to bring cases, ideas and decisions into view. Each arrow stops when the outermost list on its side is fully visible. Vertical scrolling moves the lists together. Search the canvas by path, number, title or description.
 
@@ -45,7 +45,9 @@ Select the project name in the header to switch projects. Check the path if two 
 
 The workspace root defaults to `http://127.0.0.1:42583/`. It opens the last project used at this address in this browser, or the first registered project if the previous one is missing. If the catalog is empty, run `sft web` in a started project. A project URL with `?project=...` always selects that ID. If the ID is unknown, use the project selector to choose another project. Bookmark either address and reopen it while the server is running. The terminal prints the same URL it opens in the browser. With `--json`, use the `url` field.
 
-The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session.
+The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. With `sft web --json`, `startedPid` identifies the process launched by this call. Reusing a running server omits that field. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session on hosts that support it. You can always run `sft web disable`, even after removing Shift Web.
+
+The CLI looks for Shift Web only on demand. An absolute `SHIFT_WEB_ROOT` selects a specific package. Otherwise a source checkout uses its own server. An installed copy checks a sibling package in the same npm scope and global npm prefixes on PATH. The manifest and the running server must both support web API 1. Stop an incompatible workspace before starting a new one. A missing workspace cannot block a shift.
 
 A visible tab keeps the server running, even while you edit a draft. It checks the connection every four minutes unless other requests keep the server active. Hidden tabs pause both health checks and live updates. The server exits ten minutes after the last request finishes.
 

@@ -14,14 +14,14 @@ import {
   STARTUP_LOOKUP_TIMEOUT,
   type StartupRolePort,
   type Store,
-} from '../../core/src/index'
+} from '../core/src/index'
 
-// Only the source adapter lives two directories below the workspace and storage directories.
+// The same store serves the source tree, the workspace reader and installed
+// plugins. Packaged clients keep their own runtime beside this module.
 const here = import.meta.dirname
-const checkout =
-  basename(here) === 'npm' && basename(dirname(here)) === 'adapters' && existsSync(resolve(here, '../../scripts/pack-npm.ts'))
-const workspace = resolve(here, checkout ? '../../workspace/cli.mjs' : 'workspace/cli.mjs')
-export const archive = resolve(here, checkout ? '../../storage/cli.mjs' : 'archive/cli.mjs')
+const checkout = basename(here) === 'storage' && existsSync(resolve(here, '../scripts/pack-npm.ts'))
+const workspace = resolve(here, checkout ? '../workspace/cli.mjs' : 'workspace/cli.mjs')
+export const archive = resolve(here, checkout ? 'cli.mjs' : 'archive/cli.mjs')
 
 export async function runArchive(executable: string, bin: string, cwd: string, root: string, request: string) {
   const child = promisify(execFile)(executable, ['--no-env-file', '--no-install', bin, resolve(root, '.shift/history.db')], {

@@ -9,7 +9,7 @@
     "build:workspace": "bun scripts/build-workspace.ts",
     "lint": "bun lint --no-script --type-aware --import-plugin --deny-warnings",
     "knip": "knip-bun --no-progress --include files,dependencies,exports,types,duplicates",
-    "check": "bun run knip && bun run lint && bun fmt --check '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}' && bun run build",
+    "check": "bun run knip && bun run lint && bun fmt --check '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}'",
     "fix": "bun run lint --fix && bun fmt '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}'",
     "verify": "bun scripts/verify.ts",
     "test": "bun scripts/verify.ts --tests",
@@ -17,7 +17,7 @@
     "test:core": "bun run build:guide && bun run suite:core",
     "test:links": "bun test --isolate scripts/document-links.test.mjs",
     "suite:core": "bun test --isolate core/test",
-    "test:npm": "bun run build && bun run suite:npm",
+    "test:npm": "bun run build && bun run build:runtime && bun run suite:npm",
     "test:claude-code": "bun run build && bun run suite:claude-code",
     "validate": "bun run build && bun run validate:plugin",
     "pack:npm": "bun scripts/pack-npm.ts",
@@ -42,7 +42,18 @@
     "suite:claude-code": "claude plugin test dist/plugin",
     "suite:codex": "bun test --parallel=2 adapters/codex/test",
     "suite:workspace": "bun test --parallel=2 --timings=.workspace-timings.json --update-timings --timeout 60000 workspace/test/*.test.mjs workspace/test/browser/*.test.mjs && bun test workspace/test/web.test.ts",
-    "validate:plugin": "claude plugin validate dist/plugin"
+    "validate:plugin": "claude plugin validate dist/plugin",
+    "build:plugin": "bun scripts/build.ts plugin",
+    "build:runtime": "bun scripts/build.ts runtime",
+    "build:cli": "bun scripts/build.ts runtime",
+    "build:web": "bun scripts/build.ts web",
+    "pack:web": "bun scripts/pack-npm.ts --web",
+    "test:cases": "bun run build:readers && bun test workspace/test/tasks.test.mjs",
+    "build:readers": "bun scripts/build-readers.ts",
+    "test:cli": "bun run build:readers && bun test workspace/test/workspace.test.mjs",
+    "test:host": "bun run build:runtime && bun test adapters/npm/test/host.test.ts",
+    "verify:affected": "bun scripts/verify.ts",
+    "test:web": "bun run build:workspace && bun test workspace/test/web.test.ts"
   },
   "devDependencies": {
     "@babel/parser": "7.29.17",
@@ -84,5 +95,13 @@
   },
   "engines": {
     "bun": ">=1.5.0"
-  }
+  },
+  "workspaces": [
+    "core",
+    "storage",
+    "workspace/cases",
+    "workspace/cli",
+    "workspace/web",
+    "adapters/npm/host"
+  ]
 }

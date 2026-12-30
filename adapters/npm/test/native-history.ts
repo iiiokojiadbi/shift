@@ -34,7 +34,7 @@ export async function historyRuntime() {
   const moduleURL = pathToFileURL(join(plugin, 'archive/archive.mjs')).href
   async function run(root: string, input: string): Promise<string> {
     if (tarball) {
-      const { runArchive }: typeof import('../store') = await import(pathToFileURL(join(plugin, 'store.ts')).href)
+      const { runArchive }: typeof import('../../../storage/node') = await import(pathToFileURL(join(plugin, 'store.ts')).href)
       return runArchive('bun', join(plugin, 'archive/cli.mjs'), plugin, root, input)
     }
     // Load the staged module on first use. Each call still crosses the JSON port and opens the project's SQLite store.
@@ -64,7 +64,6 @@ export async function historyRuntime() {
       filter: path => !['plugin', 'test', 'node_modules'].includes(basename(path)),
     })
     await mkdir(npm, { recursive: true })
-    await cp(join(repo, 'adapters/npm/store.ts'), join(npm, 'store.ts'))
     await symlink(join(repo, 'storage'), join(dir, 'source/storage'), 'dir')
     await symlink(join(repo, 'scripts'), join(dir, 'source/scripts'), 'dir')
     await cp(join(repo, 'adapters/npm/package.json'), join(npm, 'package.json'))

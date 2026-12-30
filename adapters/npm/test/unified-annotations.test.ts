@@ -26,7 +26,7 @@ import { nativeContext, nativeShift } from '../../../core/src/shift/native'
 import { prepareShift } from '../../../core/src/shift/preparation'
 import { readDocuments } from '../../../core/src/tools/shift-read'
 import { LETTER } from '../../../core/test/data'
-import { nodeStore } from '../store'
+import { nodeStore } from '../../../storage/node'
 import { cleanup, isolateWorkspace, scratch } from './scratch'
 
 const runtime = '../../../storage/archive.mjs'

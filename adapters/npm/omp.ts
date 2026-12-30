@@ -71,11 +71,11 @@ import {
   type WorkerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
+import { projectAt, startupPort, toolPath } from '../../storage/node'
 import type { Context, OmpPort } from './omp/port'
 import { loadTodoSettings, openTodos } from './omp/todos'
 import { OmpTurn } from './omp/turn'
 import { branchReminder } from './reminders'
-import { projectAt, startupPort, toolPath } from './store'
 
 type Block = { version: number; level: SupportLevel; root: string; doctrine: string; files: string | null }
 const skillEntry = 'shift:skill-receipt'

@@ -3,10 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { describeFixture, writeFixture } from '../../../core/test/project-fixture'
+import { nodeStore, toolPath } from '../../../storage/node'
 import shift from '../omp'
 import type { CompactOptions, Entry, OmpPort } from '../omp/port'
 import type { loadTodoSettings } from '../omp/todos'
-import { nodeStore, toolPath } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, isolateClients, scratch } from './scratch'
 
@@ -1248,6 +1248,16 @@ test('named OMP terminals can edit shared records without a launcher and retain 
     else process.env[key] = previous
     delete process.env.SHIFT_PROFILE
   }
+})
+
+test('OMP task commands strip only the host intent and bind to the current project', async () => {
+  const h = host(await project('Example'))
+  await h.emit('session_start')
+  await h.execute('shift_tasks', { i: 'create a case', args: ['case', 'create', 'In this project'] })
+  expect(JSON.stringify(await h.execute('shift_tasks', { i: 'read cases', args: ['case', 'list'] }))).toContain('In this project')
+  await expect(h.execute('shift_tasks', { i: 'change root', args: ['case', 'list'], project: '../other' })).rejects.toThrow(
+    'Pass only args',
+  )
 })
 
 test('OMP removes intent from record targets but preserves conflicting fields', async () => {

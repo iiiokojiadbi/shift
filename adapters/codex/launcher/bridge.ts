@@ -1,5 +1,5 @@
 import { launchProfile, sessionRoleFor, type ShiftRole, startupRole, workerEditing } from '../../../core/src'
-import { projectAt, startupPort } from '../../npm/store'
+import { projectAt, startupPort } from '../../../storage/node'
 import { bindRole, checkpointRole, currentCheckpoint, forkRole, sessionState } from '../checkpoint'
 import { stateFile } from '../profile'
 import { fields, type Packet, Requests } from '../protocol'

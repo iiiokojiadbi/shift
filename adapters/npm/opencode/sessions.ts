@@ -28,7 +28,7 @@ import {
   TOOLS,
   type WaitNote,
 } from '../../../core/src/index'
-import { projectAt } from '../store'
+import { projectAt } from '../../../storage/node'
 import type { Reservation } from './admission'
 
 export type WaitOffer = {

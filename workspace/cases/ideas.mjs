@@ -1,27 +1,23 @@
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { privateDirectory, transact } from './transactions.mjs'
+import { privateDirectory, taskSnapshot, transact } from '../storage/transactions.mjs'
 
 // Capture an idea and its points as one revision, independent of the board sequence and ETag.
 export async function ideas(root, action, input = {}, { changesOnly = false } = {}) {
   const store = join(privateDirectory(root), 'ideas')
-  if (!existsSync(store)) {
-    if (action === 'list') return []
-    if (action === 'show') throw Error('Idea not found. Run sft idea list.')
-  }
-  return transact(store, db => {
-    const list = () => Array.from(db.getRange({ start: 'idea/', end: 'idea0' }), row => row.value).sort((a, b) => b.id - a.id)
-    if (action === 'list') return list()
-    if (action === 'show') {
-      const row = db.get(`idea/${input.id}`)
+  const list = db => Array.from(db.getRange({ start: 'idea/', end: 'idea0' }), row => row.value).sort((a, b) => b.id - a.id)
+  if (action === 'list' || action === 'show')
+    return taskSnapshot(store, db => {
+      if (action === 'list') return db ? list(db) : []
+      const row = db?.get(`idea/${input.id}`)
       if (!row) throw Error('Idea not found. Run sft idea list.')
       return row
-    }
+    })
+  return transact(store, db => {
     if (action !== 'save') return change(db, action, input)
     // A page can touch several groups. One stale revision must roll back every edit.
     if (!Array.isArray(input)) throw Error('Expected idea changes')
     const changes = input.map(edit => change(db, edit.action, edit.input))
-    return changesOnly ? changes : list()
+    return changesOnly ? changes : list(db)
   })
 }
 

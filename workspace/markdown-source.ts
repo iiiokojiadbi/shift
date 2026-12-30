@@ -1,9 +1,5 @@
-import frontmatter from 'remark-frontmatter'
-import gfm from 'remark-gfm'
-import parse from 'remark-parse'
-import { unified } from 'unified'
-
-export const markdownSource = unified().use(parse).use(frontmatter).use(gfm)
+import { markdownSource } from '../storage/documents/markdown'
+export { markdownSource }
 
 // A legacy prose decision (including examples or embedded lists) is one item.
 // Keep the original slice of each list item so a sibling edit cannot reformat it.

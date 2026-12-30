@@ -63,7 +63,7 @@ export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'dir'> & 
 
 // Safe even in hosts that also run the context transform for suggestions.
 export const NATIVE_CUE = `The host replaced the history. If no letter accompanies this request, check ${READ_TOOL}(name="board") and ${READ_TOOL}(name="letter") before resuming. The latest user request takes priority.`
-export const UNASSISTED_HINT = `The host replaced the history. Before going on, read the board with ${READ_TOOL}(name="board"). If resuming a case, read its current card with sft case show ID --json.`
+export const UNASSISTED_HINT = `The host replaced the history. Before going on, read the board with ${READ_TOOL}(name="board"). If resuming a case, read its current card with ${READ_TOOL}(case="CASE-1") using the actual ID.`
 
 // Added to an automatic compaction the agent did not ask for.
 export function unassistedInstructions(): string {

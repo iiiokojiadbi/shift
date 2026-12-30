@@ -79,6 +79,7 @@ import {
   unassistedInstructions,
   workerEditing,
 } from '../../core/src/index'
+import { projectAt, startupPort, toolPath } from '../../storage/node'
 import { Admission } from './opencode/admission'
 import { Compactions } from './opencode/compactions'
 import { limitRpc, modelKey, sessionLimits } from './opencode/limits'
@@ -94,7 +95,6 @@ import {
   workerUpdate,
   workerView,
 } from './opencode/workers'
-import { projectAt, startupPort, toolPath } from './store'
 
 type Definition = Plugin.Plugin
 

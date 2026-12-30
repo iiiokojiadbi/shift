@@ -10,6 +10,7 @@ node_modules/
 /workspace/app.js
 /workspace/style.css
 /workspace/project.mjs
+/workspace/cases/case-list.mjs
 /workspace/cli/case-list.mjs
 *.bun-check.tsbuildinfo
 /.workspace-timings.json

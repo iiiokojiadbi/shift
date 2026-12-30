@@ -1,12 +1,14 @@
 // Install the actual tarball away from the checkout and exercise its executable and self-contained runtime.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
+import { once } from 'node:events'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { outsideTerminalEnv } from '../adapters/npm/test/scratch'
-import { addPluginTests } from './pack-npm'
+import { addPluginTests, packRelease } from './pack-npm'
 import { checkPackageImports } from './package-imports'
 
 const output = process.argv[2]
@@ -18,9 +20,16 @@ await mkdir(base, { recursive: true })
 const dir = await mkdtemp(join(base, 'verify-workspace-'))
 try {
   const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
+  const portProbe = createServer().listen(0, '127.0.0.1')
+  await once(portProbe, 'listening')
+  const address = portProbe.address()
+  assert.ok(address && typeof address !== 'string')
+  await new Promise<void>(done => portProbe.close(() => done()))
   const env = {
     ...outsideTerminalEnv(),
     SHIFT_WORKSPACE_HOME: join(dir, 'state'),
+    SHIFT_WEB_ROOT: undefined,
+    SHIFT_WEB_PORT: String(address.port),
     SHIFT_RUNTIME_CACHE: join(dir, 'cache'),
     npm_config_cache: join(dir, 'npm-cache'),
   }
@@ -122,6 +131,53 @@ try {
   assert.equal(cli('idea', 'list', '--search', 'find')[0].id, idea.id)
   assert.equal(cli('decisions'), 'Verbatim rule')
   assert.deepEqual(cli('history'), [])
+  for (const name of ['app.js', 'index.html', 'style.css', 'server'])
+    await assert.rejects(stat(join(root, 'workspace', name)), { code: 'ENOENT' })
+  const web = join(dir, 'node_modules/@iiiokojiadbi/shift-web')
+  const optional = { ...env, SHIFT_WEB_ROOT: web, HOME: dir, USERPROFILE: dir }
+  const open = () =>
+    JSON.parse(
+      execFileSync('bun', [join(root, man.bin.sft), 'web', '--no-open', '--json'], {
+        cwd: project,
+        env: optional,
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 15000,
+      }),
+    )
+  assert.throws(open, /Shift Web is not installed/)
+  assert.equal(cli('web', 'disable'), 'Automatic workspace start: disable')
+  assert.equal(archive({ action: 'tasks', args: ['case', 'show', card.id] }).value.revision, 2)
+  const { main: browser } = await packRelease(join(dir, 'optional'), man.gitHead, 'web')
+  run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', browser.path])
+  const manifestPath = join(web, 'package.json')
+  const manifest = await json(manifestPath)
+  assert.equal(manifest.gitHead, man.gitHead)
+  assert.equal(manifest.name, '@iiiokojiadbi/shift-web')
+  assert.ok(!manifest.bin)
+  await checkPackageImports(web)
+  for (const name of ['host.ts', 'index.ts', 'workspace/cli.mjs', 'runtime.js'])
+    await assert.rejects(stat(join(web, name)), { code: 'ENOENT' })
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, shiftWebApi: 0 }))
+  assert.throws(open, /Incompatible Shift Web/)
+  await writeFile(manifestPath, JSON.stringify(manifest))
+  // Start a cold instance through the installed CLI, then reuse it from the
+  // explicitly selected package. Only the process we launched can be stopped.
+  const first = cli('web', '--no-open')
+  const { origin, startedPid } = first
+  assert.ok(Number.isInteger(startedPid) && startedPid > 0, 'Expected a newly started server')
+  try {
+    assert.equal(origin, `http://127.0.0.1:${address.port}`)
+    const again = open()
+    assert.equal(again.url, first.url)
+    assert.equal(again.startedPid, undefined)
+    const id = new URL(first.url).searchParams.get('project')
+    const rows = (await (await fetch(origin + '/api/project/' + id + '/cases')).json()) as { id: string }[]
+    assert.ok(rows.some(row => row.id === card.id))
+    for (const path of ['/', '/app.js', '/style.css']) assert.equal((await fetch(origin + path)).status, 200)
+  } finally {
+    process.kill(startedPid)
+  }
   const fromWeb = run(
     'bun',
     [
@@ -136,8 +192,8 @@ try {
        } finally {
          await archive.close()
        }`,
-      join(root, 'workspace/server/archive.mjs'),
-      join(root, 'workspace/storage/catalog.mjs'),
+      join(web, 'workspace/server/archive.mjs'),
+      join(web, 'workspace/storage/catalog.mjs'),
     ],
     project,
   )

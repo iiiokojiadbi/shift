@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { STARTUP_LOOKUP_TIMEOUT, type StartupRolePort } from '../../core/src'
-import { startupPort } from '../npm/store'
+import { startupPort } from '../../storage/node'
 
 const valuedOptions = new Set([
   '-c',

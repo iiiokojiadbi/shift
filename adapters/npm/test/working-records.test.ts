@@ -39,7 +39,7 @@ import { sourceInventory } from '../../../core/src/records/read-notice'
 import { existingBinding, saveSources, sourceReports } from '../../../core/src/records/sources'
 import { prepareShift } from '../../../core/src/shift/preparation'
 import { BOARD, EDIT_NOTE, LETTER } from '../../../core/test/data'
-import { nodeStore, runArchive } from '../store'
+import { nodeStore, runArchive } from '../../../storage/node'
 import { historyRuntime } from './native-history'
 import { cleanup, isolateWorkspace, outsideTerminalEnv, scratch } from './scratch'
 

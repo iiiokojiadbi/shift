@@ -1,8 +1,7 @@
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { criteria } from '../criteria.mjs'
 import { statusValues, workspaceSettings } from '../project.mjs'
-import { privateDirectory, transact } from './transactions.mjs'
+import { privateDirectory, taskSnapshot, transact } from '../storage/transactions.mjs'
 export const statuses = Object.values(statusValues)
 const fields = ['title', 'source', 'description', 'criteria', 'status', 'decision', 'summary', 'archived', 'kind', 'parent']
 
@@ -102,7 +101,7 @@ function changeComment(row, action, input) {
 }
 
 function boardSnapshot(db, { archived, previous }) {
-  // transactionSync serializes writers while we take the revision and the rows together.
+  // The snapshot holds the generation and the projected rows together.
   const revision = db ? db.revision() : 0
   const tag = `"board-sqlite-${archived ? 'archive' : 'active'}-${revision}"`
   if (tag === previous) return { tag, rows: null }
@@ -141,37 +140,33 @@ function boardSnapshot(db, { archived, previous }) {
 
 export async function cases(root, action, input = {}) {
   const store = join(privateDirectory(root), 'cases')
-  if (!existsSync(store)) {
-    if (action === 'prefix' && input.prefix === undefined) return { prefix: 'CASE' }
-    if (action === 'references') return []
-    if (action === 'editor') return editor(null, input.id)
-    if (action === 'board') return boardSnapshot(null, input)
-    if (action === 'list') return []
-    if (action === 'show') throw Error('Case not found')
+  if (['references', 'editor', 'board', 'list', 'show'].includes(action) || (action === 'prefix' && input.prefix === undefined)) {
+    return taskSnapshot(store, db => {
+      if (action === 'prefix') return { prefix: db?.get('prefix') ?? 'CASE' }
+      if (action === 'references') return !db ? [] : input.ids.filter(id => db.doesExist(`case/${id}`))
+      if (action === 'editor') return editor(db, input.id)
+      if (action === 'board') return boardSnapshot(db, input)
+      if (action === 'list')
+        return !db ? [] : Array.from(db.getRange(range), row => normalize(row.value)).filter(row => row.archived === !!input.archived)
+      if (action === 'show') {
+        const row = db?.get(`case/${input.id}`)
+        if (!row) throw Error('Case not found')
+        if (row.kind === 'epic')
+          row.children = Array.from(db.getRange(range))
+            .filter(({ value }) => value.parent === row.id)
+            .map(({ value }) => value.id)
+        return normalize(row)
+      }
+    })
   }
   const initial = action === 'create' ? statusValues[workspaceSettings(root).cases.default_status] : undefined
   return transact(store, db => {
     if (action === 'prefix') {
       const prefix = db.get('prefix') ?? 'CASE'
-      if (input.prefix === undefined) return { prefix }
       if (input.previous !== undefined && input.previous !== prefix) throw Error('Revision conflict: prefix changed')
       if (typeof input.prefix !== 'string' || !/^[a-z][a-z0-9]{0,11}$/i.test(input.prefix)) throw Error('Invalid case prefix')
       db.putSync('prefix', input.prefix.toUpperCase())
       return { prefix: input.prefix.toUpperCase() }
-    }
-    if (action === 'references') return input.ids.filter(id => db.doesExist(`case/${id}`))
-    if (action === 'editor') return editor(db, input.id)
-    if (action === 'board') return boardSnapshot(db, input)
-    if (action === 'list')
-      return Array.from(db.getRange(range), row => normalize(row.value)).filter(row => row.archived === !!input.archived)
-    if (action === 'show') {
-      const row = db.get(`case/${input.id}`)
-      if (!row) throw Error('Case not found')
-      if (row.kind === 'epic')
-        row.children = Array.from(db.getRange(range))
-          .filter(({ value }) => value.parent === row.id)
-          .map(({ value }) => value.id)
-      return normalize(row)
     }
     if (!['create', 'update', 'comment', 'editComment', 'deleteComment'].includes(action)) throw Error('Unknown case operation')
     let row, previous

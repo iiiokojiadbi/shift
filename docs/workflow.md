@@ -130,7 +130,9 @@ If the project uses the optional case board, the agent keeps decisions and resul
 
 ### Using the Shift board
 
-Install the [optional CLI](install.md#workspace-cli). Run `sft web` in a started project to open it. Use the project name in the header to switch projects. The server is local, accepts requests without a login and stops after ten minutes of inactivity. See [workspace settings](workspace.md#configure-the-workspace) for defaults and project overrides.
+In a conversation, use [shift_tasks](cases.md#work-on-a-case) to manage cases and ideas in the current project. The host supplies the project and role. This also works when a personal chat has a separate working folder.
+
+For browser access install the [CLI and optional web package](install.md#workspace-cli). Run `sft web` in a started project to open it. Use the project name in the header to switch projects. The server is local, accepts requests without a login and stops after ten minutes of inactivity. See [workspace settings](workspace.md#configure-the-workspace) for defaults and project overrides.
 
 Run `sft` for the command map. Use `sft idea` to capture thoughts before opening a case. For a case, the main agent follows the same steps you see on the board.
 

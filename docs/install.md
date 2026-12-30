@@ -76,9 +76,9 @@ Update with `opencode plugin update` and restart the server.
 
 ### Workspace CLI
 
-The same npm installation provides [sft-host](stdio.md) for local adapters. Keep the process private to the calling host.
+The main agent can use [shift_tasks](cases.md#work-on-a-case) immediately. Installing a plugin inside a host does not necessarily add its commands to the terminal's PATH. The same npm installation provides [sft-host](stdio.md) for local adapters. Keep the process private to the calling host.
 
-Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. Run `sft` for help and [open the workspace](workspace.md#open-a-project) with `sft web`.
+For terminal access install `npm install -g @iiiokojiadbi/shift@latest`. Run `sft` for help. For a browser, add `npm install -g @iiiokojiadbi/shift-web` in the same prefix and [open the workspace](workspace.md#open-a-project) with `sft web`. The CLI never downloads missing packages. For a separate installation, set `SHIFT_WEB_ROOT` to the absolute Shift Web package directory.
 
 ## Upgrade an existing project
 

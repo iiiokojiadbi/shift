@@ -1,0 +1,9 @@
+{
+  "name": "@shift-internal/web",
+  "private": true,
+  "type": "module",
+  "exports": "./start.js",
+  "scripts": {
+    "test": "bun run --cwd ../.. test:web"
+  }
+}

@@ -1,7 +1,9 @@
 import { existsSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseArgs } from 'node:util'
+import { checkOptions, parseCommand } from '../arguments.mjs'
+import { changesTask, taskCommand } from '../cases/commands.mjs'
+import { commands, help } from '../help.mjs'
 import {
   addDecision,
   agentName,
@@ -34,31 +36,14 @@ import {
   workspaceProject,
   workspaceSettings,
 } from '../project.mjs'
-import { openWorkspace, serve } from '../server/lifecycle.mjs'
 import { runtime } from '../storage/backup.mjs'
 import { projects } from '../storage/catalog.mjs'
 import { backupCommand, restoreBackup } from './backup.mjs'
-import { caseCommand } from './cases.mjs'
-import { commands, fields, help, optionsFor } from './help.mjs'
-import { ideaCommand } from './ideas.mjs'
 import { readInput } from './input.mjs'
-import { itemCommand } from './items.mjs'
 import { output, receipt } from './output.mjs'
+import { findWeb } from './web.mjs'
 
 const { countUsage, usageReport } = await import(new URL('usage.mjs', runtime))
-
-// A leading Markdown bullet is not a short option. Keep "--" and all other CLI parsing intact.
-function markdownArgs(args) {
-  const result = []
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '--') return result.concat(args.slice(i))
-    if ((arg === '--point' || fields.includes(arg.slice(2))) && arg.startsWith('--') && /^-\s/.test(args[i + 1]))
-      result.push(`${arg}=${args[++i]}`)
-    else result.push(arg)
-  }
-  return result
-}
 
 function sourceFilter(input) {
   if (input === 'glossary') return '.shift/glossary'
@@ -80,80 +65,21 @@ function bindingInput(input) {
 }
 
 export async function execute() {
-  const { values, positionals, tokens } = parseArgs({
-    tokens: true,
-    args: markdownArgs(process.argv.slice(2)),
-    allowPositionals: true,
-    options: {
-      help: { type: 'boolean', short: 'h' },
-      json: { type: 'boolean' },
-      project: { type: 'string' },
-      revision: { type: 'string' },
-      'no-open': { type: 'boolean' },
-      ...Object.fromEntries(
-        [
-          'graph',
-          'chat',
-          'glossary',
-          'review',
-          'focus',
-          'recheck',
-          'history',
-          'letters',
-          'archive',
-          'open',
-          'clear-points',
-          'check',
-          'uncheck',
-          'delete',
-        ].map(name => [name, { type: 'boolean' }]),
-      ),
-      ...Object.fromEntries(
-        [
-          ...fields,
-          'startup',
-          'after',
-          'previous',
-          'reply',
-          'search',
-          'order',
-          'point',
-          'from',
-          'summary-from',
-          'link',
-          'unlink',
-          'group',
-          'until',
-          'recipient',
-        ].map(name => [name, { type: 'string', multiple: ['source', 'link', 'unlink', 'point'].includes(name) }]),
-      ),
-    },
-  })
-  const [group, ...rest] = positionals
+  const command = parseCommand(process.argv.slice(2))
+  const { values, tokens, group, rest, subgroup, key } = command
   const showHelp = key => {
     const text = help(key)
     countUsage(null, 'sft help')
     return text
   }
   if (!group || group === 'help') return showHelp(rest.join(' '))
-  if (group === 'serve' && !rest.length && !values.help) return serve()
-  const subgroup = group === 'docs' || group === 'backup' || group === 'case' || group === 'idea'
-  const key = subgroup && rest.length ? `${group} ${rest.shift()}` : group
   if (values.help || key === 'docs' || key === 'backup' || key === 'case' || key === 'idea' || !Object.hasOwn(commands, key))
     return showHelp(key)
-  const allowed = ['project', 'json', ...optionsFor(key)]
-  for (const name of Object.keys(values)) {
-    if (!allowed.includes(name)) throw Error(`Option --${name} is unavailable for ${key}. See sft ${key} --help.`)
-  }
+  const [, , min, max] = checkOptions(key, values, ['project', 'json'])
   for (const name of ['from', 'summary-from']) {
     if (tokens.filter(token => token.kind === 'option' && token.name === name).length > 1) throw Error(`Supply --${name} only once.`)
   }
-  const [, , min, max] = commands[key]
-  if (group === 'case') {
-    const read =
-      key === 'case list' || key === 'case show' || (key === 'case item' && rest.length === 2) || (key === 'case prefix' && !rest.length)
-    if (!read) await checkCaseWriter(values.project ?? process.cwd())
-  }
+  if ((group === 'case' || group === 'idea') && changesTask(command)) await checkCaseWriter(values.project ?? process.cwd())
   if (group === 'case' && (values.from !== undefined || values['summary-from'] !== undefined)) {
     const comment = key.endsWith('comment')
     if (values.from !== undefined && (comment ? rest.length !== min - 1 : values.description !== undefined))
@@ -351,10 +277,13 @@ export async function execute() {
     if (!root || rest.length !== 1 || !['enable', 'disable'].includes(rest[0]))
       throw Error('In a started project use sft web enable or disable.')
     const path = join(root, '.shift', 'web.enabled')
-    if (rest[0] === 'enable') await writeFile(path, '', { flag: 'a', mode: 0o600 })
-    else await rm(path, { force: true })
+    if (rest[0] === 'enable') {
+      await findWeb(root)
+      await writeFile(path, '', { flag: 'a', mode: 0o600 })
+    } else await rm(path, { force: true })
     result = `Automatic workspace start: ${rest[0]}`
   } else if (key === 'web') {
+    const { openWorkspace } = await findWeb(root)
     result = await openWorkspace(root ? await projects(root) : null, !values['no-open'])
     if (!values.json) return result.url
   } else if (key === 'decisions') {
@@ -373,12 +302,8 @@ export async function execute() {
       result = values.json ? decisionPage(saved.text, page, true) : { page, group: values.group.trim(), revision: saved.revision }
     }
   } else if (subgroup) {
-    const item = key === 'case item' || key === 'idea item'
-    if (item) result = await itemCommand(root, group, rest, values)
-    else if (group === 'idea') result = await ideaCommand(root, key, rest[0], values, selection)
-    else result = await caseCommand(root, key, rest, values)
-    const reading = key.endsWith(' list') || key.endsWith(' show') || (item && result.items)
-    if (!values.json && !reading && key !== 'case prefix') return receipt(result)
+    result = await taskCommand(root, command, selection)
+    if (!values.json && changesTask(command) && key !== 'case prefix') return receipt(result)
   } else if (key === 'document') {
     if (values.chat || (chatId(rest[0]) && !project.settings.files.always.includes(rest[0]))) {
       result = await readDocuments(project, { role: 'main' }, rest[1] ? { name: rest[0], section: rest[1] } : { annotation: rest[0] })

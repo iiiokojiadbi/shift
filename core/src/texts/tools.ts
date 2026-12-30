@@ -13,6 +13,7 @@ import {
   SIZES_TOOL,
   START_TOOL,
   STATUS_TOOL,
+  TASKS_TOOL,
   TOOL,
 } from '../layout'
 
@@ -224,6 +225,12 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         },
       },
     },
+  },
+  [TASKS_TOOL]: {
+    label: 'Cases and ideas',
+    description:
+      'Manage cases and ideas in this session’s project. Pass sft arguments individually, without sft or shell quoting. Use ["case","list"], ["case","show","CASE-1"], ["case","edit","CASE-1","--revision","2","--status","Done"] or ["idea","list"]. Use ["settings"] for case language and defaults. Append --help for flags. Inline text only.',
+    schema: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } } },
   },
   [READ_TOOL]: {
     label: 'Read knowledge or documentation',

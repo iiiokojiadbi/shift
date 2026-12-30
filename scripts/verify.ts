@@ -17,7 +17,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { command, covers, full, inputGroup, type Job, manifests, plan, suites, withoutVersion } from './check-plan'
+import { buildsFor, command, covers, full, inputGroup, type Job, manifests, plan, suites, withoutVersion } from './check-plan'
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 << 20 })
 const paths = (...args: string[]) =>
@@ -231,10 +231,7 @@ export async function verify(mode: 'changes' | 'staged' | 'full' | 'tests' | 're
   try {
     await execute('check')
     await execute('typecheck')
-    if (!pending.has('check') && [...pending].some(j => j !== 'typecheck')) {
-      const guideOnly = [...pending].every(j => j === 'test:links' || j === 'wording')
-      await run(['run', guideOnly ? 'build:guide' : 'build'])
-    }
+    for (const target of buildsFor(pending)) await run(['run', target])
     const runs = await Promise.allSettled([execute('suite:codex'), execute('suite:workspace'), serialChecks()])
     for (const result of runs) if (result.status === 'rejected') throw result.reason
     await execute('validate:plugin')

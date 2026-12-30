@@ -6,7 +6,8 @@ import { createInterface } from 'node:readline'
 import { LETTER } from '../../../core/test/data'
 import { cleanup, outsideTerminalEnv, scratch } from './scratch'
 
-const entry = join(import.meta.dirname, '../host.ts')
+// Exercise the portable product so source files cannot mask a missing module.
+const entry = join(import.meta.dirname, '../../../dist/runtime/host.ts')
 function start(home: string) {
   const child = spawn(process.execPath, ['--no-env-file', '--no-install', entry], {
     cwd: home,
@@ -292,6 +293,46 @@ test('a profile change in a live pipe can settle and release the original accept
     }
     await pipe.request({ ...write, args: { ...write.args, revision, replacement: LETTER + ' added' } })
     expect((await invoke('last')).pending.id).toBeTruthy()
+  } finally {
+    await pipe.stop()
+  }
+})
+
+test('task commands bind to the host project even in global scratch sessions and never grant a child write access', async () => {
+  const home = await realpath(await scratch('host-tasks'))
+  const chat = join(home, 'chat')
+  const root = join(home, 'project')
+  const cwd = join(home, 'scratch')
+  for (const path of [chat, root, cwd, join(home, '.shift')]) await mkdir(path)
+  await writeFile(join(home, '.shift/global.toml'), 'folder = "~/chat"\n')
+  const pipe = start(home)
+  const project = { root, session: 'one', branch: 'main', role: 'main' }
+  const global = { ...project, root: cwd, global: true }
+  const child = { ...project, role: 'worker' }
+  const tool = (scope: object, name: string, args: object) => pipe.request({ op: 'tool', scope, name, args })
+  const tasks = async (scope: object, ...args: unknown[]) => JSON.parse((await tool(scope, 'shift_tasks', { args })).text)
+  try {
+    await pipe.request({ op: 'hello' })
+    for (const scope of [project, global]) await tool(scope, 'shift_start', { sources: [] })
+    expect((await tasks(project, 'case', 'create', 'Local')).id).toBe('CASE-1')
+    expect((await tasks(global, 'case', 'create', 'Shared')).id).toBe('CASE-1')
+    await tasks(global, 'case', 'edit', 'CASE-1', '--revision', '1', '--status', 'Done')
+    expect((await tasks(project, 'case', 'show', 'CASE-1')).title).toBe('Local')
+    expect((await tasks(global, 'case', 'show', 'CASE-1')).revision).toBe(2)
+    expect((await tasks(project, 'case', 'show', 'CASE-1')).revision).toBe(1)
+    expect(await readdir(cwd)).not.toContain('.shift')
+    expect((await tool(child, 'shift_read', { case: 'CASE-1' })).text).toContain('Local')
+    for (const args of [
+      ['case', 'comment', 'CASE-1', 'test'],
+      ['idea', 'create', 'test'],
+    ]) {
+      expect((await pipe.send({ op: 'tool', scope: child, name: 'shift_tasks', args: { args } })).error).toContain('unavailable')
+    }
+    expect(
+      (await pipe.send({ op: 'tool', scope: project, name: 'shift_tasks', args: { args: ['case', 'create', 'Bad', '--project', chat] } }))
+        .error,
+    ).toContain('current project')
+    expect((await tasks(project, 'case', 'list')).length).toBe(1)
   } finally {
     await pipe.stop()
   }

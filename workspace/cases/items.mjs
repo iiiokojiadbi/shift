@@ -1,5 +1,5 @@
-import { cases } from '../storage/cases.mjs'
-import { ideas } from '../storage/ideas.mjs'
+import { cases } from './cases.mjs'
+import { ideas } from './ideas.mjs'
 
 // Read item numbers from the same revision and parser as the editor. The
 // storage transaction checks the caller's revision again on publication.

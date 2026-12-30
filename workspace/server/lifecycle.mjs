@@ -25,7 +25,8 @@ export async function openWorkspace(project, openBrowser = true) {
       const res = await fetch(`${origin}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(400) })
       const status = res.ok && (await res.json().catch(() => null))
       if (status?.service === 'shift' && status.catalog === catalog) {
-        if (status.storage !== 'sqlite-v1') throw Error('Stop the older Shift workspace server before reopening the workspace.')
+        if (status.storage !== 'sqlite-v1' || status.webApi !== 1)
+          throw Error('Stop the incompatible Shift workspace server before reopening the workspace.')
         return true
       }
       throw Error('The workspace port is occupied by another service')
@@ -34,17 +35,14 @@ export async function openWorkspace(project, openBrowser = true) {
       throw error
     }
   }
+  let startedPid
   if (!(await ready())) {
-    const child = spawn(
-      process.execPath,
-      ['--no-env-file', '--no-install', fileURLToPath(new URL('../cli.mjs', import.meta.url)), 'serve'],
-      {
-        cwd: import.meta.dirname,
-        stdio: 'ignore',
-        detached: true,
-        windowsHide: true,
-      },
-    )
+    const child = spawn(process.execPath, ['--no-env-file', '--no-install', '--config=/dev/null', fileURLToPath(import.meta.url)], {
+      cwd: import.meta.dirname,
+      stdio: 'ignore',
+      detached: true,
+      windowsHide: true,
+    })
     child.unref()
     let connected = false
     for (let i = 0; i < 80; i++) {
@@ -55,6 +53,7 @@ export async function openWorkspace(project, openBrowser = true) {
       }
     }
     if (!connected) throw Error('Workspace server did not start')
+    if (child.exitCode === null) startedPid = child.pid
   }
   const url = project ? `${origin}/?project=${project.id}` : `${origin}/`
   if (openBrowser) {
@@ -73,7 +72,7 @@ export async function openWorkspace(project, openBrowser = true) {
       }
     }
   }
-  return { origin, project: project?.name ?? null, url }
+  return { origin, project: project?.name ?? null, url, startedPid }
 }
 
 export function idleServer(handle) {
@@ -111,3 +110,5 @@ export async function serve() {
   server.listen(port, '127.0.0.1')
   server.once('close', archive.close)
 }
+
+if (import.meta.main) await serve()

@@ -1,0 +1,9 @@
+{
+  "name": "@shift-internal/core",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "bun run --cwd .. test:core"
+  }
+}

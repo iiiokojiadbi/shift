@@ -16,12 +16,11 @@ import {
   type ShiftRole,
   START_TOOL,
   supportLabel,
-  TASKS_DESCRIPTION,
   TOOL,
   TOOLS,
   workerEditing,
 } from '../../core/src'
-import { projectAt } from '../npm/store'
+import { projectAt } from '../../storage/node'
 import { checkpointRole, requireMainBinding, sessionState } from './checkpoint'
 import { status } from './gauge'
 import { runHook } from './hooks/run'
@@ -164,10 +163,7 @@ async function support(input: Fields, explicit: boolean): Promise<1 | 2 | undefi
   }
 }
 
-const extras = [
-  { name: 'unshift', description: 'Resume from the latest letter.' },
-  { name: 'shift_tasks', description: TASKS_DESCRIPTION },
-]
+const extras = [{ name: 'unshift', description: 'Resume from the latest letter.' }]
 const tools = [
   ...TOOLS.map(tool => ({
     name: tool.name,

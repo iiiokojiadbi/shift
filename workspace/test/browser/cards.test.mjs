@@ -86,7 +86,7 @@ test('ideas form one editable outline with keyboard entry, search and reversible
 
 test('ideas keep existing Markdown and stable links when adding points with the mouse', async () => {
   const { page, url, cwd } = await workspace({ section: 'ideas' })
-  const { ideas } = await import('../../storage/ideas.mjs')
+  const { ideas } = await import('../../cases/ideas.mjs')
   const text = '## Legacy\n\nA **formatted** second paragraph'
   const first = await ideas(cwd, 'create', { text, points: ['> Existing'] })
   await page.goto(url)

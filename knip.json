@@ -1,18 +1,40 @@
 {
-  "entry": [
-    "core/src/index.ts",
-    "adapters/*/hooks/register.ts",
-    "adapters/*/types/index.d.ts",
-    "adapters/*/test/observe-reads.mjs",
-    "adapters/*/{native,index,server,omp,tui,host}.ts",
-    "scripts/{build-web.mjs,check-packed-npm.ts,*.test.*}",
-    "workspace/{project,docs-check,heading-slug}.ts",
-    "workspace/web/start.js",
-    "workspace/cli.mjs",
-    "workspace/server/archive-worker.mjs",
-    "storage/{archive,cli,usage,backup/operations}.mjs",
-    "{core,storage,adapters,workspace}/**/*.test.{ts,mjs}"
-  ],
-  "project": ["{adapters,core,workspace,scripts,storage}/**/*.{ts,tsx,mjs,js}", "!workspace/project.mjs", "!**/node_modules/**"],
-  "ignoreExportsUsedInFile": true
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      "entry": [
+        "adapters/*/hooks/register.ts",
+        "adapters/*/types/index.d.ts",
+        "adapters/*/test/observe-reads.mjs",
+        "adapters/*/{native,index,server,omp,tui,host}.ts",
+        "scripts/{build-web.mjs,check-packed-npm.ts,*.test.*}",
+        "workspace/{project,docs-check,heading-slug}.ts",
+        "workspace/cli.mjs",
+        "workspace/server/lifecycle.mjs",
+        "workspace/server/archive-worker.mjs",
+        "{core,storage,adapters,workspace}/**/*.test.{ts,mjs}"
+      ],
+      "project": ["{adapters,workspace,scripts}/**/*.{ts,tsx,mjs,js}", "!workspace/project.mjs", "!**/node_modules/**"]
+    },
+    "core": {
+      "entry": ["test/*.test.ts"],
+      "project": ["{src,test}/**/*.ts"]
+    },
+    "storage": {
+      "entry": ["{archive,cli,usage,backup/operations}.mjs", "test/*.test.mjs"],
+      "project": ["**/*.{mjs,ts}"]
+    },
+    "workspace/web": {
+      "project": ["**/*.{tsx,ts,js}"]
+    },
+    "workspace/cases": {
+      "project": ["*.mjs", "!case-list.mjs"]
+    },
+    "workspace/cli": {
+      "project": ["*.mjs", "!case-list.mjs"]
+    },
+    "adapters/npm/host": {
+      "project": ["*.ts"]
+    }
+  }
 }

@@ -4,7 +4,7 @@ import { initialMap, type MapPrints } from '../context/map-observer'
 import { type ContextHost, observeContext, observeUsage } from '../context/observations'
 import { sessionSnapshot } from '../context/session'
 import { sizeReport } from '../context/sizes'
-import { taskCounts } from '../context/tasks'
+import { taskCounts, tasksView } from '../context/tasks'
 import { addressTargets, knowledgePath, unavailableID } from '../documents/addresses'
 import { editMapEntry } from '../documents/entries'
 import { docOutline, docsMentioning } from '../documents/read'
@@ -22,10 +22,11 @@ import {
   SIZES_TOOL,
   START_TOOL,
   STATUS_TOOL,
+  TASKS_TOOL,
   TOOL,
 } from '../layout'
 import { fromRoot, normalize } from '../paths'
-import { historyAction } from '../project/archive'
+import { archiveCall, historyAction } from '../project/archive'
 import { backupReport } from '../project/backup'
 import { activityChannel, type Project, startProject } from '../project/load'
 import { keepRecordsOut, staleLayout } from '../project/privacy'
@@ -202,6 +203,26 @@ const ROWS: readonly Row[] = [
         return stale ? { deny: stale } : { result: await editRecord(project, raw, call.receipt) }
       } catch (error) {
         return { deny: String(error) + recordHelp(raw) }
+      }
+    },
+  },
+  {
+    name: TASKS_TOOL,
+    writes: true,
+    run: async (raw, call) => {
+      try {
+        const project = await call.project()
+        if (Object.keys(raw).some(k => k !== 'args')) return { deny: 'Pass only args.' }
+        const { args } = raw
+        if (args === undefined || (Array.isArray(args) && !args.length)) return { result: await tasksView(project) }
+        if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string') || !['case', 'idea', 'settings'].includes(args[0]))
+          return { deny: 'Pass an array beginning with case, idea or settings.' }
+        const path = args[0] === 'settings' ? 'workspace.toml' : args[0] === 'idea' ? 'ideas/data.mdb' : 'cases/data.mdb'
+        await call.checkRead?.(`${DIR}/${path}`)
+        const { value: result } = await archiveCall<{ value: unknown }>(project, { action: 'tasks', args })
+        return { result: typeof result === 'string' ? result : JSON.stringify(result) }
+      } catch (error) {
+        return { deny: error instanceof Error ? error.message : String(error) }
       }
     },
   },

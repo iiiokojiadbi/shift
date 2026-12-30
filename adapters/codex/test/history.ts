@@ -1,5 +1,5 @@
 import { afterAll, beforeAll } from 'bun:test'
-import { nodeStore } from '../../npm/store'
+import { nodeStore } from '../../../storage/node'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup } from '../../npm/test/scratch'
 

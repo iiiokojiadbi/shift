@@ -1,0 +1,9 @@
+{
+  "name": "@shift-internal/host",
+  "private": true,
+  "type": "module",
+  "exports": "./session.ts",
+  "scripts": {
+    "test": "bun run --cwd ../../.. test:host"
+  }
+}

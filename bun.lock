@@ -43,6 +43,24 @@
         "zod": "4.6.7",
       },
     },
+    "adapters/npm/host": {
+      "name": "@shift-internal/host",
+    },
+    "core": {
+      "name": "@shift-internal/core",
+    },
+    "storage": {
+      "name": "@shift-internal/storage",
+    },
+    "workspace/cases": {
+      "name": "@shift-internal/cases",
+    },
+    "workspace/cli": {
+      "name": "@shift-internal/cli",
+    },
+    "workspace/web": {
+      "name": "@shift-internal/web",
+    },
   },
   "packages": {
     "@ai-sdk/provider": ["@ai-sdk/provider@3.0.8", "", { "dependencies": { "json-schema": "^0.4.0" } }, "sha512-oGMAgGoQdBXbZqNG0Ze56CHjDZ1IDYOwGYxYjO5KLSlz5HiNQ9udIXsPZ61VWaHGZ5XW/jyjmr6t2xz2jGVwbQ=="],
@@ -368,6 +386,18 @@
     "@rolldown/binding-win32-x64-msvc": ["@rolldown/binding-win32-x64-msvc@1.4.0", "", { "os": "win32", "cpu": "x64" }, "sha512-5o9rlhYacTJjg6lmW/FxDNzVUhXja0OIsEZ0eexT5aauCaFlWu4bv5zCt2ZcXq3Wq2C6RWSEHjBemldmwIOj4A=="],
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.2", "", {}, "sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA=="],
+
+    "@shift-internal/cases": ["@shift-internal/cases@workspace:workspace/cases"],
+
+    "@shift-internal/cli": ["@shift-internal/cli@workspace:workspace/cli"],
+
+    "@shift-internal/core": ["@shift-internal/core@workspace:core"],
+
+    "@shift-internal/host": ["@shift-internal/host@workspace:adapters/npm/host"],
+
+    "@shift-internal/storage": ["@shift-internal/storage@workspace:storage"],
+
+    "@shift-internal/web": ["@shift-internal/web@workspace:workspace/web"],
 
     "@sigstore/bundle": ["@sigstore/bundle@4.0.0", "", { "dependencies": { "@sigstore/protobuf-specs": "^0.5.0" } }, "sha512-NwCl5Y0V6Di0NexvkTqdoVfmjTaQwoLM236r89KEojGmq/jMls8S+zb7yOwAPdXvbwfKDlP+lmXgAL4vKSQT+A=="],
 

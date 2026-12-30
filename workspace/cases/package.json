@@ -1,0 +1,9 @@
+{
+  "name": "@shift-internal/cases",
+  "private": true,
+  "type": "module",
+  "exports": "./commands.mjs",
+  "scripts": {
+    "test": "bun run --cwd ../.. test:cases"
+  }
+}

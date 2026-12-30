@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { covers, full, inputGroup, manifests, plan } from '../../../scripts/check-plan'
+import { buildsFor, covers, full, inputGroup, manifests, plan } from '../../../scripts/check-plan'
 import { complete, key } from '../../../scripts/verify'
 import { cleanup, isolateGit, scratch } from './scratch'
 
@@ -10,6 +10,13 @@ beforeAll(isolateGit)
 afterAll(cleanup)
 
 test('a literal change is local, but changing a recipient or inserting a value checks every suite', () => {
+  const builds = (path: string) => buildsFor(new Set(plan([{ path }]).jobs))
+  expect(builds('workspace/web/home.tsx')).toEqual(['build:web'])
+  expect(builds('workspace/server/routes.mjs')).toEqual(['build:web'])
+  expect(builds('adapters/npm/omp.ts')).toEqual(['build:runtime', 'build'])
+  expect(builds('adapters/npm/host/session.ts')).toContain('build:runtime')
+  expect(buildsFor(new Set(full))).toContain('build:runtime')
+  expect(builds('workspace/cases/cases.mjs')).toEqual(['build:runtime', 'build:web', 'build'])
   const path = 'core/src/texts/user.ts'
   const before = "const author = 'Check the map.'\nconst main = author"
   const select = (after: string) => plan([{ path, before, after }]).jobs
@@ -24,7 +31,7 @@ test('a literal change is local, but changing a recipient or inserting a value c
   for (const shared of [
     'docs/upgrade.md',
     'core/src/tools/registry.ts',
-    'adapters/npm/store.ts',
+    'storage/node.ts',
     'adapters/npm/test/native-history.ts',
     'storage/records.mjs',
     'unknown',
@@ -63,7 +70,9 @@ async function fixture() {
   write('.gitignore', 'node_modules\n')
   write('scripts/job.ts', "console.log('2 pass')")
   for (const file of ['verify.ts', 'check-plan.ts']) copyFileSync('scripts/' + file, join(root, 'scripts', file))
-  const scripts = Object.fromEntries([...full, 'build'].map(name => [name, 'bun scripts/job.ts ' + name]))
+  const scripts = Object.fromEntries(
+    [...full, 'build', 'build:web', 'build:runtime', 'build:guide'].map(name => [name, 'bun scripts/job.ts ' + name]),
+  )
   write('package.json', JSON.stringify({ scripts: { ...scripts, verify: 'bun scripts/verify.ts' } }))
   const version = (v: string) => {
     for (const file of manifests) write(file, JSON.stringify({ version: v, name: 'fixture' }, null, 2))

@@ -69,7 +69,7 @@ test('an obsolete map setting prevents workspace access without rewriting record
 })
 
 test('cases retire the old shift field without changing a revision on read', async () => {
-  const { cases } = await import('../storage/cases.mjs')
+  const { cases } = await import('../cases/cases.mjs')
   const { transact } = await import('../storage/transactions.mjs')
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
@@ -339,7 +339,7 @@ test('versioned workspace settings merge by field without starting a project or 
 })
 
 test('epic membership and comment edits are checked against the current transaction', async () => {
-  const { cases } = await import('../storage/cases.mjs')
+  const { cases } = await import('../cases/cases.mjs')
   const dir = await mkdtemp(join(tmpdir(), 'shift', 'cases-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
@@ -365,8 +365,8 @@ test('epic membership and comment edits are checked against the current transact
 
 test('a session counts active cards and idea groups without creating stores or touching history', async () => {
   const { archiveCall } = await import('../../storage/archive.mjs')
-  const { ideas } = await import('../storage/ideas.mjs')
-  const { cases } = await import('../storage/cases.mjs')
+  const { ideas } = await import('../cases/ideas.mjs')
+  const { cases } = await import('../cases/cases.mjs')
   const root = await mkdtemp(join(tmpdir(), 'shift', 'task-counts-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const dir = join(root, '.shift')
@@ -400,8 +400,8 @@ test('a session counts active cards and idea groups without creating stores or t
 })
 
 test('ideas are private to the project, detect stale writes and never advance the case sequence or ETag', async () => {
-  const { ideas } = await import('../storage/ideas.mjs')
-  const { cases } = await import('../storage/cases.mjs')
+  const { ideas } = await import('../cases/ideas.mjs')
+  const { cases } = await import('../cases/cases.mjs')
   const root = await mkdtemp(join(tmpdir(), 'shift', 'ideas-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, '.shift'))
@@ -424,7 +424,7 @@ test('ideas are private to the project, detect stale writes and never advance th
 })
 
 test('the CLI manages card sources, epic links, comment revisions and per-project prefixes', async () => {
-  const { cases } = await import('../storage/cases.mjs')
+  const { cases } = await import('../cases/cases.mjs')
   const root = await mkdtemp(join(tmpdir(), 'shift', 'features-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, '.shift'))
@@ -744,7 +744,7 @@ test('usage separates roots, counts CLI and tool batches and never stores input 
 })
 
 test('a helper CLI can inspect cases and epics but cannot change cards or comments', async () => {
-  const { cases } = await import('../storage/cases.mjs')
+  const { cases } = await import('../cases/cases.mjs')
   const root = await mkdtemp(join(tmpdir(), 'shift', 'case-reader-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, '.shift'))

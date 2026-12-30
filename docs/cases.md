@@ -29,6 +29,19 @@ Use the ID and revision returned in your project. `sft idea item ID` lists numbe
 
 ## Work on a case
 
+The main agent can use `shift_tasks` directly. Pass the same arguments as the terminal command after `sft`, one array item per argument. Text containing spaces or newlines stays in one item. The tool returns structured results with the saved revision. For example, in a project where the new case is CASE-1 at revision 1, the agent can use these calls.
+
+```text
+shift_tasks(args=["settings"])
+shift_tasks(args=["case","create","Check the archive"])
+shift_tasks(args=["case","show","CASE-1"])
+shift_tasks(args=["case","edit","CASE-1","--revision","1","--status","In Progress"])
+shift_tasks(args=["case","item","CASE-1","criteria","new","Read the saved letter","--revision","2"])
+shift_tasks(args=["idea","create","Release","--point","Test install"])
+```
+
+Use the actual ID and revision. On a conflict reread the whole card before deciding which changes still apply. To see available flags use `shift_tasks(args=["case","edit","--help"])`. The tool accepts inline case and idea commands only, plus `settings` for the case language and default status. File and stdin inputs, bulk `idea save` and `--project` are terminal features. The verified session selects the archive. Helpers use `shift_read(case="CASE-1")` for read-only access.
+
 Run `sft` without arguments for a command map, `sft case` or `sft idea` for a group, and `sft case edit --help` for individual flags. For agent work, use the following entry points.
 
 | Browser | Agent |

@@ -24,7 +24,7 @@ The main chat sees up to five unarchived In Progress cards beside the board on a
 
 Workers and Sub sessions with tools can read cards on demand. They never receive card contents automatically. They must send findings to the main chat without commenting or changing cards.
 
-For an edit, the main agent uses `sft case list` and `sft case show ID --json` to get the current revision. Ideas and their points stay separate from tracked work. An epic groups related cases by ID. Each case keeps its sources, criteria, decisions, comments and final summary under a stable project-local ID. [Workspace guide](workspace.md)
+For an edit the main agent reads the current revision with `shift_tasks(args=["case","show","CASE-1"])` using the actual ID. The terminal equivalent is `sft case show ID --json`. Ideas and their points stay separate from tracked work. An epic groups related cases by ID. Each case keeps its sources, criteria, decisions, comments and final summary under a stable project-local ID. [Workspace guide](workspace.md)
 
 ### Current focus
 

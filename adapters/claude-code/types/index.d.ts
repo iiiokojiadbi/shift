@@ -82,6 +82,7 @@ declare module 'claude-code' {
   // The mod's own tools, as `tools/list` gives them. The generated MCP entry is left out of tsconfig: it is a snapshot of whatever servers were connected at its last save.
   interface McpToolInputs {
     mcp__shift__shift: { action: 'prepare' } | { after: ShiftAfter; review: ShiftReview }
+    mcp__shift__shift_tasks: { args?: string[] }
     mcp__shift__shift_start: { language?: 'ru' | 'en'; sources?: string[] }
     mcp__shift__shift_guide: {
       section?: 'docs' | 'editing' | 'flow' | 'migration'

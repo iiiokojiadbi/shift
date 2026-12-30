@@ -54,6 +54,7 @@ test('every row has its texts; the docs tools only where the mod keeps docs, non
     'shift',
     'shift_history',
     'shift_record',
+    'shift_tasks',
     'shift_setup',
   ])
   expect(TOOLS.some(tool => tool.name.startsWith('task_'))).toBe(false)
@@ -725,6 +726,7 @@ test('opening task help leaves legacy task data alone', async () => {
   const start = await startSession(project)
   expect(start.doctrine).not.toContain('shift-task')
   expect(start.doctrine).toContain('sft case show ID --json')
+  expect(start.doctrine).toContain('shift_tasks(args=["settings"])')
   expect(start.doctrine).toContain('sft case edit --help')
   expect(start.doctrine).toContain('sft settings --json')
   const help = await tasksView(project)

@@ -63,13 +63,11 @@ import {
   START_TOOL,
   startSession,
   taskCounts,
-  TASKS_DESCRIPTION,
-  tasksView,
   TOOL,
   waitingNote,
   type WorkerWatch,
 } from '../../core/src'
-import { projectAt } from '../npm/store'
+import { projectAt } from '../../storage/node'
 import { hookMapRead, hookStarted, hookWrite, requireMainBinding } from './checkpoint'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
@@ -84,10 +82,7 @@ export const namespace = 'shift'
 const COLD_THREAD =
   'This thread was created before Shift started and keeps the tools it was created with. The other Shift tools arrive with a new thread in this project.'
 
-const extraTools = [
-  { name: 'unshift', description: 'Read the latest shift and resume from its letter.' },
-  { name: 'shift_tasks', description: TASKS_DESCRIPTION },
-]
+const extraTools = [{ name: 'unshift', description: 'Read the latest shift and resume from its letter.' }]
 
 // The namespace a thread is created with: the tools the project shows — the one that starts Shift where it has not
 // started — and the owner's own tools only where Shift runs.
@@ -356,12 +351,9 @@ export class Session {
       if (!project.started) {
         if (name !== START_TOOL) throw new Error(NOT_STARTED)
       } else if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
-      if (name === 'shift_tasks' || name === 'unshift') {
+      if (name === 'unshift') {
         await observeUsage(project, name)
         checkRole()
-      }
-      if (name === 'shift_tasks') return tasksView(project)
-      if (name === 'unshift') {
         const last = await resumeShift(project)
         if (last.prompt) await dropWaiting(this.loop, this.hookFile ? undefined : project, last.waiting)
         if (last.restored) return [await taskCounts(project), last.prompt].filter(Boolean).join('\n\n')
