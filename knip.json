@@ -4,7 +4,7 @@
     "adapters/*/hooks/register.ts",
     "adapters/*/types/index.d.ts",
     "adapters/*/test/observe-reads.mjs",
-    "adapters/*/{native,index,server,omp,tui}.ts",
+    "adapters/*/{native,index,server,omp,tui,host}.ts",
     "scripts/{build-web.mjs,check-packed-npm.ts,*.test.*}",
     "workspace/{project,docs-check,heading-slug}.ts",
     "workspace/web/start.js",

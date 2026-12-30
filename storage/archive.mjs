@@ -49,7 +49,7 @@ function request(raw) {
     if (typeof r[key] !== 'string') throw new Error(`${key} must be a string`)
     r[key] = r[key].toWellFormed()
   }
-  for (const key of ['deferRotation', 'completedOnly', 'upcoming', 'wait', 'expireWait', 'withIdentity']) {
+  for (const key of ['deferRotation', 'completedOnly', 'upcoming', 'wait', 'expireWait', 'withIdentity', 'exclusive']) {
     r[key] = raw[key] ?? false
     if (typeof r[key] !== 'boolean') throw new Error(`${key} must be a boolean`)
   }

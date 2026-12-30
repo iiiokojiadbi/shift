@@ -19,7 +19,7 @@ Host adapters and the workspace CLI send JSON archive requests to the bundled Bu
 
 In `context.db`, each new event references an immutable body by the SHA-256 digest of its serialized content. A write retains events by their logical size and removes unreferenced bodies in the same transaction. The reader still resolves older bodies by event ID. These [activity and context limits](workspace-context.md#session-context-and-activity) apply independently of the saved shift archive.
 
-The host supplies capabilities. The caller's verified role and [client profile](workflow.md#client-profiles) limit the capabilities available to that session. All adapters ship together. Use `registerShift` from `core/src/tools/adapter.ts` to bind the current caller to a prefix of these modules.
+The host supplies capabilities. The caller's verified role and [client profile](workflow.md#client-profiles) limit the capabilities available to that session. The bundled adapters ship together. External integrations can start [sft-host](stdio.md), which calls the same archive module in its Bun process and keeps usage counts in memory by default. Use `registerShift` from `core/src/tools/adapter.ts` to bind the current caller to a prefix of these modules.
 
 | Last module supplied | Profile | Host responsibilities |
 |---|---|---|

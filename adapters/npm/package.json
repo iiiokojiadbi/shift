@@ -37,6 +37,8 @@
     "pi/worker.ts",
     "reminders.ts",
     "store.ts",
+    "host.ts",
+    "host",
     "core",
     "README.md",
     "LICENSE"
@@ -69,6 +71,7 @@
     }
   },
   "bin": {
+    "sft-host": "host.ts",
     "sft": "workspace/cli.mjs"
   },
   "engines": {

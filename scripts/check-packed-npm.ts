@@ -60,6 +60,7 @@ try {
     'codex/hooks/hooks.json',
     'mcp-servers.json',
     man.bin.sft,
+    man.bin['sft-host'],
   ])
     assert.ok((await stat(join(root, path))).isFile())
   for (const path of ['hooks/core', 'tests', '.claude-plugin/types']) await assert.rejects(stat(join(root, path)), { code: 'ENOENT' })
@@ -79,6 +80,13 @@ try {
     JSON.parse(run('bun', [join(root, 'archive/cli.mjs'), join(project, '.shift/history.db')], project, JSON.stringify(req)))
   archive({ action: 'working-write', changes: { board: { text: 'Shared goals' }, decisions: { text: 'Verbatim rule' } } })
   assert.equal(archive({ action: 'working-list' })['decisions'].text, 'Verbatim rule')
+  const hello = run(
+    'bun',
+    ['--no-env-file', '--no-install', join(root, man.bin['sft-host'])],
+    dir,
+    JSON.stringify({ version: 1, id: 'probe', op: 'hello' }) + '\n',
+  )
+  assert.equal(JSON.parse(hello).result.version, 1)
   const bin = join(dir, 'node_modules/.bin/sft')
   const cli = (...args: string[]) =>
     JSON.parse(

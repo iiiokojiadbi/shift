@@ -280,7 +280,7 @@ export function clientProfile(host: ContextHost, text?: string, override?: strin
 }
 
 // Validate the shared file even when this client does not use named roles.
-export function clientPolicy(host: ContextHost, text?: string, override?: string, agentName?: string): ClientPolicy {
+export function clientPolicy(host: ContextHost | 'stdio', text?: string, override?: string, agentName?: string): ClientPolicy {
   const disabled: ClientPolicy = { profile: 'off' }
   if (override && override !== 'sub' && override !== 'auto') return disabled
   const file = readSections(text ?? '')
@@ -303,7 +303,12 @@ export function clientPolicy(host: ContextHost, text?: string, override?: string
         }
         continue
       }
-      if (!table || !CONTEXT_HOSTS.some(id => id === name) || (value !== 'auto' && value !== 'sub' && value !== 'off')) return disabled
+      if (
+        !table ||
+        (name !== 'stdio' && !CONTEXT_HOSTS.some(id => id === name)) ||
+        (value !== 'auto' && value !== 'sub' && value !== 'off')
+      )
+        return disabled
       if (name === host) policy.profile = value
     }
   }

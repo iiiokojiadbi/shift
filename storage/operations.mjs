@@ -52,6 +52,8 @@ const access = {
   'native-shift': write,
   'window-cut': write,
   'native-current': read,
+  'pending-host': { ...read, empty: () => null },
+  'native-result': { ...read, empty: () => null },
   begin: initialize,
   finish: write,
   received: write,
@@ -391,6 +393,7 @@ function begin(store, r) {
   const initial = initialID(r)
   const channel = r.session && contentID(recordKey('letter', r.session))
   const about = r.about
+  if (r.exclusive && (!channel || store.waiting.get(r.session))) throw Error('A shift is awaiting delivery in this session.')
   checkSnapshot(r)
   for (const [, entry] of store.shifts.entries(true)) {
     if (entry.key !== r.key && entry.state !== 'pending') continue
@@ -398,7 +401,10 @@ function begin(store, r) {
       if (entry.key === r.key) throw Error('shift request key already used by another letter channel')
       continue
     }
-    if (entry.initial === initial) return entry.id
+    if (r.exclusive && entry.key === r.key && entry.state !== 'pending') throw Error('Shift request already closed.')
+    if (entry.initial === initial && (!r.exclusive || entry.key === r.key)) return entry.id
+    if (r.exclusive && entry.state === 'pending' && entry.letterSource?.channel === channel)
+      throw Error('Another shift is pending in this session.')
     if (entry.key === r.key) throw new Error('shift request key already used for different records')
   }
   if (r.expected !== undefined) {
@@ -437,6 +443,7 @@ function finish(store, r) {
     }
     return entry.id
   }
+  if (r.exclusive && r.wait && store.waiting.get(r.session)) throw Error('A different shift is awaiting delivery in this session.')
   if (entry.state === 'unsettled' && r.state === 'failed') throw new Error('cannot discard an unsettled letter')
   if (Object.keys(r.files).length) throw new Error('snapshot files are fixed at acceptance')
 
@@ -606,6 +613,25 @@ export function transact(store, r) {
     case 'window-cut':
       skipActivity(store, r)
       return ''
+    case 'pending-host': {
+      const channel = contentID(recordKey('letter', r.session))
+      for (const [, entry] of store.shifts.entries(true)) {
+        if (entry.state === 'pending' && entry.letterSource?.channel === channel && entry.key === r.key)
+          return { id: entry.id, identity: entry.initial }
+      }
+      return null
+    }
+    case 'native-result': {
+      // A snapshot can outlive the short activity window. An older revision still proves this boundary ran.
+      const key = JSON.stringify(['native', r.session, r.boundary])
+      const channel = contentID(recordKey('letter', r.session))
+      for (const [, entry] of store.shifts.entries(true)) {
+        if (entry.key !== key || entry.state !== 'complete' || entry.letterSource?.channel !== channel) continue
+        const source = privateLetter(store, r.session)
+        return source?.revision === entry.letterSource.revision ? { snapshot: { id: entry.id, revision: source.revision } } : {}
+      }
+      return seenBoundary(store, r) ? {} : null
+    }
     case 'native-current':
       return nativeCurrent(store, r)
     case 'native-shift': {

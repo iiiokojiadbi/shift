@@ -101,6 +101,8 @@ When all suites are needed, the workspace and app server suites run alongside a 
 
 ## Tests
 
+For the [stdio interface](stdio.md) run `bun test adapters/npm/test/host.test.ts`. The process test uses temporary projects and a private home. The installed package check exercises the published entry point.
+
 Bun runs each test file with a fresh global object and module registry. The multi-file suites use `--isolate` or `--parallel`, which implies it. Tests in the same file still share state. Use `onTestFinished` for per-test cleanup and `afterAll` for shared resources. To check order dependence, run `bun test --isolate --randomize --seed=192 core/test`.
 
 A Git hook can point a temporary project's Git commands at the checkout being committed, even with `git -C`. For tests that use Git directly or through a client, pair `beforeAll(isolateGit)` with `afterAll(cleanup)` from [scratch.ts](../adapters/npm/test/scratch.ts). `isolateWorkspace` and `isolateClients` already include this protection. Keep the hook's environment intact for staging.

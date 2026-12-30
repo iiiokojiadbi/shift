@@ -21,7 +21,7 @@ const here = import.meta.dirname
 const checkout =
   basename(here) === 'npm' && basename(dirname(here)) === 'adapters' && existsSync(resolve(here, '../../scripts/pack-npm.ts'))
 const workspace = resolve(here, checkout ? '../../workspace/cli.mjs' : 'workspace/cli.mjs')
-const archive = resolve(here, checkout ? '../../storage/cli.mjs' : 'archive/cli.mjs')
+export const archive = resolve(here, checkout ? '../../storage/cli.mjs' : 'archive/cli.mjs')
 
 export async function runArchive(executable: string, bin: string, cwd: string, root: string, request: string) {
   const child = promisify(execFile)(executable, ['--no-env-file', '--no-install', bin, resolve(root, '.shift/history.db')], {

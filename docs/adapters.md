@@ -12,6 +12,8 @@ Use the [host adapter checklist](adding-a-host.md) to connect a client or suppor
 
 ## Slots
 
+An external host can use the [local stdio interface](stdio.md) to register the supported modules. The integration checks roles, admission and native history events in its own host.
+
 Shift supports interactive terminal sessions, including an agent working autonomously between user messages. The launch mode determines whether the adapter runs. An idle terminal, a redirected plugin stream and an SDK-origin message inside a TUI session do not identify a headless client.
 
 If the host cannot identify the current launch reliably, keep the adapter available to the terminal. These checks do not prevent other clients or tools from accessing project files.

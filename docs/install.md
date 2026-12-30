@@ -76,6 +76,8 @@ Update with `opencode plugin update` and restart the server.
 
 ### Workspace CLI
 
+The same npm installation provides [sft-host](stdio.md) for local adapters. Keep the process private to the calling host.
+
 Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. Run `sft` for help and [open the workspace](workspace.md#open-a-project) with `sft web`.
 
 ## Upgrade an existing project

@@ -42,7 +42,7 @@ All roles learn to choose a file, open the relevant annotation and check its evi
 
 For [cases and epics](project-memory.md#board-and-project-tasks), give the helper the ID when possible. It can call `shift_read(case="CASE-1")` or find a card with `shift_read(case="list")`. Without Shift tools, use `sft case list` and `sft case show ID --json` if available, or ask the main agent for the relevant information. All helpers, including editors of shared knowledge, must treat cards as read-only. Send the result to the main agent. Never comment, reply, create, move, link, archive or otherwise change a card through any interface.
 
-For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/context/observations.ts) in `CONTEXT_HOSTS`. Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
+For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/context/observations.ts) in `CONTEXT_HOSTS` and `stdio` for [external hosts](stdio.md). Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
 
 ```toml
 [clients]

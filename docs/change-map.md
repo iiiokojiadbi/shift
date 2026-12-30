@@ -314,6 +314,8 @@ Interpolate the same constant that validation uses into the instructions. Keep d
 
 ### New hosts
 
+For external clients follow the [stdio contract](stdio.md) from [input framing](../adapters/npm/host.ts) through [role and project selection](../adapters/npm/host/session.ts) to [history confirmation](../adapters/npm/host/transition.ts). Check [process recovery](../adapters/npm/test/host.test.ts) with the package check below.
+
 Keep command entries and modules loaded by URL in [Knip](../knip.json). Update the [package inventory](../scripts/workspace-files.ts) and [npm files](../adapters/npm/package.json) when adding entry points. [Assembly](../scripts/pack-npm.ts) and the [installed package check](../scripts/check-packed-npm.ts) validate [relative imports](../scripts/package-imports.ts) inside the package.
 
 For a new harness or launch mode, follow the [host adapter checklist](adding-a-host.md). Register only the modules supported by the active session.
