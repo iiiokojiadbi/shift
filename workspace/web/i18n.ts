@@ -6,6 +6,7 @@ import en from './locales/en'
 import ru from './locales/ru'
 
 type Messages = typeof en
+type PluralKey<Key> = Key extends `${infer Stem}_one` ? Stem : never
 export const languageNames: Record<Language, string> = { ru: 'Русский', en: 'English' }
 const translations: Record<Language, Messages> = { en, ru }
 const i18n = i18next.createInstance()
@@ -18,7 +19,7 @@ void i18n.init({
 const [locale, setLocale] = createSignal<Language>('ru')
 
 export { locale }
-export function t(key: keyof Messages, values?: Record<string, number | string>) {
+export function t(key: keyof Messages | PluralKey<keyof Messages>, values?: Record<string, number | string>) {
   return i18n.t(key, { ...values, lng: locale(), interpolation: { escapeValue: false } })
 }
 export function configure(settings: Settings) {

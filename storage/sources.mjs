@@ -1,9 +1,10 @@
-// Private evidence for one claim. A short map address is never a proof.
-// Keep only selectors and fingerprints. Even a moved line must still match
-// its context before the old confirmation can be used.
 import { randomUUID } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+// Private evidence for one claim. A short map address is never a proof.
+// Keep only selectors and fingerprints. Even a moved line must still match
+// its context before the old confirmation can be used.
+import { trackNote } from './activity.mjs'
 import { agentName } from './documents/anchors.mjs'
 import { checkSettings, glossaryText } from './documents/files.mjs'
 import { compare, isCurrent, lostEvidence, measurements, placeColumns, preparePlaces, selectedBytes } from './places.mjs'
@@ -275,6 +276,7 @@ export function prepareSource(db, store, request) {
     if (remove) writer.bindings.delete(id)
     else writer.bindings.set(id, { id, path, section, reason, tree, ...placeColumns(places, proof.owner), at, revision: randomUUID() })
     touchNote(writer, path, request)
+    if (name && sources.some(source => !source.routeOnly)) trackNote(writer, request, name, 'confirmed')
     return { path, section, removed: remove, at }
   }
   return { preview, publish }

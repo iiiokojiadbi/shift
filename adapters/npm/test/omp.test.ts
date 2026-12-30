@@ -725,6 +725,10 @@ test.each(['tool', 'replacement', 'tool then replacement'])(
   'a resumed run releases pending on %s and allows a fresh shift',
   async event => {
     const h = await terminal()
+    const mark = { annotation: 'new', replacement: 'Before handoff.' }
+    const preview = await h.execute('shift_record', { action: 'prepare', ...mark })
+    const revision = JSON.stringify(preview).match(/n-[0-9a-f-]+:[0-9a-f]+/)![0]
+    await h.execute('shift_record', { action: 'annotate', ...mark, revision })
     await h.request('wait')
     await h.emit('agent_end', { willContinue: true })
     expect((await h.record()).state).toBe('pending')
@@ -747,6 +751,8 @@ test.each(['tool', 'replacement', 'tool then replacement'])(
     await h.end()
     expect(h.sent).toHaveLength(0)
     await until(() => h.entries.some(row => row.customType === 'shift:wait' && JSON.stringify(row.data).includes('s-0000000000000002')))
+    const history = JSON.parse(await nodeStore.archive!(h.ctx.cwd, JSON.stringify({ action: 'list', key: 'activity' })))
+    expect(history.entries.at(-1).stats.created).toBe(event === 'tool' ? 1 : 0)
     expect(h.calls[0]).not.toHaveProperty('mode')
   },
 )

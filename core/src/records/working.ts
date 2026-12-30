@@ -51,7 +51,7 @@ export function workingCall(p: Project, request: { action: 'working-list'; key: 
 export function workingCall(p: Project, request: { action: 'working-list'; session: string; key?: never }): Promise<Current>
 export function workingCall(
   p: Project,
-  request: { action: 'working-write'; session: string; changes: Current; origin?: Origin },
+  request: { action: 'working-write'; session: string; changes: Current; origin?: Origin; channel?: string | undefined },
 ): Promise<Current>
 export function workingCall(p: Project, request: Record<string, unknown>): Promise<unknown> {
   return archiveCall(p, request)
@@ -93,8 +93,8 @@ export class WorkingRecords {
     readonly session: string,
   ) {}
 
-  placeReader() {
-    return placeReader(this.project)
+  placeReader(view = this.project) {
+    return placeReader(view)
   }
 
   // Never publish an old read or write into a new catalog. Each operation
@@ -245,10 +245,10 @@ export class WorkingRecords {
   }
 
   saved = new Map<string, string>()
-  async put(changes: Current, session = this.session, origin?: Origin) {
+  async put(changes: Current, session = this.session, origin?: Origin, channel?: string) {
     const view = await this.snapshot()
     for (const name of Object.keys(changes)) if (name.startsWith('#') && !view.marks.has(name)) throw Error('Annotation unavailable.')
-    const updated = await workingCall(this.project, { action: 'working-write', session, changes, origin })
+    const updated = await workingCall(this.project, { action: 'working-write', session, changes, origin, channel })
     // A successful write belongs to its caller even if access changed in flight.
     if (!view.current()) return updated
     for (const name of Object.keys(changes)) {

@@ -1,9 +1,10 @@
-// Only the host can supply visible files. Store the identity, never the machine path.
+// Project evidence stores identities. Only the local owner catalog maps them to installed files.
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { physical } from './documents/files.mjs'
 import { contentID } from './records.mjs'
+import { openStore } from './sqlite.mjs'
 
 const identity = file => contentID(realpathSync(file))
 export function availableSkills(entries) {
@@ -57,6 +58,51 @@ function globalDatabase(create = false) {
   return join(root, '.shift', 'history.db')
 }
 
+// This catalog is private to the owner. Agent lookups use only the files
+// supplied by the host on this call. The workspace never accepts a path.
+function catalogFile(create = false) {
+  return join(dirname(dirname(globalDatabase(create))), 'installations.db')
+}
+
+export function rememberSkills(entries, paths) {
+  let db
+  try {
+    const confirmed = availableSkills(entries).filter(
+      skill => skill.scope === 'global' && paths.some(path => path.startsWith(prefix(skill))),
+    )
+    if (!confirmed.length) return
+    db = openStore(catalogFile(true), false, { busyTimeout: 150 })
+    db.transactionSync(() => {
+      for (const { key, file, name } of confirmed) {
+        const previous = db.get(key)
+        const label =
+          name === 'selected' ? previous?.name || (basename(file) === 'SKILL.md' ? basename(dirname(file)) : basename(file, '.md')) : name
+        if (label && !/[\\/:\p{Cc}]/u.test(label) && (previous?.file !== file || previous?.name !== label))
+          db.putSync(key, { name: label, file })
+      }
+    })
+  } finally {
+    db?.close()
+  }
+}
+
+export async function ownerSkills(call) {
+  const file = catalogFile()
+  if (!lstatSync(file, { throwIfNoEntry: false })) return { skills: [], index: [] }
+  const db = openStore(file, true)
+  let rows
+  try {
+    rows = db.read(() => Array.from(db.getRange()))
+  } finally {
+    db.close()
+  }
+  const entries = rows.flatMap(({ key, value }) => {
+    const [skill] = availableSkills([{ ...value, scope: 'global' }])
+    return skill?.key === key ? [skill] : []
+  })
+  return skillView(entries, call)
+}
+
 const prefix = skill => '@skills/' + skill.key + '/'
 const belongs = (item, skill) => item.paths.length > 0 && item.paths.every(path => path.startsWith(prefix(skill)))
 export async function skillView(entries, call) {
@@ -98,7 +144,9 @@ export async function globalNote(file, input, revision, call) {
   const view = await skillView([skill], call)
   if (!input) {
     if (revision) throw Error('Supply the same input with the preview revision.')
-    return view.index.length ? skillReport({ skills: [skill], selected: view.index, projection: 'full' }, call) : []
+    const notes = view.index.length ? await skillReport({ skills: [skill], selected: view.index, projection: 'full' }, call) : []
+    rememberSkills([skill], [prefix(skill)])
+    return notes
   }
   const { id = 'new', text, places = [{}], previous, remove = false, ...rest } = input
   if (Object.keys(rest).length || !Array.isArray(places) || !places.length || typeof remove !== 'boolean')
@@ -141,5 +189,12 @@ export async function globalNote(file, input, revision, call) {
   }
   const action = revision ? 'annotation-save' : 'annotation-preview'
   const result = await call(db, { action, ...fields, revision })
+  if (revision && !remove) {
+    try {
+      rememberSkills([skill], [prefix(skill)])
+    } catch {
+      /* A saved note must retain its successful receipt. */
+    }
+  }
   return { ...result, id: result.id === 'new' ? 'new' : 'G' + result.id, ...(remove && !revision && { revision: previous }) }
 }

@@ -100,6 +100,7 @@ export function view(db, name, config, transaction) {
           ? entry.about
           : entry.about.replace(/^description: .*$/m, 'description: Letter omitted').replace(/^session: .*$/m, 'session: restored'),
         completion: entry.completion,
+        activity: entry.activity,
         places: entry.places,
         files: records,
       })

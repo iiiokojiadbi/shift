@@ -9,6 +9,7 @@ import {
   projectView,
   sessionPreview,
   shiftView,
+  skillView,
   workspaceProject,
   workspaceSettings,
 } from '../project.mjs'
@@ -64,7 +65,7 @@ export function routes({ catalog, port, origin, archive }) {
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
       const match =
-        /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|builtins|decisions|map|records|instructions|document|code|history|contexts|sizes|backup)$/.exec(
+        /^\/api\/project\/([a-f0-9-]+)\/(skills|settings|cases|ideas|builtins|decisions|map|records|instructions|document|code|history|contexts|sizes|backup)$/.exec(
           url.pathname,
         )
       const project = match && (await registeredProject(match[1]))
@@ -94,6 +95,17 @@ export function routes({ catalog, port, origin, archive }) {
         return saved
       }
       if (req.method === 'GET') {
+        if (section === 'skills') {
+          if ([...url.searchParams.keys()].some(key => key !== 'id' && key !== 'revision'))
+            return send(400, { error: 'Unknown skill selector.' })
+          try {
+            const result = await skillView(current, id ?? undefined, url.searchParams.get('revision') ?? undefined)
+            if (!result) return send(404, { error: 'Skill annotation unavailable.' })
+            return send(200, result)
+          } catch {
+            return send(503, { error: 'Skill annotations unavailable.' })
+          }
+        }
         if (section === 'backup') {
           const dir = join(project.root, '.shift')
           try {

@@ -412,7 +412,7 @@ export async function runHook(
       const boundary = JSON.stringify([transcript, size, input.turn_id])
       if (state.lastRecovery !== boundary) {
         delete state.nativeOffer
-        const snapshot = await nativeShift(project, boundary).catch(() => undefined)
+        const snapshot = await nativeShift(project, boundary, 'codex').catch(() => undefined)
         const context = await nativeContext(project, snapshot).catch(() => undefined)
         const recovery = context || (await workingLetterHint(project))
         if (recovery) notes.push(context ?? wrap({ kind: 'hint', body: recovery }))

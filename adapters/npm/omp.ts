@@ -402,11 +402,11 @@ export default function shift(omp: OmpPort, todoSettings = loadTodoSettings, mar
       if (main && branch && !own) {
         const interrupted = branch.busy || !!(await branch.read()).note
         await branch.interruptPending(OMP_REPLACED)
-        if (interrupted || !branch.current || !id || event.fromExtension) return
+        if (!branch.current) return
         const next = gauge
         const project = await branch.project()
         if (!branch.current || gauge !== next || roleFor(ctx) !== 'main') return
-        const saved = await nativeShift(project, id).catch(() => undefined)
+        const saved = await nativeShift(project, id, 'omp', !interrupted && !!id && !event.fromExtension).catch(() => undefined)
         if (saved && branch.current && gauge === next) {
           gauge = { ...letGoGauge(true, saved), nativeCue: cue }
           omp.appendEntry(nativeEntry, saved)

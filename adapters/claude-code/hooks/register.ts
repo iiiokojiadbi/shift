@@ -837,7 +837,8 @@ async function resetHistory($: EngineInterface, automatic: boolean) {
   await forgetLimit($)
   const project = await projectOf($)
   const state = await loopOf($).read()
-  const saved = automatic && !state.pending && !state.letting ? await nativeShift(project).catch(() => undefined) : undefined
+  const saved =
+    !state.pending && !state.letting ? await nativeShift(project, undefined, 'claude-code', automatic).catch(() => undefined) : undefined
   await update($, gauge, () => letGoGauge(automatic, saved))
   await loadFiles($, project, sessionDoctrine(project.settings).doctrine, false)
 }

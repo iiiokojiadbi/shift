@@ -223,9 +223,19 @@ test('a status edit omits values normalized by the browser and preserves explici
 })
 
 test('both interfaces have the same labels and interpolation slots', () => {
-  expect(Object.keys(ru).sort()).toEqual(Object.keys(en).sort())
   const slots = (s: string) => s.match(/\{\{\w+\}\}/g)?.sort()
-  for (const key of Object.keys(en) as (keyof typeof en)[]) expect(slots(ru[key])).toEqual(slots(en[key]))
+  const expected = new Set(Object.keys(en))
+  for (const key of Object.keys(en) as (keyof typeof en)[]) {
+    expect(slots(ru[key])).toEqual(slots(en[key]))
+    if (!key.endsWith('_one')) continue
+    const stem = key.slice(0, -4)
+    for (const category of new Intl.PluralRules('ru').resolvedOptions().pluralCategories) {
+      const form = stem + '_' + category
+      expected.add(form)
+      expect(slots(ru[form as keyof typeof ru])).toEqual(slots(en[key]))
+    }
+  }
+  expect(Object.keys(ru).sort()).toEqual([...expected].sort())
 })
 
 test('Markdown renders GFM without raw HTML, executable links or image requests', () => {

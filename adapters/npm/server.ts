@@ -1176,7 +1176,7 @@ const plugin: Definition = {
             (await sessionRole(data.sessionID)) === 'main'
           ) {
             const next = session.gauge
-            const saved = await nativeShift(await projectAt(root, data.sessionID), event.id).catch(() => undefined)
+            const saved = await nativeShift(await projectAt(root, data.sessionID), event.id, 'opencode').catch(() => undefined)
             if (saved && session.gauge === next) session.gauge = { ...next, native: saved }
           }
           session.fill = undefined

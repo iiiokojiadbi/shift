@@ -177,7 +177,25 @@ test('native history restores an opted-in letter without making it a wait', asyn
   const request = call(root)
   const session = 'main'
   const letter = 'Native history fixture'
-  await request({ action: 'working-write', session, changes: { letter: { text: letter, revision: '' } } })
+  const channel = 'private-channel'
+  const settings = 'schema_version = 4\n'
+  const input = { settings, id: 'new', replacement: 'First', places: [], detach: [] }
+  const preview = await request({ ...input, action: 'annotation-preview' })
+  const note = await request({ ...input, action: 'annotation-save', revision: preview.revision })
+  writeFileSync(join(root, 'check.txt'), 'Check')
+  const binding = { path: '.shift/annotations/1.md', reason: 'Checked.', sources: [{ path: 'check.txt' }] }
+  const bind = { settings, channel, origin: 'Main', binding, internal: note.id, ownerRevision: note.revision }
+  const confirm = await request({ ...bind, action: 'source-preview' })
+  await request({ ...bind, action: 'source-save', revision: confirm.revision })
+  const current = (await request({ action: 'working-list' }))[note.id]
+  await request({
+    action: 'working-write',
+    origin: 'Main',
+    channel,
+    session,
+    changes: { [note.id]: { text: 'New', revision: current.revision } },
+  })
+  await request({ action: 'working-write', origin: 'Main', channel, session, changes: { letter: { text: letter, revision: '' } } })
   const records = await request({ action: 'working-list', session })
   const expected = Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.revision]))
   const id = await request({
@@ -185,10 +203,11 @@ test('native history restores an opted-in letter without making it a wait', asyn
     session,
     delivery: session,
     file: 'letter',
+    channel,
     key: 'first-boundary',
     expected,
     about: '---\nafter: native\nresult: shifted by the host\n---',
-    files: { board, letter },
+    files: { board, letter, [note.id]: 'New' },
     limit: 10,
   })
   assert.ok(id)
@@ -197,6 +216,16 @@ test('native history restores an opted-in letter without making it a wait', asyn
   await restore(info(dir).repository, target)
   const saved = await call(target)({ action: 'read', id })
   assert.equal(saved.files.letter, letter)
+  assert.doesNotMatch(git(info(dir).repository, 'log', '-p'), /private-channel|activityKey|activity:channel/)
+  assert.deepEqual((await call(target)({ action: 'read', id, key: 'activity' })).activity, {
+    notes: [{ id: note.id, confirmed: 1, edited: 1 }],
+    paths: [],
+    touched: 1,
+    created: 0,
+    edited: 1,
+    confirmed: 1,
+    files: 0,
+  })
   assert.equal((await call(target)({ action: 'waiting', session })).id, '')
   assert.equal(await call(target)({ action: 'letter-state', session }), 'unknown')
 })

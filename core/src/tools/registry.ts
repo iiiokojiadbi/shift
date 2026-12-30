@@ -27,7 +27,7 @@ import {
 import { fromRoot, normalize } from '../paths'
 import { historyAction } from '../project/archive'
 import { backupReport } from '../project/backup'
-import { type Project, startProject } from '../project/load'
+import { activityChannel, type Project, startProject } from '../project/load'
 import { keepRecordsOut, staleLayout } from '../project/privacy'
 import { MAIN_SHIFT_TOOLS, type ShiftRole } from '../project/role'
 import { docRoots, type Settings } from '../project/settings'
@@ -323,7 +323,11 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
       return { deny: MAIN_SHIFT_TOOLS }
     }
     if (row.name === START_TOOL) return 'status' in call ? row.run(raw, call) : { deny: MAIN_SHIFT_TOOLS }
-    const project = await call.project()
+    const loaded = await call.project()
+    const project =
+      role === 'main' && (row.name === RECORD_TOOL || row.name === TOOL)
+        ? { ...loaded, activityChannel: activityChannel(loaded, call.host) }
+        : loaded
     if (!project.started) return { deny: NOT_STARTED }
     if (!project.settings.enabled) return { deny: project.problem ?? DISABLED }
     if (row.docs && docRoots(project.settings.docs).length === 0) return { deny: 'No documentation is configured for Shift.' }

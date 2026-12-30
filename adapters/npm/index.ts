@@ -900,12 +900,11 @@ export default function shift(pi: ExtensionAPI): void {
     carried = suggested
     mapFile = undefined
     looks = { ...looks, map: undefined, mapNotes: [] }
-    if (role !== 'main' || !automatic || loop.pending || loop.letting) return
+    if (role !== 'main' || loop.pending || loop.letting) return
     const branch = generation
-    if (event.fromExtension) return
     const project = await branchProject(ctx)
     if (branch !== generation || gauge !== next || role !== 'main') return
-    const saved = await nativeShift(project, id).catch(() => undefined)
+    const saved = await nativeShift(project, id, 'pi', automatic && !event.fromExtension).catch(() => undefined)
     if (saved && branch === generation && gauge === next) {
       gauge = letGoGauge(true, saved)
       pi.appendEntry(nativeEntry, saved)

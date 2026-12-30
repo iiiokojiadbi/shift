@@ -198,7 +198,7 @@ async function prepareRecord(
   // already saved, so the same request can finish cleaning up without a write.
   const expected = action === 'apply' && r.text === next && r.revision ? r.revision : revision
   return async () => {
-    const written = await w.put({ [name]: { text: next, revision: expected } }, undefined, worker ? 'Worker' : 'Main')
+    const written = await w.put({ [name]: { text: next, revision: expected } }, undefined, worker ? 'Worker' : 'Main', p.activityChannel)
     const saved = written[name]
     if (!saved) throw new Error('Missing record after write.')
     const budget = name === NAMES.decisions ? await decisionSnapshot(p, saved.text) : undefined

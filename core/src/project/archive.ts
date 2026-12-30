@@ -9,7 +9,22 @@ export { isSaved } from '../layout'
 export const ARCHIVE_DB = `${DIR}/history.db`
 export const hasArchive = (p: Project) => p.store.exists(`${p.root}/${ARCHIVE_DB}`)
 
+export type WindowTotals = {
+  touched: number
+  created: number
+  edited: number
+  confirmed: number
+  files: number
+  partial?: boolean
+}
+export type WindowActivity = WindowTotals & {
+  notes: { id: string; created?: number; edited?: number; confirmed?: number }[]
+  paths: { path: string; updated: boolean }[]
+}
+
 export type SavedEntry = {
+  stats?: WindowTotals
+  activity?: WindowActivity
   initial?: string
   receipt?: { session: string; at: string }
   completion?: number
@@ -41,7 +56,7 @@ export async function archiveCall<T>(p: Project, request: Record<string, unknown
     request = { ...request, skills: p.skills.skills }
   return JSON.parse(await p.store.archive(p.root, JSON.stringify(request)))
 }
-export async function savedEntries(p: Project, options: { key?: 'sizes'; letters?: number } = {}): Promise<SavedEntry[]> {
+export async function savedEntries(p: Project, options: { key?: 'sizes' | 'activity'; letters?: number } = {}): Promise<SavedEntry[]> {
   return (await listHistory(p, options)).entries
 }
 
@@ -76,11 +91,11 @@ export function retention(project: Project) {
   return project.problem ? { deferRotation: true } : { limit: historyWindow(project.settings), expireWait: true }
 }
 
-export async function readSaved(p: Project, id: string, file?: string, key?: 'delivery' | 'cleanup'): Promise<SavedEntry> {
+export async function readSaved(p: Project, id: string, file?: string, key?: 'delivery' | 'cleanup' | 'activity'): Promise<SavedEntry> {
   if (!isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
   const entry = await archiveCall<SavedEntry & { places?: Record<string, string[]> }>(p, { action: 'read', id, key, file })
   if (p.store.nativeRecords) {
-    const visible = p.working?.placeReader()
+    const visible = p.working?.placeReader(p)
     for (const name of Object.keys(entry.files)) {
       if (name.startsWith('#') && (!entry.places?.[name] || !(await visible?.(entry.places[name]!)))) delete entry.files[name]
     }

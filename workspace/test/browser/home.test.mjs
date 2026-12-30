@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, rename, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describeFixture, writeFixture } from '../../../core/test/project-fixture.ts'
 import { archiveCall } from '../../../storage/archive.mjs'
 import { freshWorkspace, test } from './fixture.mjs'
@@ -157,7 +159,7 @@ test('the map and timeline share one scroll position under both side lists', asy
   await page.setViewportSize({ width: 375, height: 680 })
   await page.locator('[data-column=notes] h2 button').press('Enter')
   await page.getByRole('button', { name: 'К списку' }).click()
-  const note = page.locator('[data-list-items=notes] button').first()
+  const note = page.locator('[data-list-items=notes] [data-index] button').first()
   await note.press('Enter')
   await page.locator('[data-preview] article').getByText('Проверка 1', { exact: true }).waitFor()
   await page.getByRole('tab', { name: 'Аннотации' }).click()
@@ -855,4 +857,113 @@ test('when a session drops out of the journal it cannot silently reapply its fil
   await refresh([b, a])
   assert.equal(await items.count(), 2)
   assert.equal(await page.getByRole('button', { name: /Все сессии/ }).getAttribute('aria-pressed'), 'true')
+})
+
+test('window counts and skill notes use the archive and align with the first canvas row', async () => {
+  const { page, url, cwd, run } = await freshWorkspace()
+  const cli = fileURLToPath(new URL('../../../storage/cli.mjs', import.meta.url))
+  const call = input =>
+    JSON.parse(
+      execFileSync(process.execPath, [cli, join(cwd, '.shift/history.db')], {
+        env: { ...process.env, XDG_STATE_HOME: join(cwd, 'private') },
+        encoding: 'utf8',
+        input: JSON.stringify(input),
+      }),
+    )
+  await mkdir(join(cwd, 'docs'))
+  for (let n = 0; n < 24; n++) await writeFixture(join(cwd, 'docs', 'check-' + n + '.md'), '# Example')
+  const channel = 'one'
+  const file = join(cwd, 'check/SKILL.md')
+  await mkdir(join(cwd, 'check'))
+  await writeFile(file, '# Проверка\n\nСверьте результат.')
+  const body = join(cwd, 'addition.json')
+  await writeFile(body, JSON.stringify({ text: '# Проверка версии\n\nТекст общей пометки.' }))
+  const plan = run('skill', file, '--from', body)
+  run('skill', file, '--from', body, '--revision', plan.revision)
+  const { skills } = await call({ action: 'skill-view', skills: [{ name: 'check', scope: 'global', file }] })
+  const add = async (replacement, places = []) => {
+    const fields = { settings: 'schema_version = 4', channel, origin: 'Main', id: 'new', replacement, places, detach: [] }
+    const { revision } = await call({ ...fields, action: 'annotation-preview', skills })
+    return call({ ...fields, action: 'annotation-save', revision, skills })
+  }
+  await add('# На карте\n\nОписание.')
+  const path = '@skills/' + skills[0].key + '/SKILL.md'
+  const note = await add('# Локальная проверка\n\nТекст проектной пометки.', [{ path }])
+  const about = '---\ndescription: Сверили версию\nafter: native\n---'
+  const id = await call({
+    action: 'begin',
+    key: 'checked',
+    channel,
+    about,
+    files: { letter: 'Письмо', board: 'Доска', '#1': '# На карте', '#2': '# Локальная проверка' },
+  })
+  await call({ action: 'finish', id, state: 'complete', about, limit: 3 })
+  const base = new URL('/api/project/' + new URL(url).searchParams.get('project') + '/', url)
+  const get = part => page.request.get(base.href + part)
+  assert.equal((await get('skills?file=other.md')).status(), 400)
+  const data = await (await get('skills')).json()
+  assert.deepEqual(
+    data.rows?.map(row => row.id),
+    ['G#1', note.id],
+    JSON.stringify(data),
+  )
+  assert.ok(!JSON.stringify(data).includes(cwd) && !JSON.stringify(data).includes(skills[0].key))
+  assert.ok(data.rows.every(row => !row.text && !row.review))
+  const select = 'skills?id=%23' + note.id.slice(1) + '&revision=' + note.revision
+  assert.equal((await get(select + '-old')).status(), 404)
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await page.goto(url)
+  const column = page.locator('[data-column=notes]')
+  const shifts = page.locator('[data-column=shifts]')
+  await column.getByText('Проверка версии', { exact: true }).waitFor()
+  await shifts.getByText('2 новые').waitFor()
+  for (const width of [1920, 1440, 1280, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    if (width >= 1440) assert.ok(await column.getByText('К навыкам').isVisible())
+    const top = async element => (await element.locator('[data-index="0"]').first().boundingBox()).y
+    assert.ok(Math.abs((await top(column)) - (await top(shifts))) < 2, 'Aligned at ' + width)
+    assert.ok(await column.locator('.skill-selector').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Filter at ' + width)
+  }
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await shifts.getByText('2 новые').click()
+  await page.locator('[data-preview] .retro-line').getByText('Локальная проверка').waitFor()
+  await page
+    .locator('[data-preview] summary')
+    .getByText(/2 разные аннотации/)
+    .waitFor()
+  await page.locator('.back').click()
+  assert.ok(
+    await column.evaluate(node => {
+      const viewport = node.closest('[data-row-scroll]')
+      viewport.scrollTop = 200
+      return viewport.scrollTop > 0
+    }),
+  )
+  await column.getByRole('button', { name: 'К навыкам' }).click()
+  assert.equal(await column.evaluate(node => node.closest('[data-row-scroll]').scrollTop), 0)
+  await column.getByText('На карте', { exact: true }).waitFor({ state: 'hidden' })
+  await column.getByText('Проверка версии', { exact: true }).click()
+  const preview = page.locator('[data-preview]')
+  await preview.getByText('Текст общей пометки.').waitFor()
+  await preview.getByText('Все проекты').waitFor()
+  await page.locator('[data-list-items=notes]').getByText('Локальная проверка', { exact: false }).click()
+  await preview.getByText('Текст проектной пометки.').waitFor()
+  await preview.getByText('Этот проект').waitFor()
+  await page.locator('.back').click()
+  await page.route('**/skills', route => route.fulfill({ status: 503, json: { error: 'Unavailable' } }), { times: 1 })
+  await page.reload()
+  await column.getByText('На карте', { exact: true }).waitFor()
+  await column.getByRole('button', { name: 'К навыкам' }).click()
+  await column.locator('h2 button').click()
+  await page.locator('[data-section=notes]').getByText('Повторить').click()
+  await preview.getByText('Текст общей пометки.').waitFor()
+  await writeFile(file, '# Проверка\n\nНовая инструкция.')
+  await page.locator('[data-list-items=notes]').getByText('Локальная проверка', { exact: false }).click()
+  await preview.getByText(/подходит ли еще эта аннотация/).waitFor()
+  assert.ok((await (await get('skills')).json()).rows.every(row => row.review))
+  const moved = join(cwd, 'other.md')
+  await rename(file, moved)
+  await symlink(moved, file)
+  assert.equal((await get(select)).status(), 404)
+  assert.deepEqual((await (await get('skills')).json()).rows, [])
 })

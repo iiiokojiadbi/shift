@@ -86,6 +86,10 @@ A saved shift identifies its mode with one `after` field. Only an explicit `afte
 
 On confirmed automatic replacement, a valid private working letter can become a completed snapshot marked `after: native`. An unchanged letter revision does not generate repeated entries. Shift never creates a wait for this snapshot. It offers the matching letter only to its own main session and branch, with the current board. A changed board, later letter or competing wait can prevent automatic delivery. Check current records with `shift_read`. Use an explicit restore to inspect a saved snapshot.
 
+The [window summary on Home](workspace-context.md#read-saved-shifts) records counts by annotation ID and the paths of described files in the same transactions as the writes. Each client and private letter session has its own counts. Accepting a shift sets the cutoff. A definite failure rolls the counts back into the open window. An uncertain replacement keeps them separate. Automatic replacement ends the window even when a missing letter prevents a snapshot.
+
+Tracking keeps up to 64 recent open windows and 1,024 distinct IDs and file paths each per window. A missing baseline for an existing letter, an unresolved earlier shift or a truncated set can leave a partial window. Completed counts follow snapshot retention and the history backup option. Open counts stay local. Neither the letter nor the prepared prompt includes the summary.
+
 For a [user-requested shift](concept.md#the-loop), the agent prepares, reviews the records and saves the letter. It submits `shift(after="wait", review="updated")` if it changed reviewed material, or `review="no_changes_needed"` otherwise. A missing or invalid letter stops this request.
 
 An [early continuation](adapters.md#slots) uses `after="continue"`. The archive protects the letter until delivery. If the next turn cannot start, send a message in the same chat or restore the saved shift. A pending continuation never becomes an offer to take a wait from another chat.

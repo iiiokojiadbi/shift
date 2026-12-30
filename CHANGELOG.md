@@ -2,6 +2,18 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.97.0
+
+### Upgrade note
+
+- [Update the CLI](docs/install.md#workspace-cli) and the plugin, restart the workspace server and reload Home. Projects on 0.95.x and 0.96.x need no conversion. Older saved shifts have no activity counts.
+- To show earlier notes on an installed global skill, run `sft skill /path/to/SKILL.md` and reload Home.
+
+### Added
+
+- Under each completed shift, see how many annotations the main chat created, edited or confirmed and how many files it described. Select the shift to [review the work by annotation and file](docs/workspace-context.md#read-saved-shifts). The summary distinguishes repeated actions from distinct annotations.
+- Use **Skills** in the **Annotations** heading on Home to find [project and shared notes on installed global skills](docs/knowledge.md#supplement-an-installed-skill). Open a note to see where it applies and whether it needs review.
+
 ## 0.96.0
 
 ### Upgrade note

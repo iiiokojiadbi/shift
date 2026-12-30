@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { trackDescription } from './activity.mjs'
 import { checkSettings, fileSignature, physical } from './documents/files.mjs'
 import { contentID } from './records.mjs'
 
@@ -50,5 +51,6 @@ export function mapEntries(db, store, request) {
   const updated = rows.filter(row => row.path !== path)
   if (description) updated.push({ path, description, revision: 'e-' + randomUUID() })
   store.setProof(key, updated)
+  if (description && !path.endsWith('/') && previous?.description !== description) trackDescription(store, request, path, !!previous)
   return { entry: path, description, removed: !description }
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { trackDescription } from '../activity.mjs'
 import { contentID } from '../records.mjs'
 import { openStore } from '../store.mjs'
 import {
@@ -222,6 +223,8 @@ export function shadowOperation(history, store, r) {
   const versions = record.versions.filter(row => row !== current)
   versions.unshift({ digest, tree, hints: next, checkout: documentCheckout(root, path, r.checkout, current) })
   const updated = { ...record, revision: randomUUID(), versions }
+  const previous = saved.previousDescription ?? saved.description
+  if (seen.has('') && next.description && next.description !== previous) trackDescription(store, r, path, !!previous)
   return publish(updated)
 }
 

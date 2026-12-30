@@ -1,5 +1,6 @@
 import { createMemo, createSignal } from 'solid-js'
 import { shiftLabel } from '../../core/src/layout'
+import type { WindowActivity, WindowTotals } from '../../core/src/project/archive'
 import { shiftMetadata } from '../../core/src/shift/about'
 import { decisionPage } from '../decisions'
 import type { BoardProps, Card } from './board'
@@ -25,6 +26,7 @@ interface Row {
   label?: string
 }
 interface Snapshot {
+  stats?: WindowTotals
   about: string
   id: string
   state: string
@@ -40,6 +42,7 @@ export interface Home {
   position: {
     query: string
     scroll: number
+    skillsOnly?: boolean
     center?: { section: Section; fraction: number }
     section?: Section
     item?: string
@@ -60,7 +63,17 @@ export interface Home {
   follow: (href: string) => Promise<void>
   document: (path: string, section?: string, options?: { anchor?: string }) => Promise<void>
 }
+interface SkillRow {
+  id: string
+  skill: string
+  revision: string
+  targets: { skill: string; target: string }[]
+  title: string
+  review: boolean
+}
 export interface Item {
+  stats?: WindowTotals
+  skill?: SkillRow
   key: string
   title: string
   label?: string
@@ -86,7 +99,7 @@ export function shifts(rows: Snapshot[]): Item[] {
     const meta = shiftMetadata(row.about)
     const title = meta.get('description') || (row.about.startsWith('---') ? '' : row.about)
     const status = row.state && row.state !== 'complete' ? meta.get('result') || row.state : undefined
-    return { key: row.id, label: shiftLabel(row.id), title, status, at: meta.get('at') }
+    return { key: row.id, label: shiftLabel(row.id), title, status, stats: row.stats, at: meta.get('at') }
   })
 }
 
@@ -127,12 +140,11 @@ export function caseItem(row: Card, preferences: BoardProps['preferences']): Ite
   }
 }
 
-async function loadSection(home: Home, section: ReadableSection): Promise<Item[]> {
+async function loadSection(home: Home, section: Exclude<ReadableSection, 'notes'>): Promise<Item[]> {
   switch (section) {
     case 'files':
-    case 'notes':
       if (home.unavailable) throw Error(t('homeNoIndex'))
-      return mapRows(section === 'files' ? home.documents : home.notes)
+      return mapRows(home.documents)
     case 'shifts':
       return shifts(await home.history)
     case 'ideas': {
@@ -150,10 +162,17 @@ async function loadSection(home: Home, section: ReadableSection): Promise<Item[]
 }
 
 export function matches(item: Item, query: string) {
-  return !query || [item.title, item.label, item.description, item.text, item.status].some(value => value?.toLowerCase().includes(query))
+  const contains = (value?: string) => value?.toLowerCase().includes(query)
+  return (
+    !query ||
+    [item.title, item.label, item.description, item.text, item.status].some(contains) ||
+    !!item.skill?.targets.some(row => contains(row.skill) || contains(row.target))
+  )
 }
 
 export interface Preview {
+  skill?: SkillRow
+  activity?: Omit<WindowActivity, 'notes'> & { notes: (WindowActivity['notes'][number] & { title: string })[] }
   text: string
   caseIds?: string[]
   path?: string
@@ -163,10 +182,11 @@ export async function readItem(home: Home, section: ReadableSection, item: Item)
   switch (section) {
     case 'files':
     case 'notes':
+      if (item.skill) return api(home.root + 'skills?id=' + id + '&revision=' + encodeURIComponent(item.skill.revision))
       return { path: item.key, text: await api(home.root + 'document?id=' + id) }
     case 'shifts': {
       const saved = await api(home.root + 'history?id=' + id + '&view=letter')
-      return { text: saved.letter ?? '', caseIds: saved.caseIds }
+      return { text: saved.letter ?? '', caseIds: saved.caseIds, activity: saved.activity }
     }
     default:
       return { text: item.text ?? '' }
@@ -187,7 +207,65 @@ export function openItem(home: Home, section: ReadableSection, item: Item) {
   }
 }
 
-function source(home: Home, section: Section) {
+// Load the owner catalog independently. Ordinary project notes remain
+// readable while it loads, including during retries.
+function skillSource(home: Home, reset: () => void) {
+  const [only, select] = createSignal(!!home.position.skillsOnly)
+  const [skills, setSkills] = createSignal<Item[] | null>()
+  const notes = mapRows(home.notes)
+  async function retry() {
+    setSkills(undefined)
+    try {
+      const { rows }: { rows: SkillRow[] } = await api(home.root + 'skills')
+      setSkills(
+        rows
+          .sort((a, b) => a.skill.localeCompare(b.skill))
+          .map(skill => ({
+            key: skill.id,
+            label: skill.id,
+            title: skill.title,
+            review: skill.review,
+            skill,
+          })),
+      )
+    } catch {
+      setSkills(null)
+    }
+  }
+  void retry()
+  const read = createMemo(() => {
+    const extra = skills()
+    if (only()) return extra
+    if (!extra?.length) return notes.length ? notes : home.unavailable ? null : extra
+    const ids = new Set(extra.map(row => row.label))
+    return notes.filter(note => !ids.has(note.label)).concat(extra)
+  })
+  return {
+    read,
+    retry: () => (home.unavailable && !only() ? run(() => home.show('home')) : void retry()),
+    scope: {
+      only,
+      failed: () => skills() === null,
+      retry,
+      change(value: boolean) {
+        home.cancel()
+        reset()
+        home.position.skillsOnly = value
+        select(value)
+      },
+    },
+  }
+}
+
+export type Scope = ReturnType<typeof skillSource>['scope']
+interface Source {
+  read: () => Item[] | null | undefined
+  retry: () => void
+  scope?: Scope
+}
+
+function source(home: Home, section: Section, reset: () => void): Source {
+  if (section === 'notes') return skillSource(home, reset)
   if (section === 'cases') {
     const cards = new WeakMap<Card, Item>()
     const read = createMemo(() => {
@@ -207,7 +285,7 @@ function source(home: Home, section: Section) {
   }
   void load()
   function retry() {
-    if (section === 'files' || section === 'notes') return run(() => home.show('home'))
+    if (section === 'files') return run(() => home.show('home'))
     if (section === 'shifts') home.history = api(home.root + 'history')
     void load()
   }
@@ -223,20 +301,20 @@ export const fullViews = {
   decisions: ['decisions', 'decisions'],
 } as const
 
-export type Sources = Record<Section, ReturnType<typeof source>>
+export type Sources = Record<Section, Source>
 
 // The overview and the selection list share one filter, including rows
 // outside both scrolling windows.
-export function sectionSources(home: Home, query: () => string): Sources {
+export function sectionSources(home: Home, query: () => string, reset: () => void): Sources {
   return Object.fromEntries(
-    sections.map(section => {
-      const data = source(home, section)
+    sections.map((section): [Section, Source] => {
+      const data = source(home, section, reset)
       const read = createMemo(() => {
         const rows = data.read()
         const text = query()
         return rows && text ? rows.filter(row => matches(row, text)) : rows
       })
-      return [section, { read, retry: data.retry }]
+      return [section, { ...data, read }]
     }),
   ) as Sources
 }

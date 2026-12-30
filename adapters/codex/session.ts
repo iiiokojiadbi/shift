@@ -570,7 +570,9 @@ export class Session {
             this.requireRole('main')
             if (this.lastBoundary !== key) return
             const saved =
-              !this.loopState.pending && !this.loopState.letting ? await nativeShift(project, key).catch(() => undefined) : undefined
+              !this.loopState.pending && !this.loopState.letting
+                ? await nativeShift(project, key, 'codex').catch(() => undefined)
+                : undefined
             if (this.lastBoundary !== key) return
             this.gauge = letGoGauge(true, saved)
             const letter = await nativeContext(project, saved).catch(() => undefined)

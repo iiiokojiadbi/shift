@@ -1,3 +1,4 @@
+import { activityTotals, cutActivity, seenBoundary, settleActivity, skipActivity, startActivity, trackNote } from './activity.mjs'
 import { annotationIndex } from './annotations.mjs'
 import { readAbout } from './documents/anchors.mjs'
 import { contentID, currentRecords, fixedView, recordKey, workingOperation } from './records.mjs'
@@ -49,6 +50,7 @@ const access = {
   read,
   waiting: read,
   'native-shift': write,
+  'window-cut': write,
   'native-current': read,
   begin: initialize,
   finish: write,
@@ -93,6 +95,8 @@ function publicEntry(entry, files) {
     initial: _initial,
     receipt: _receipt,
     letterSource: _source,
+    activity: _activity,
+    activityKey: _activityKey,
     taken: _taken,
     ordinal: _ordinal,
     completion,
@@ -410,7 +414,9 @@ function begin(store, r) {
   const id = `s-${store.next('shifts').toString(16).padStart(16, '0')}`
   const source = r.file === 'letter' && r.expected ? privateLetter(store, r.session) : undefined
   const letterSource = source && source.digest === contentID(r.files['letter']) ? source : undefined
-  save(store, { id, key: r.key, initial, state: 'pending', about, files: {}, ...(letterSource ? { letterSource } : {}) }, r.files)
+  const entry = { id, key: r.key, initial, state: 'pending', about, files: {}, ...(letterSource ? { letterSource } : {}) }
+  cutActivity(store, r, entry)
+  save(store, entry, r.files)
   return id
 }
 
@@ -435,6 +441,7 @@ function finish(store, r) {
   if (Object.keys(r.files).length) throw new Error('snapshot files are fixed at acceptance')
 
   entry.state = r.state
+  settleActivity(store, entry)
   entry.about = r.about
   if (r.state === 'complete') {
     entry.completion = store.next('shifts')
@@ -482,7 +489,9 @@ function list(store, r) {
       latest = { entry, index: entries.length }
     }
     const files = entries.length < r.letters ? letter(entry) : null
-    entries.push(publicEntry(entry, files))
+    const item = publicEntry(entry, files)
+    if (r.key === 'activity') item.stats = activityTotals(entry)
+    entries.push(item)
   }
   if (latest) entries[latest.index].files ??= letter(latest.entry)
   entries.reverse()
@@ -585,12 +594,26 @@ export function transact(store, r) {
   }
   switch (r.action) {
     case 'working-list':
-    case 'working-write':
       return workingOperation(store, r)
+    case 'working-write': {
+      if (r.changes.letter) startActivity(store, r)
+      const result = workingOperation(store, r)
+      for (const [name, change] of Object.entries(r.changes)) {
+        if (name.startsWith('#') && result[name].revision !== change.revision) trackNote(store, r, name, 'edited')
+      }
+      return result
+    }
+    case 'window-cut':
+      skipActivity(store, r)
+      return ''
     case 'native-current':
       return nativeCurrent(store, r)
-    case 'native-shift':
-      return nativeShift(store, r)
+    case 'native-shift': {
+      if (seenBoundary(store, r)) return ''
+      const id = nativeShift(store, r)
+      if (!id) skipActivity(store, r)
+      return id
+    }
     case 'begin': {
       const id = begin(store, r)
       return r.withIdentity && id ? { id, initial: getShift(store, id).initial } : id
@@ -610,12 +633,15 @@ export function transact(store, r) {
     case 'read': {
       if (r.key === 'delivery' && r.file === 'letter') return deliveryEntry(store, r.id)
       const entry = getShift(store, r.id)
+      const stats = r.key === 'activity' && activityTotals(entry)
+      const targets = new Set(stats ? entry.activity.notes.map(row => row.id) : [])
       const files = Object.fromEntries(
         Object.entries(entry.files)
-          .filter(([name]) => !r.file || r.file === name)
+          .filter(([name]) => !r.file || r.file === name || targets.has(name))
           .map(([name, digest]) => [name, readContent(store, name, digest)]),
       )
-      const { letterSource: _source, taken: _taken, ordinal: _ordinal, ...publicData } = entry
+      const { letterSource: _source, taken: _taken, ordinal: _ordinal, activity, activityKey: _key, ...publicData } = entry
+      if (stats) publicData.activity = { ...activity, ...stats }
       if (r.key === 'cleanup') publicData.cleanup = cleanupOffer(store, entry)
       return { ...publicData, ...(entry.completion ? { completion: Number(entry.completion) } : {}), files }
     }

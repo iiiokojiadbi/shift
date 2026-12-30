@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { trackNote } from './activity.mjs'
 import { annotationCaption, outlinePrint, relatedText } from './documents/anchors.mjs'
 import { checkSettings } from './documents/files.mjs'
 import { lostEvidence, placeColumns, preparePlaces, savedPlaces } from './places.mjs'
@@ -241,6 +242,7 @@ export function prepareAnnotation(db, store, request) {
       })
     }
     const current = writeMarkdown(writer, number, text, request.origin, old)
+    if (create || old.text !== text || detach.length || places.length) trackNote(writer, request, number, create ? 'created' : 'edited')
     const receipt = { id: number, revision: current.revision, places: next.length }
     if (create) writer.setProof('creation:' + operation, receipt)
     return receipt

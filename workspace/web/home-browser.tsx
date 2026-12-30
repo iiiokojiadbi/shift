@@ -12,11 +12,13 @@ import {
   type Preview,
   type ReadableSection,
   readItem,
+  type Scope,
   type Section,
   sections,
   type Sources,
 } from './home-sections'
 import { t } from './i18n'
+import { Origin, Review, Scopes, Skill, Totals } from './retro'
 import { icon, run } from './ui'
 import { canvasReturn } from './view-header'
 import styles from './home.module.css'
@@ -25,7 +27,15 @@ function Overview(props: { back: () => void }) {
   return canvasReturn(props.back, true)
 }
 
-function ReadItem(props: { active: boolean; back: () => void; home: Home; section: ReadableSection; item: Item; list: () => void }) {
+function ReadItem(props: {
+  reload: () => void
+  active: boolean
+  back: () => void
+  home: Home
+  section: ReadableSection
+  item: Item
+  list: () => void
+}) {
   const { item, section, home } = props
   const [result, setResult] = createSignal<Preview | null>()
   function load() {
@@ -48,17 +58,23 @@ function ReadItem(props: { active: boolean; back: () => void; home: Home; sectio
         <button class={styles.toList} onClick={props.list} title={t('homeList')} aria-label={t('homeList')}>
           {icon('list')}
         </button>
-        <button onClick={() => run(() => openItem(home, section, item))} title={t('homeFull')} aria-label={t('homeFull')}>
-          {icon('openFile')}
-        </button>
+        <Show when={!item.skill}>
+          <button onClick={() => run(() => openItem(home, section, item))} title={t('homeFull')} aria-label={t('homeFull')}>
+            {icon('openFile')}
+          </button>
+        </Show>
       </div>
+      <Show keyed when={result()}>
+        {data => (section === 'shifts' ? <Review stats={data.activity} /> : data.skill && <Origin row={data.skill} />)}
+      </Show>
       {section === 'ideas' && <h2>{item.title}</h2>}
       <Show when={result() === undefined}>
         <p>{props.active ? t('loadingLinks') : item.description || item.title}</p>
       </Show>
       <Show when={result() === null}>
         <p role="alert">
-          {t(section === 'shifts' ? 'missedShift' : 'homePreviewFailed')} <button onClick={load}>{t('homeRetry')}</button>
+          {t(section === 'shifts' ? 'missedShift' : 'homePreviewFailed')}{' '}
+          <button onClick={item.skill ? props.reload : load}>{t('homeRetry')}</button>
         </p>
       </Show>
       <Show keyed when={result()}>
@@ -119,6 +135,7 @@ function Panel(props: {
   initial?: string
   query: string
   rows?: Item[] | null
+  scope: Scope | undefined
   retry: () => void
 }) {
   const { home, section } = props
@@ -131,14 +148,37 @@ function Panel(props: {
       <Show when={!filtered().length}>
         <div class={styles.blank}>
           <Overview back={props.back} />
-          <p>
-            {t(props.rows === undefined ? 'loadingLinks' : props.rows === null ? 'homeUnavailable' : props.query ? 'homeEmpty' : 'empty')}
-          </p>
-          {props.rows === null && <button onClick={props.retry}>{t('homeRetry')}</button>}
+          {props.scope && <Scopes scope={props.scope} />}
+          <Show when={!props.scope?.failed()}>
+            <p>
+              {t(
+                props.rows === undefined
+                  ? 'loadingLinks'
+                  : props.rows === null
+                    ? 'homeUnavailable'
+                    : props.query
+                      ? 'homeEmpty'
+                      : props.scope?.only()
+                        ? 'homeNoSkills'
+                        : 'empty',
+              )}
+            </p>
+            {props.rows === null && <button onClick={props.retry}>{t('homeRetry')}</button>}
+          </Show>
         </div>
       </Show>
       <Show keyed when={current()}>
-        {item => <ReadItem active={props.active} back={props.back} home={home} section={section} item={item} list={() => showList(true)} />}
+        {item => (
+          <ReadItem
+            reload={props.retry}
+            active={props.active}
+            back={props.back}
+            home={home}
+            section={section}
+            item={item}
+            list={() => showList(true)}
+          />
+        )}
       </Show>
       <Show when={filtered().length}>
         <Show when={list()}>
@@ -147,7 +187,8 @@ function Panel(props: {
           </div>
         </Show>
         <div class={styles.choices} data-list-items={section} data-row-scroll="">
-          <WindowedList each={filtered()} key={row => row.key} estimate={92} initial={props.initial}>
+          {props.scope && <Scopes scope={props.scope} />}
+          <WindowedList each={filtered()} key={row => row.key} estimate={section === 'shifts' ? 162 : 104} initial={props.initial}>
             {row => (
               <button
                 aria-current={current() === row ? 'true' : 'false'}
@@ -161,13 +202,16 @@ function Panel(props: {
                 <strong>
                   {row.label && <b>{row.label}</b>}
                   {row.title}
+                  {row.skill && row.review && <span class={styles.review}>{t('sizeReview')}</span>}
                 </strong>
+                {row.skill && <Skill row={row.skill} />}
                 {row.description && <small>{row.description}</small>}
                 {row.at && (
                   <small>
                     <ShiftTime at={row.at} />
                   </small>
                 )}
+                {section === 'shifts' && <Totals stats={row.stats} />}
               </button>
             )}
           </WindowedList>
@@ -344,6 +388,7 @@ export function browser(home: Home, query: () => string, sources: Sources) {
                   initial={active() === section ? initial() : undefined}
                   query={query()}
                   rows={sources[section].read()}
+                  scope={sources[section].scope}
                   retry={sources[section].retry}
                 />
               )}

@@ -840,3 +840,72 @@ test('the size report counts locally without creating storage and reads the last
   )
   assert.equal((await call({ action: 'list', letters: 3 })).entries[0].files, null)
 })
+
+test('activity follows the accepting chat across retries, failed shifts and delayed host completion', async () => {
+  const folder = dirname(temporary())
+  const path = join(folder, '.shift/history.db')
+  const call = input => archiveCall(path, input)
+  const first = { channel: 'private-A', session: 'A', origin: 'Main' }
+  const second = { channel: 'private-B', session: 'B', origin: 'Main' }
+  const create = async (who, text) => {
+    const fields = { ...who, replacement: text, settings: null, id: 'new', places: [], detach: [] }
+    const { revision } = await call({ ...fields, action: 'annotation-preview' })
+    return call({ ...fields, action: 'annotation-save', revision })
+  }
+  const read = async id => (await call({ action: 'read', id, key: 'activity', file: 'letter' })).activity
+  const start = (key, who = first) => call({ ...begin(key), ...who })
+  const finish = (id, state = 'complete') => call(outcome(id, { state, limit: 10, session: 'different-delivery-key' }))
+  const prior = await call(begin('prior'))
+  await finish(prior)
+  assert.equal(await read(prior), undefined)
+  const one = await create(first, 'One')
+  await create(second, 'Two')
+  await create({ origin: 'Web' }, 'Web')
+  const failed = await start('failed')
+  await call({ ...write(one.id, 'One edited', one.revision), ...first })
+  await finish(failed, 'failed')
+  assert.equal(await read(failed), undefined)
+  const accepted = await start('accepted')
+  assert.equal(await read(accepted), undefined)
+  const next = await create(first, 'After acceptance')
+  assert.equal(await start('accepted'), accepted)
+  await finish(accepted)
+  await finish(accepted)
+  assert.deepEqual((await read(accepted)).notes, [{ id: '#1', created: 1, edited: 1 }])
+  const following = await start('following')
+  await finish(following)
+  assert.deepEqual((await read(following)).notes, [{ id: next.id, created: 1 }])
+  const other = await start('other', second)
+  await finish(other)
+  assert.deepEqual((await read(other)).notes, [{ id: '#2', created: 1 }])
+  await create(first, 'Unsaved replacement')
+  const cut = { action: 'window-cut', boundary: 'automatic', ...first }
+  await call(cut)
+  const later = await create(first, 'After replacement')
+  await call(cut)
+  const auto = await start('after')
+  await finish(auto)
+  assert.deepEqual((await read(auto)).notes, [{ id: later.id, created: 1 }])
+  const quiet = await start('zero')
+  await finish(quiet)
+  assert.deepEqual(await read(quiet), { touched: 0, created: 0, edited: 0, confirmed: 0, files: 0, notes: [], paths: [] })
+  const publicView = await call({ action: 'list', key: 'activity' })
+  assert.doesNotMatch(JSON.stringify(publicView), /private-A|After replacement|activityKey|"paths"|"notes"/)
+})
+
+test('an evicted open window without a letter cannot report a complete zero', async () => {
+  const path = join(dirname(temporary()), '.shift/history.db')
+  mkdirSync(dirname(path))
+  const call = input => archiveCall(path, input)
+  const input = { settings: null, id: 'new', replacement: 'Earlier', places: [], detach: [], origin: 'Main', channel: 'first' }
+  const { revision } = await call({ ...input, action: 'annotation-preview' })
+  await call({ ...input, action: 'annotation-save', revision })
+  for (let i = 1; i <= 64; i++) {
+    const channel = 'chat-' + i
+    await call({ ...write('letter', 'Test', '', channel), channel, origin: 'Main' })
+  }
+  await call({ ...write('letter', 'Test', '', 'first'), channel: 'first', origin: 'Main' })
+  const id = await call({ ...begin('after-eviction'), session: 'first', channel: 'first' })
+  await call(outcome(id))
+  assert.equal((await call({ action: 'read', key: 'activity', id })).activity.partial, true)
+})

@@ -154,8 +154,13 @@ export function WindowedList<T>(props: ListProps<T>) {
         list.setOptions({ ...list.options, rangeExtractor: range => extract(range) })
         redraw()
       }
+      // Moving a focused row with moveBefore can make the browser scroll
+      // back to it. Preserve the reader's position for that DOM move only.
+      let anchor: { row: Element; top: number; left: number } | undefined
       function redraw() {
         const visible = list.getVirtualItems()
+        const row = focused !== undefined && document.activeElement?.closest('[data-index]')
+        anchor = row && row.parentNode === root ? { row, top: viewport.scrollTop, left: viewport.scrollLeft } : undefined
         setFrame({
           height: list.getTotalSize() / zoom,
           items: visible.map(item => rows[item.index]!),
@@ -175,7 +180,19 @@ export function WindowedList<T>(props: ListProps<T>) {
         list.measureElement(null)
         for (const node of root.children) list.measureElement(node as HTMLDivElement)
       }
-      const observer = new MutationObserver(observe)
+      const observer = new MutationObserver(changes => {
+        const saved = anchor
+        anchor = undefined
+        if (
+          saved &&
+          saved.row.contains(document.activeElement) &&
+          changes.some(change => Array.from(change.addedNodes).includes(saved.row))
+        ) {
+          viewport.scrollTop = saved.top
+          viewport.scrollLeft = saved.left
+        }
+        observe()
+      })
       observer.observe(root, { childList: true })
       const first = requestAnimationFrame(observe)
       return () => {

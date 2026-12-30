@@ -12,6 +12,8 @@ import { type Store } from './store'
 export type Project = {
   skills?: import('../records/skills').SkillView
   actor?: string | undefined
+  // Only the verified main tool dispatcher sets this on its per-call view.
+  activityChannel?: string | undefined
   // Some hosts scope delivery receipts to a branch or a particular accepted shift.
   deliveryKey?: string
   working?: Pick<WorkingRecords, keyof WorkingRecords>
@@ -27,6 +29,11 @@ export type Project = {
   // false in a project that never started Shift: nothing of the mod's is there, and nothing is written or told until
   // the owner asks for it. Such a project reads as off, with the defaults.
   started: boolean
+}
+
+export function activityChannel(project: Project, host?: string) {
+  const session = project.working?.session
+  return session ? JSON.stringify([host ?? '', session]) : undefined
 }
 
 // The files of `.shift/` that make a project started: a record, or the native archive. Folders — `bin/`, `beads/`,

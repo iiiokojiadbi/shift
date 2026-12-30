@@ -187,6 +187,9 @@ test('large columns share a viewport, end at the last letter and restore a selec
     el.scrollTop = 0
   })
   await first.waitFor()
+  await viewport.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  assert.equal(await viewport.evaluate(el => el.scrollTop), 0)
+  assert.match(await page.locator(':focus').innerText(), /Letter 1979\./)
   await page.keyboard.press('Tab')
   assert.match(await page.locator(':focus').innerText(), /Letter 1978\./)
   await page.getByRole('button', { name: 'Приблизить' }).click()

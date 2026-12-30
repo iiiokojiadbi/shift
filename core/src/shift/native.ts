@@ -1,7 +1,7 @@
 import { ABOUT_MAX, LETTER, LETTER_SECTIONS, NAMES } from '../layout'
 import { openingParagraph, sections } from '../markdown'
 import { archiveCall, retention, savedFiles } from '../project/archive'
-import type { Project } from '../project/load'
+import { activityChannel, type Project } from '../project/load'
 import { readRecords } from '../project/store'
 import { checkLetter } from '../records/validation'
 import { nativePrompt } from '../texts/prompts'
@@ -11,22 +11,35 @@ import { handBack } from './flows'
 
 // Called by the main adapter only after the host has installed a replacement.
 // No pending shift, prompt, wake or wait receipt belongs to this transaction.
-export async function nativeShift(project: Project, boundary?: string): Promise<NativeSnapshot | undefined> {
+export async function nativeShift(
+  project: Project,
+  boundary?: string,
+  host?: string,
+  snapshot = true,
+): Promise<NativeSnapshot | undefined> {
   const { working } = project
   if (!project.started || !project.settings.enabled || project.problem || !working?.session || working.key(LETTER) !== NAMES.letter) return
+  const channel = activityChannel(project, host)
+  async function skip() {
+    await archiveCall(project, { action: 'window-cut', channel, boundary }).catch(() => undefined)
+    return undefined
+  }
+  if (!snapshot) return skip()
   const record = await working.get(NAMES.letter)
-  if (!record || checkLetter(record.text)) return
+  if (!record || checkLetter(record.text)) return skip()
   const about = openingParagraph(sections(record.text).get(LETTER_SECTIONS[0]) ?? '')
-  if (!about || about.length > ABOUT_MAX) return
+  if (!about || about.length > ABOUT_MAX) return skip()
   const work = await readRecords(project)
-  if (!work) return
+  if (!work) return skip()
   const session = working.session
   const delivery = project.deliveryKey ?? project.actor ?? session
   const id = await archiveCall<string>(project, {
     action: 'native-shift',
     session,
     delivery,
-    key: JSON.stringify(['native', session, boundary ?? record.revision]),
+    key: JSON.stringify(['native', working.session, boundary ?? record.revision]),
+    channel,
+    boundary,
     file: NAMES.letter,
     expected: await working.revisions(),
     files: savedFiles(work, record.text, project.settingsText),

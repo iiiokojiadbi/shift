@@ -12,7 +12,7 @@ import { documentCall, shadowOperation } from './documents/operations.mjs'
 import { mapEntries } from './map-entries.mjs'
 import { historyAccess, missingArchive, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
-import { globalNote, skillReport, skillView } from './skills.mjs'
+import { globalNote, ownerSkills, rememberSkills, skillReport, skillView } from './skills.mjs'
 import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
@@ -30,6 +30,8 @@ function request(raw) {
     'compare',
     'session',
     'letterSession',
+    'channel',
+    'boundary',
     'delivery',
     'board',
     'query',
@@ -251,7 +253,21 @@ function publishClaims(path, raw, preview, prepare) {
 }
 
 export async function archiveCall(path, raw) {
-  if (raw?.action === 'skill-view') return skillView(raw.skills, archiveCall)
+  if (raw?.action === 'owner-skills') return ownerSkills(archiveCall)
+  if (raw?.action === 'skill-view') {
+    const view = await skillView(raw.skills, archiveCall)
+    if (view.index.length) {
+      try {
+        rememberSkills(
+          view.skills,
+          view.index.flatMap(row => row.paths),
+        )
+      } catch {
+        /* Owner discovery cannot affect delivery. */
+      }
+    }
+    return view
+  }
   if (raw?.action === 'skill-report') return skillReport(raw, archiveCall)
   if (raw?.action === 'global-note') return globalNote(raw.file, raw.input, raw.revision, archiveCall)
   if (raw?.action === 'usage-count') {
@@ -312,8 +328,20 @@ export async function archiveCall(path, raw) {
   if (raw?.action === 'annotation-report') return onArchive(path, raw, store => annotationReport(path, store, raw))
   if (raw?.action === 'source-index') return onArchive(path, raw, store => sourceIndex(store))
   if (raw?.action === 'source-report') return onArchive(path, raw, store => sourceReport(path, store, raw))
-  if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save')
-    return publishClaims(path, raw, 'annotation-preview', prepareAnnotation)
+  if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save') {
+    const result = await publishClaims(path, raw, 'annotation-preview', prepareAnnotation)
+    if (raw.action === 'annotation-save' && raw.origin === 'Main' && raw.skills?.length && raw.places?.length) {
+      try {
+        rememberSkills(
+          raw.skills,
+          raw.places.map(place => place.path),
+        )
+      } catch {
+        /* Independent of the project transaction. */
+      }
+    }
+    return result
+  }
   if (raw?.action === 'source-preview' || raw?.action === 'source-save') return publishClaims(path, raw, 'source-preview', prepareSource)
   const r = request(raw)
   if (r.action === 'search' && Array.isArray(raw.visible)) r.visible = raw.visible

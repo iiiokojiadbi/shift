@@ -5,6 +5,35 @@ import { archiveStore, openStore, publishArchive, readStore } from '../store.mjs
 import { digest, json, recordPath, stores, view } from './data.mjs'
 import { repository } from './git.mjs'
 
+// Restored logical files are compared byte for byte. The order of the
+// counters follows the first occurrence of each action in this window.
+function restoredActivity(activity) {
+  const { notes, paths, partial } = activity
+  const valid = count => count === undefined || (Number.isSafeInteger(count) && count > 0)
+  if (
+    !Array.isArray(notes) ||
+    !Array.isArray(paths) ||
+    (partial !== undefined && partial !== true) ||
+    Object.keys(activity).some(key => !['notes', 'paths', 'partial'].includes(key))
+  )
+    throw Error('Invalid window activity')
+  for (const row of notes) {
+    const { id, created, edited, confirmed } = row
+    if (
+      !/^#[1-9]\d*$/.test(id) ||
+      ![created, edited, confirmed].every(valid) ||
+      !(created || edited || confirmed) ||
+      Object.keys(row).some(key => !['id', 'created', 'edited', 'confirmed'].includes(key))
+    )
+      throw Error('Invalid annotation counts')
+  }
+  for (const row of paths) {
+    if (typeof row.path !== 'string' || typeof row.updated !== 'boolean' || Object.keys(row).length !== 2)
+      throw Error('Invalid file description')
+  }
+  return activity
+}
+
 function restoreMemory(db, files) {
   const store = archiveStore(db)
   store.initialize()
@@ -58,7 +87,7 @@ function restoreMemory(db, files) {
       store.working.set(name, { revision, text: body, origin, previous })
     }
     if (/^shifts\/s-[a-f0-9]{16}\.json$/.test(path)) {
-      const { id, about, completion, places, files: rows } = value(path)
+      const { id, about, completion, activity, places, files: rows } = value(path)
       if (!rows['letter']) rows['letter'] = '[Letter omitted from backup]'
       const hashes = Object.fromEntries(
         Object.entries(rows).map(([key, body]) => {
@@ -71,6 +100,7 @@ function restoreMemory(db, files) {
         id,
         about,
         places,
+        ...(activity && { activity: restoredActivity(activity) }),
         key: `restored-${id}`,
         initial: digest(files[path]),
         state: 'complete',

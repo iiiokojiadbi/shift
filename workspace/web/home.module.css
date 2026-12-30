@@ -263,6 +263,9 @@
   gap: 12px;
   min-height: 36px;
 }
+.heading h2 button {
+  display: flex;
+}
 .heading h2 button:hover {
   background: transparent;
   color: var(--accent);
@@ -699,4 +702,16 @@
 }
 [data-section="shifts"] .choices button {
   padding-block: 18px;
+}
+
+@media (max-width: 1650px) {
+  [data-column="notes"] .heading {
+    gap: 5px;
+  }
+  [data-column="notes"] .heading h2 button {
+    gap: 6px;
+  }
+  [data-column="notes"] .heading > button {
+    width: 24px;
+  }
 }

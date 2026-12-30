@@ -51,6 +51,8 @@ export async function editMapEntry(p: Project, raw: Record<string, unknown>) {
   }
   const result = await archiveCall(p, {
     action: save ? 'map-entry-save' : 'map-entry-prepare',
+    session: p.working?.session,
+    channel: p.activityChannel,
     path: entry,
     settings: p.settingsText,
     revision,

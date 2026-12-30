@@ -111,11 +111,12 @@ export function annotationNotice(
         return selected.some(r => (end ?? start!) > r.first && start! <= (r.after ?? Infinity))
       }),
     )
-    .map(row => row.id + (row.places.some(pending) ? ' (review)' : ''))
+    .map(row => row.id + (row.places.some(pendingPlace) ? ' (review)' : ''))
   return ids.length ? '[Annotations: ' + ids.join(', ') + ']\n\n' : ''
 }
 
-const pending = (row: DisplayPlace) => !['match', 'moved', 'route'].includes(row.state) || (!row.routeOnly && row.check !== 'match')
+export const pendingPlace = (row: DisplayPlace) =>
+  !['match', 'moved', 'route'].includes(row.state) || (!row.routeOnly && row.check !== 'match')
 function caption(item: IndexRow) {
   return 'caption' in item ? item.caption : annotationCaption(item.text)
 }
@@ -124,7 +125,7 @@ export function annotationLine(p: Project, item: IndexRow) {
   const reason = caption(item) || (first ? bookmarkLabel(p, first, item.places.length) : '')
   const skill = item.places.map(place => visibleSkill(p, place.path)).find(Boolean)
   const scope = skill ? skill.name + ' [' + (item.id.startsWith('G#') ? 'global' : 'project') + '] ' : ''
-  const status = item.places.some(pending) ? '· review ' : skill ? '· ' : ''
+  const status = item.places.some(pendingPlace) ? '· review ' : skill ? '· ' : ''
   return '- ' + item.id + ' ' + scope + status + reason
 }
 
@@ -146,12 +147,12 @@ type Selection = 'review' | 'at'
 async function selectedAnnotations(p: Project, selection: Selection, path?: string) {
   if (p.problem || !p.settings.enabled || !p.store.nativeRecords) throw Error('Annotation check unavailable.')
   const rows = await summaries(p, path)
-  return rows.filter(row => selection === 'at' || row.places.some(pending)).sort((a, b) => compareNotes(a.id, b.id))
+  return rows.filter(row => selection === 'at' || row.places.some(pendingPlace)).sort((a, b) => compareNotes(a.id, b.id))
 }
 
 function summaryLine(p: Project, row: IndexRow) {
   const text = annotationLine(p, row)
-  const issue = row.places.find(item => !['match', 'moved', 'route'].includes(item.state)) ?? row.places.find(pending)
+  const issue = row.places.find(item => !['match', 'moved', 'route'].includes(item.state)) ?? row.places.find(pendingPlace)
   if (!issue) return text
   const reason =
     issue.state === 'match' || issue.state === 'moved' ? (issue.ownerState === 'changed' ? 'claim changed' : issue.check) : issue.state
@@ -193,10 +194,10 @@ export async function annotationPage(p: Project, selection: Selection, path?: un
       next = items[items.length - 1]!.id
       break
     }
-    items.push({ id: row.id, review: row.places.some(pending), line })
+    items.push({ id: row.id, review: row.places.some(pendingPlace), line })
     length += line.length + 1
   }
-  return { total: rows.length, review: rows.filter(row => row.places.some(pending)).length, items, next }
+  return { total: rows.length, review: rows.filter(row => row.places.some(pendingPlace)).length, items, next }
 }
 
 export function formatAnnotationPage(page: Awaited<ReturnType<typeof annotationPage>>, continuation?: string) {
@@ -305,6 +306,8 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
       action: action === 'prepare' ? 'annotation-preview' : 'annotation-save',
       settings: p.settingsText,
       origin: worker ? 'Worker' : 'Main',
+      session: p.working?.session,
+      channel: p.activityChannel,
       id,
       previous: existing?.revision,
       places: targets,
@@ -390,7 +393,7 @@ export async function annotationMap(p: Project) {
         .map(item => ({ id: '#' + item.name.slice(0, -3), text: item.text, revision: '', places: [] }))
   const locations = new Map(rows.map(row => [row.id, row.places.map(place => place.path)]))
   const marks = rows
-    .sort((a, b) => Number(b.places.some(pending)) - Number(a.places.some(pending)) || compareNotes(a.id, b.id))
+    .sort((a, b) => Number(b.places.some(pendingPlace)) - Number(a.places.some(pendingPlace)) || compareNotes(a.id, b.id))
     .map(row => annotationLine(p, row))
   return { marks, locations }
 }

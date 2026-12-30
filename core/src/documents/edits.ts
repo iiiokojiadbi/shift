@@ -172,7 +172,11 @@ async function saveNavigation(project: Project, writes: NavigationWrite[]): Prom
   async function flush() {
     const request = batch.length === 1 ? batch[0]!.request : { action: 'shadow-annotate', targets: batch.map(w => w.request) }
     try {
-      const saved = await archiveCall<Saved | (Saved | Failure)[]>(project, request)
+      const saved = await archiveCall<Saved | (Saved | Failure)[]>(project, {
+        ...request,
+        session: project.working?.session,
+        channel: project.activityChannel,
+      })
       updates.push(...(Array.isArray(saved) ? saved : [saved]))
     } catch (error) {
       const message = batch.length === 1 ? String(error) : 'Cannot verify the save. Inspect before retrying. ' + String(error)

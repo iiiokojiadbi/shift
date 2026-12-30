@@ -1273,3 +1273,86 @@ test('an excluded file within a project skill hides the note from all access pat
   expect((await annotationGraph(await load(entries))).nodes).toHaveLength(0)
   await expect(run({ annotation: id }, entries)).rejects.toThrow('unavailable')
 })
+
+test('the main window counts committed actions once and reports each file once', async () => {
+  const { root, load, run, save } = await workspace()
+  await mkdir(join(root, 'docs'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
+  const path = 'docs/main.md'
+  await writeFile(join(root, path), '# Main\n\nOne procedure.')
+  const create = { annotation: 'new', replacement: 'Use one.' }
+  const plan = JSON.parse(await run({ action: 'prepare', ...create }))
+  const commit = { ...create, action: 'annotate', revision: plan.revision }
+  const note = JSON.parse(await run(commit))
+  expect(JSON.parse(await run(commit))).toEqual(note)
+  const edit = { action: 'replace', name: note.id, lines: 'all', revision: note.revision, replacement: 'Use two.' }
+  await run(edit)
+  await expect(run(edit)).rejects.toThrow()
+  const revision = (await (await load()).working!.get(note.id))!.revision
+  const revised = await save({ annotation: note.id, revision, replacement: 'Use three.' })
+  const bind = { action: 'bind', name: note.id, sources: [{ path }], reason: 'Verified the procedure.' }
+  const preview = JSON.parse(await run({ ...bind, revision: revised.revision }))
+  await run({ ...bind, revision: preview.revision })
+  for (const replacement of ['First title', 'Second title']) {
+    const { revision } = JSON.parse(await run({ action: 'prepare', path }))
+    await run({ action: 'annotate', path, revision, replacement })
+  }
+  const outside = await TOOLS.find(tool => tool.name === 'shift_record')!.run(
+    {
+      action: 'replace',
+      name: note.id,
+      lines: 'all',
+      revision: (await (await load()).working!.get(note.id))!.revision,
+      replacement: 'By worker.',
+    },
+    { project: () => load(), role: 'worker', editShared: true },
+  )
+  expect(outside).toHaveProperty('result')
+  await run({ action: 'replace', name: 'letter', lines: 'all', revision: 'new', replacement: LETTER })
+  const saved = await nativeShift(await load(), 'first')
+  expect(saved).toBeDefined()
+  const read = () => request(root, { action: 'read', key: 'activity', file: 'letter', id: saved!.id })
+  const counts = { touched: 1, created: 1, edited: 2, confirmed: 1, files: 1 }
+  expect((await read()).activity).toEqual({
+    ...counts,
+    notes: [{ id: note.id, created: 1, edited: 2, confirmed: 1 }],
+    paths: [{ path, updated: false }],
+  })
+  expect((await request(root, { action: 'list', key: 'activity' })).entries[0].stats).toEqual(counts)
+  expect(await request(root, { action: 'read', id: saved!.id })).not.toHaveProperty('activity')
+  expect((await request(root, { action: 'list' })).entries[0]).not.toHaveProperty('stats')
+  await save({ annotation: 'new', replacement: 'Next window.' })
+  expect(await nativeShift(await load(), 'first')).toBeUndefined()
+  const letter = await (await load()).working!.get('letter')
+  await request(root, {
+    action: 'working-write',
+    session: 'reader',
+    changes: { letter: { text: LETTER + '\nNext', revision: letter!.revision } },
+  })
+  const next = await nativeShift(await load(), 'second')
+  expect((await request(root, { action: 'read', id: next!.id, key: 'activity' })).activity.notes).toEqual([{ id: '#2', created: 1 }])
+})
+
+test('two installed replacements without an event ID close separate windows even without a letter', async () => {
+  const { run, save, load, root } = await workspace()
+  for (const replacement of ['One', 'Two']) {
+    await save({ annotation: 'new', replacement })
+    expect(await nativeShift(await load())).toBeUndefined()
+  }
+  await run({ action: 'replace', name: 'letter', lines: 'all', revision: 'new', replacement: LETTER })
+  const snapshot = await nativeShift(await load())
+  const entry = await request(root, { action: 'read', key: 'activity', id: snapshot!.id })
+  expect(entry.activity.touched).toBe(0)
+})
+
+test('a repeated skipped boundary cannot erase later changes or claim a new letter', async () => {
+  const { run, save, load, root } = await workspace()
+  expect(await nativeShift(await load(), 'before')).toBeUndefined()
+  const note = await save({ annotation: 'new', replacement: 'After replacement' })
+  expect(await nativeShift(await load(), 'before')).toBeUndefined()
+  await run({ action: 'replace', name: 'letter', lines: 'all', revision: 'new', replacement: LETTER })
+  expect(await nativeShift(await load(), 'before')).toBeUndefined()
+  const saved = await nativeShift(await load(), 'after')
+  const entry = await request(root, { action: 'read', id: saved!.id, key: 'activity' })
+  expect(entry.activity.notes).toEqual([{ id: note.id, created: 1 }])
+})

@@ -7,6 +7,7 @@ import { browser } from './home-browser'
 import { fullViews, type Home, labels, type Section, sections, sectionSources, type Sources } from './home-sections'
 import { createViewport } from './home-viewport'
 import { t } from './i18n'
+import { ScopeFilters, Skill, SkillWarning, Totals } from './retro'
 import { icon, run } from './ui'
 import styles from './home.module.css'
 
@@ -29,7 +30,9 @@ function Column(props: { section: Section; home: Home; source: Sources[Section];
           : section === 'files'
             ? 'homeNoFiles'
             : section === 'notes'
-              ? 'homeNoNotes'
+              ? source.scope?.only()
+                ? 'homeNoSkills'
+                : 'homeNoNotes'
               : 'empty',
     )
   return (
@@ -44,11 +47,17 @@ function Column(props: { section: Section; home: Home; source: Sources[Section];
         <button data-page={target} title={t(caption)} aria-label={t(caption)} onClick={() => run(() => home.show(target))}>
           {icon('openFile')}
         </button>
+        {source.scope && (
+          <div class="skill-rail">
+            <ScopeFilters scope={source.scope} compact />
+          </div>
+        )}
       </div>
-      <Show when={!filtered().length}>
+      {source.scope && <SkillWarning scope={source.scope} />}
+      <Show when={!filtered().length && !source.scope?.failed()}>
         <p>{source.read() === undefined ? t('loadingLinks') : source.read() === null ? t('homeUnavailable') : empty()}</p>
       </Show>
-      <WindowedList memory={memory} each={filtered()} key={row => row.key} estimate={section === 'shifts' ? 144 : 106} zoom={props.zoom}>
+      <WindowedList memory={memory} each={filtered()} key={row => row.key} estimate={section === 'shifts' ? 184 : 106} zoom={props.zoom}>
         {row => (
           <button
             class={section === 'shifts' ? styles.message : styles.row}
@@ -62,6 +71,7 @@ function Column(props: { section: Section; home: Home; source: Sources[Section];
                 </span>
                 {row.title}
                 {row.status && <small class={styles.status}>{row.status}</small>}
+                <Totals stats={row.stats} />
               </span>
             ) : (
               <>
@@ -69,6 +79,7 @@ function Column(props: { section: Section; home: Home; source: Sources[Section];
                 <span>
                   <strong>{row.title}</strong>
                   {row.review && <span class={styles.review}>{t('sizeReview')}</span>}
+                  {row.skill && <Skill row={row.skill} />}
                   {row.description && <small>{row.description}</small>}
                 </span>
               </>
@@ -91,7 +102,7 @@ export function renderHome(content: HTMLElement, home: Home) {
       changeQuery(value)
     }
     const search = () => query().trim().toLowerCase()
-    const sources = sectionSources(home, search)
+    const sources = sectionSources(home, search, () => resetSearch(tabs.overview()))
     const tabs = browser(home, search, sources)
     return (
       <div

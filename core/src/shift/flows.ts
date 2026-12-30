@@ -73,6 +73,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
     .find(e => e.state === 'complete' && readAbout(e.about).after !== 'native' && readAbout(e.about).session === call.sessionId)
   const acceptedShift = await archiveCall<string | { id: string; initial: string }>(project, {
     action: 'begin',
+    channel: project.activityChannel,
     withIdentity: true,
     ...(project.working ? { expected: await project.working.revisions(), session: project.working.session } : {}),
     ...(project.working?.key(LETTER) === NAMES.letter ? { file: NAMES.letter } : {}),

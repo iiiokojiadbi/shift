@@ -5,7 +5,7 @@ import { nodeStore, runArchive, startupPort } from '../adapters/npm/store'
 import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
 import { sessionSnapshot } from '../core/src/context/session'
 import { contextSizes } from '../core/src/context/sizes'
-import { workerAccess } from '../core/src/documents/access'
+import { sourceAccess, workerAccess } from '../core/src/documents/access'
 import { presentedMap } from '../core/src/documents/map-render'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
@@ -14,8 +14,12 @@ import { isInside, normalize, stripDotPrefix } from '../core/src/paths'
 import { archiveCall, readSaved, savedEntries } from '../core/src/project/archive'
 import { keepRecordsOut } from '../core/src/project/privacy'
 import { startupRole } from '../core/src/project/role'
+import { annotationRows } from '../core/src/records/annotation-reader'
+import { type AnnotationSummary, pendingPlace } from '../core/src/records/annotations'
 import { textCounts } from '../core/src/records/decision-budget'
 import { agentName, knowledgeFile } from '../core/src/records/names'
+import { annotationCaption } from '../core/src/records/places'
+import { type SkillView, visibleSkill } from '../core/src/records/skills'
 import { codeMap } from '../core/src/records/sources'
 import { decisionsForSession } from '../core/src/records/validation'
 import { readAbout } from '../core/src/shift/about'
@@ -72,6 +76,49 @@ export async function checkBindingWriter(root: string) {
 export async function skillNotes(file: string, input?: object, revision?: string) {
   if (await helperTerminal(process.cwd())) throw Error('Use the confirmed skill list for this session.')
   return JSON.parse(await disk.archive(process.cwd(), JSON.stringify({ action: 'global-note', file: resolve(file), input, revision })))
+}
+
+// Give this owner request its own catalog. It never enters any host's
+// skill selection, project map or delivery receipts.
+async function ownerProject(project: Project): Promise<Project> {
+  const selection = await archiveCall<Pick<SkillView, 'skills' | 'index'>>(project, { action: 'owner-skills' })
+  return { ...project, skills: { ...selection, withheld: new Set() } }
+}
+
+function skillSummary(p: Project, row: Pick<AnnotationSummary, 'id' | 'revision' | 'places'>, caption: string) {
+  const targets = row.places.flatMap(place => {
+    const skill = visibleSkill(p, place.path)
+    if (!skill) return []
+    const file = place.path.split('/').slice(2).join('/')
+    const selection =
+      place.section ?? place.symbol ?? place.pointer ?? place.currentLines ?? (place.state === 'route' ? place.lines : undefined)
+    return [{ skill: skill.name, target: [file, selection].filter(Boolean).join(' → ') }]
+  })
+  const first = targets[0]
+  if (!first) return
+  return {
+    id: row.id,
+    revision: row.revision,
+    skill: first.skill,
+    targets,
+    title: caption.split(' — ')[0] || first.target,
+    review: row.places.some(pendingPlace),
+  }
+}
+
+export async function skillView(project: Project, id?: string, revision?: string) {
+  const p = await ownerProject(project)
+  if (id !== undefined) {
+    if (!/^G?#[1-9]\d*$/.test(id) || !revision) return null
+    const [row] = await annotationRows(p, { projection: 'full', filter: { annotation: id, skills: true } })
+    if (!row || row.revision !== revision) return null
+    // The skill can change without rewriting its annotation.
+    const skill = skillSummary(p, row, annotationCaption(row.text))
+    return skill ? { text: row.text, skill } : null
+  }
+  if (!p.skills?.skills.length) return { rows: [] }
+  const notes = await annotationRows(p, { projection: 'summary', filter: { skills: true } })
+  return { rows: notes.map(row => skillSummary(p, row, row.caption)).filter(Boolean) }
 }
 
 export async function checkCaseWriter(root: string) {
@@ -247,8 +294,22 @@ export function discardShift(project: Project, label: string, revision: string) 
 // The archive is for recovery. Only the adapter can say what it prepared at startup.
 export async function shiftView(project: Project, label: string, letterOnly: boolean) {
   const id = historyKey(label)
+  if (letterOnly) {
+    const owner = await ownerProject(project).catch(() => project)
+    const entry = await readSaved(owner, id, NAMES.letter, 'activity')
+    const stats = entry.activity
+    const letter = entry.files[NAMES.letter]
+    if (!stats) return { letter }
+    const notes = stats.notes.flatMap(note => {
+      const text = entry.files[note.id]
+      return text === undefined ? [] : [{ ...note, title: annotationCaption(text).split(' — ')[0] }]
+    })
+    const allowed = sourceAccess(owner)
+    const paths = []
+    for (const file of stats.paths) if (await allowed([file])) paths.push(file)
+    return { letter, activity: { ...stats, notes, paths } }
+  }
   const entry = await readSaved(project, id, NAMES.letter, 'cleanup')
-  if (letterOnly) return { letter: entry.files[NAMES.letter] }
   const { initial, about, state, receipt, cleanup } = entry
   // A native snapshot records the source at the cut. It makes no claim
   // about the exact input the host later prepared.
@@ -274,7 +335,12 @@ export async function projectView(project: Project, section: string, key?: strin
   if (section === 'history')
     return key
       ? readSaved(project, historyKey(key), undefined, 'cleanup')
-      : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }))
+      : (await savedEntries(project, { key: 'activity' })).map(({ id, state, about, stats }) => ({
+          id,
+          state,
+          about,
+          ...(stats && { stats }),
+        }))
   if (section === 'document' && key) return readMapped(project, key, heading, role)
   if (section === 'contexts')
     return archiveCall(project, key ? { action: 'context-read', id: key } : { action: 'context-list', limit: 100 })

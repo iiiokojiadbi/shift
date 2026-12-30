@@ -175,6 +175,8 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
     ...change,
     revision,
     origin: p.actor ? 'Main' : 'CLI',
+    session: p.working?.session,
+    channel: p.activityChannel,
     ownerRevision,
     settings: p.settingsText,
     internal,
