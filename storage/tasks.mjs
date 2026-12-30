@@ -1,6 +1,5 @@
 import { lstatSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { criteria } from '../workspace/criteria.mjs'
 import { openStore, readStore } from './store.mjs'
 
 // All task readers use one snapshot, including the revision for a board response.
@@ -97,7 +96,10 @@ export function readCases(dir, key) {
 
 // Collect explicit questions in the same snapshot as the open cards.
 // A paused task by itself says nothing about who needs to act.
-export function projectCases(dir, offset) {
+export async function projectCases(dir, offset) {
+  // Standalone archive readers ship without the workspace. Only the host
+  // report needs the same checklist parser as the case editor.
+  const { criteria } = await import('../workspace/criteria.mjs')
   const counts = { 'In Progress': 0, Hold: 0, 'To Do': 0 }
   const result = { counts, items: [], questions: [], totalQuestions: 0 }
   return withCases(dir, result, rows => {

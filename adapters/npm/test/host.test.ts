@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
-import { spawn } from 'node:child_process'
-import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { execFileSync, spawn } from 'node:child_process'
+import { cp, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { LETTER } from '../../../core/test/data'
@@ -55,6 +55,23 @@ function start(home: string) {
   }
 }
 afterAll(cleanup)
+
+test('standalone archive readers do not need the workspace or its checklist parser', async () => {
+  const home = await scratch('archive-only')
+  const path = join(home, 'archive')
+  await cp(join(import.meta.dirname, '../../../dist/runtime/archive'), path, { recursive: true })
+  const read = (request: object) =>
+    JSON.parse(
+      execFileSync(process.execPath, ['--no-env-file', '--no-install', join(path, 'cli.mjs'), join(home, '.shift/history.db')], {
+        cwd: home,
+        input: JSON.stringify(request),
+        encoding: 'utf8',
+      }),
+    )
+  expect(read({ action: 'count-tokens', texts: ['hello'] })).toEqual([1])
+  expect(read({ action: 'case-read', key: 'list' })).toEqual([])
+  expect(await readdir(home)).not.toContain('.shift')
+})
 
 test('negotiation, invalid input, queued cancellation and disconnect', async () => {
   const home = await realpath(await scratch('host-cancel'))
