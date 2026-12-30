@@ -32,7 +32,20 @@ function handle(line: string) {
       return reply(id, {
         result: {
           version,
-          capabilities: ['catalog', 'context', 'tool', 'reference', 'boundary', 'native', 'pending', 'waiting', 'ack', 'cancel', 'usage'],
+          capabilities: [
+            'catalog',
+            'context',
+            'tool',
+            'reference',
+            'project',
+            'boundary',
+            'native',
+            'pending',
+            'waiting',
+            'ack',
+            'cancel',
+            'usage',
+          ],
         },
       })
     }

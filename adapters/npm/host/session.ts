@@ -40,6 +40,7 @@ import { archiveCall } from '../../../core/src/project/archive'
 import { article, formatArticle } from '../../../core/src/records/annotations'
 import { agentRevision } from '../../../core/src/records/revisions'
 import { archive, nodeStore, startupPort } from '../../../storage/node'
+import { report } from './project'
 import { finish } from './transition'
 
 type Fields = Record<string, unknown>
@@ -61,9 +62,10 @@ type State = {
   loop: LoopState
   counts: Map<string, number>
 }
+const fresh = (): State => ({ looks: FRESH_LOOKS, gauge: FRESH_GAUGE, loop: FRESH_LOOP, counts: new Map() })
 const sessions = new Map<string, State>()
 function session(key: string) {
-  const state: State = sessions.get(key) ?? { looks: FRESH_LOOKS, gauge: FRESH_GAUGE, loop: FRESH_LOOP, counts: new Map() }
+  const state = sessions.get(key) ?? fresh()
   sessions.delete(key)
   sessions.set(key, state)
   if (sessions.size > 32) sessions.delete(sessions.keys().next().value!)
@@ -111,7 +113,7 @@ function storage(state: State, diagnostics: boolean, changes: Change[], chat?: s
   }
 }
 
-async function bind(scope: unknown, intent?: string) {
+async function bind(scope: unknown, intent?: string, inspect = false) {
   if (
     !object(scope) ||
     !token(scope.session) ||
@@ -143,7 +145,7 @@ async function bind(scope: unknown, intent?: string) {
   const actor = 'host-' + fingerprint(root, folder.dev, folder.ino, scope.session, scope.branch, role, !!scope.global)
   const explicit = role === 'main' && scope.explicit === true
   // The private channel survives a capability change. An outstanding acceptance must settle in that same loop.
-  const state = session(actor)
+  const state = inspect ? fresh() : session(actor)
   const changes: Change[] = []
   const store = storage(state, scope.diagnostics === true, changes, chat, intent)
   const project = await loadProject(store, root, actor, role === 'main' ? actor : '')
@@ -249,6 +251,13 @@ export async function dispatch(m: Fields) {
   const c = await bind(m.scope, m.intent)
   const { project, state, role, explicit } = c
   if (m.scopeKey !== undefined && m.scopeKey !== c.actor) throw Error('Shift scope changed.')
+  if (m.op === 'project') {
+    if (!c.global || role !== 'main' || !project.started || !project.settings.enabled || m.scopeKey !== c.actor)
+      throw Error('An active Global main is required.')
+    const target = await bind({ session: c.actor, branch: 'report', role, root: m.target }, undefined, true)
+    if (target.role !== 'main' || target.chat !== c.chat) throw Error('Project reports are unavailable.')
+    return report(target.project, m.case, m.offset)
+  }
   if (m.op === 'usage') return Object.fromEntries(state.counts)
   const reading = measure(m.reading, explicit)
   const { api, courier } = ports(c, reading)

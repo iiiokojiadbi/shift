@@ -318,6 +318,8 @@ Interpolate the same constant that validation uses into the instructions. Keep d
 
 For external clients follow the [stdio contract](stdio.md) from [input framing](../adapters/npm/host.ts) through [role and project selection](../adapters/npm/host/session.ts) to [history confirmation](../adapters/npm/host/transition.ts). Check [process recovery](../adapters/npm/test/host.test.ts) with the package check below.
 
+For a coordinator reading another project, trace the [read-only report](../adapters/npm/host/project.ts) to the [open cases and owner questions](../storage/tasks.mjs) and the [checklist parser](../workspace/criteria.mjs). Check the Global scope and target profile separately. A report reads shift descriptions without claiming delivery.
+
 Follow [product assembly](../scripts/pack-npm.ts) through [shared readers](../scripts/build-readers.ts), [the Node store](../storage/node.ts), [web discovery](../workspace/cli/web.mjs) and the [server](../workspace/server/lifecycle.mjs). Verify a plugin without a browser, a standalone runtime without other adapters, and the web package beside the CLI. Check [verification selection](../scripts/check-plan.ts) when a file gains a new consumer.
 
 Keep command entries and modules loaded by URL in [Knip](../knip.json). Update the [package inventory](../scripts/workspace-files.ts) and [npm files](../adapters/npm/package.json) when adding entry points. [Assembly](../scripts/pack-npm.ts) and the [installed package check](../scripts/check-packed-npm.ts) validate [relative imports](../scripts/package-imports.ts) inside the package.

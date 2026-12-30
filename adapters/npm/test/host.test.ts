@@ -121,6 +121,7 @@ test('independent projects, shared references, counters and receipt across proce
     const reference = { op: 'reference', annotation: 'C#1' }
     const ref = await pipe.request({ ...reference, scope: g })
     expect((await pipe.request({ ...reference, scope: a, expected: ref.digest })).text).toContain('Shared trail')
+    const summary = { op: 'project', scope: g, scopeKey: (await pipe.request({ op: 'catalog', scope: g })).identity, target: root }
     expect((await pipe.send({ ...reference, scope: b, expected: 'stale' })).error).toContain('changed')
     expect((await pipe.send({ op: 'tool', name: 'shift_record', scope: worker, args: {} })).error).toContain('unavailable')
     expect((await pipe.request({ op: 'usage', scope: a })).shift_read).toBe(4)
@@ -131,6 +132,10 @@ test('independent projects, shared references, counters and receipt across proce
     pipe = start(home)
     await pipe.request({ op: 'hello' })
     const event = { op: 'boundary', scope: a, pending: pending.id, identity: pending.identity, boundary: 'two' }
+    const report = await pipe.request(summary)
+    expect(report.shifts).toMatchObject([{ id: 's-1', state: 'pending', description: 'fixing tests' }])
+    expect(JSON.stringify(report)).not.toContain('HOLD-THIS')
+    expect(report.cases.items).toEqual([])
     expect((await pipe.send({ op: 'tool', scope: a, name: 'shift', args: { after: 'continue', review: 'updated' } })).error).toContain(
       'pending',
     )
@@ -333,6 +338,42 @@ test('task commands bind to the host project even in global scratch sessions and
         .error,
     ).toContain('current project')
     expect((await tasks(project, 'case', 'list')).length).toBe(1)
+    const scopeKey = (await pipe.request({ op: 'catalog', scope: global })).identity
+    const query = { op: 'project', scope: global, scopeKey, target: root }
+    const before = await pipe.request(query)
+    expect(before.board).toContain('## Current focus')
+    expect(before.cases.items).toMatchObject([{ id: 'CASE-1', title: 'Local' }])
+    expect(before.shifts).toEqual([])
+    await tasks(project, 'case', 'create', 'Paused', '--status', 'Hold')
+    await tasks(project, 'case', 'create', 'Ask', '--criteria', '- [ ] @owner Which route?\n- [x] @owner Closed')
+    const open = (await pipe.request(query)).cases
+    expect(open.counts.Hold).toBe(1)
+    expect(open.questions).toEqual([{ id: 'CASE-3', text: 'Which route?' }])
+    await tasks(project, 'case', 'edit', 'CASE-3', '--kind', 'epic', '--revision', '1')
+    const epic = (await pipe.request(query)).cases
+    expect(epic.items.find((item: { id: string }) => item.id === 'CASE-3').kind).toBe('epic')
+    expect(epic.totalQuestions).toBe(0)
+    await tasks(project, 'case', 'edit', 'CASE-3', '--kind', 'case', '--revision', '2')
+    expect((await pipe.request(query)).cases.questions).toEqual(open.questions)
+    const questions = Array.from({ length: 20 }, (_, i) => '- [ ] @owner Which stop ' + i + '?').join('\n')
+    await tasks(project, 'case', 'create', 'Many', '--criteria', questions)
+    const page = (await pipe.request(query)).cases
+    expect(page.totalQuestions).toBe(21)
+    expect(page.next).toBe(20)
+    const last = (await pipe.request({ ...query, offset: page.next })).cases
+    expect(last.questions).toHaveLength(1)
+    expect(last.next).toBeUndefined()
+    expect((await pipe.request({ ...query, case: 'CASE-1' })).card.title).toBe('Local')
+    expect((await pipe.request({ ...query, case: 'CASE-5' })).card).toBeNull()
+    expect((await pipe.send({ ...query, case: 'list' })).error).toContain('case ID')
+    expect((await pipe.send({ ...query, offset: -1 })).error).toContain('offset')
+    expect((await pipe.send({ ...query, target: chat })).error).toContain('Global')
+    for (const scope of [project, { ...global, role: 'worker' }]) {
+      const own = (await pipe.request({ op: 'catalog', scope })).identity
+      expect((await pipe.send({ ...query, scope, scopeKey: own })).error).toContain('Global main')
+    }
+    expect(await pipe.request({ ...query, target: cwd })).toEqual({ state: 'not_started' })
+    expect(await readdir(cwd)).not.toContain('.shift')
   } finally {
     await pipe.stop()
   }

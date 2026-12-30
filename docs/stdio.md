@@ -3,6 +3,7 @@
 - Start the process
 - Identify the caller
 - Prepare a request
+  - Read a project as a coordinator
 - Replace history
 - Recover from interruption
 
@@ -49,6 +50,12 @@ The last three flags default to false. The [client profile](workflow.md#client-p
 - The main conversation can use [shift_tasks](cases.md#work-on-a-case) through `tool`. For example, send `"name":"shift_tasks","args":{"args":["case","list"]}` with its scope. Task writes emit a `tasks` change with an opaque event ID. A disconnected write can have committed. Check the current card or idea before trying again.
 - `reference` reads a shared `annotation` such as `C#1`. The reply includes its source identifier, revision, digest and text. Pass that digest as `expected` when acting on a prior decision. A mismatch stops the read. The reference grants no additional access.
 - `usage` returns aggregate item counts for this scope since its observer started. The process retains up to 32 recent observers. This adapter keeps no separate transcript or activity log of reads. The archive still commits edits and delivery receipts.
+
+### Read a project as a coordinator
+
+The `project` capability is for a trusted Global main. The adapter checks the coordinator's current role, project grant, machine and folder before reading and before returning data. Pass the Global `scope` and its `scopeKey`. Resolve `target` to a canonical project root from owner settings. Never accept that path from a tool argument. Both profiles must permit main access.
+
+The result's `state` distinguishes `not_started`, `disabled`, `missing_archive` and `ready`. A ready report includes the current board (null when absent), open case counts and titles, [owner questions](cases.md#fields-and-comments) and the three latest shift descriptions with dates and states. Each page covers up to 20 cards and 20 questions. Pass `cases.next` as `offset` when present. To inspect a single card, pass `case` with its project-local ID instead. A missing card returns `card: null`. Reads do not start a project, open a session, offer or acknowledge a letter, or include the project transcript.
 
 ## Replace history
 

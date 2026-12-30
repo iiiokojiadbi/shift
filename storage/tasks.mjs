@@ -1,5 +1,6 @@
 import { lstatSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { criteria } from '../workspace/criteria.mjs'
 import { openStore, readStore } from './store.mjs'
 
 // All task readers use one snapshot, including the revision for a board response.
@@ -91,6 +92,33 @@ export function readCases(dir, key) {
             .map(({ value }) => value.id)
         : undefined
     return { id, kind, parent, status, title, archived, description, source, sources, criteria, decision, summary, comments, children }
+  })
+}
+
+// Collect explicit questions in the same snapshot as the open cards.
+// A paused task by itself says nothing about who needs to act.
+export function projectCases(dir, offset) {
+  const counts = { 'In Progress': 0, Hold: 0, 'To Do': 0 }
+  const result = { counts, items: [], questions: [], totalQuestions: 0 }
+  return withCases(dir, result, rows => {
+    const active = []
+    for (const { value: row } of rows()) {
+      if (row.archived || !Object.hasOwn(counts, row.status)) continue
+      const { id, status, title } = row
+      counts[status]++
+      active.push({ id, status, title, parent: row.parent || null, kind: row.kind || 'case' })
+      if (row.kind === 'epic' || !row.criteria?.includes('@owner')) continue
+      for (const { done, text } of criteria(row.criteria)) {
+        const question = !done && /^@owner\s+(.+)/.exec(text.trim())
+        if (!question) continue
+        if (result.totalQuestions++ >= offset && result.questions.length < 20) result.questions.push({ id, text: question[1] })
+      }
+    }
+    const order = Object.keys(counts)
+    active.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))
+    result.items = active.slice(offset, offset + 20)
+    if (offset + 20 < Math.max(active.length, result.totalQuestions)) result.next = offset + 20
+    return result
   })
 }
 

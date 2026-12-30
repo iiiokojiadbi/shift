@@ -16,7 +16,7 @@ import { globalNote, ownerSkills, rememberSkills, skillReport, skillView } from 
 import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
-import { boardCases, readCases, taskCounts } from './tasks.mjs'
+import { boardCases, projectCases, readCases, taskCounts } from './tasks.mjs'
 
 function request(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('expected an archive request object')
@@ -181,6 +181,7 @@ export async function archiveCall(path, raw) {
     return hostTasks(dirname(dirname(path)), raw.args)
   }
   if (raw?.action === 'case-read') return readCases(dirname(path), raw.key)
+  if (raw?.action === 'project-cases') return projectCases(dirname(path), raw.offset)
   if (raw?.action === 'board-cases') return boardCases(dirname(path), raw.references)
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   if (raw?.action === 'asset-list') {

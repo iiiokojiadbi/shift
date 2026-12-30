@@ -71,6 +71,8 @@ The board, list and archive request card summaries. Each refresh sends the last 
 
 ### Fields and comments
 
+When a Global coordinator needs a decision from the owner, put the question in an open case's checklist. Start the item with `@owner`, for example `- [ ] @owner Which route should open first?`. Check it off after recording the decision. The [project report](stdio.md#read-a-project-as-a-coordinator) lists these questions across open cases. Moving a card to **Hold** alone does not request a decision.
+
 From Home, select a case in the overview or a card on the board. Edit the text on the left and use the properties on the right to change the status, epic or sources. On a phone, switch between **Content** and **Properties** in the same draft. Save or use the back arrow to return. If you have unsaved changes, Shift asks before discarding them.
 
 A case can stand alone or belong to one epic in the same project. Set Kind to Epic to group work. Choose unassigned cases directly on a new or existing epic, or select a saved epic on a case. Saving an epic applies its pending links and removals in the same transaction. A conflicting child edit cancels the entire save. Criteria and comment writing are for ordinary cases. Changing a case into an epic hides existing criteria and comments without deleting them. Open a linked case from its epic or follow the reverse link from a case. Archiving preserves existing links and does not archive the children. Archived epics cannot accept new children. Detach all children, including archived ones, before changing an epic into a case. Existing cards without a kind are ordinary cases.
