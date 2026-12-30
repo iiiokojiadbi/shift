@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "Local web workspace for Shift projects. Open it with sft web.",
   "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iiiokojiadbi/shift.git",
+    "directory": "workspace/server"
+  },
   "type": "module",
   "shiftWebApi": 1,
   "engines": {
