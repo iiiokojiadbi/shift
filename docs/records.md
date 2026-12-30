@@ -124,7 +124,7 @@ Folders alone do not start Shift. Check the [upgrade guide](upgrade.md#upgrading
 
 ## Shared annotations
 
-[Connect passages under one ID and review lost places](annotations.md#shared-annotations).
+[Connect passages under one ID and review lost places](annotations.md#shared-annotations). To make notes available before creating a project, [choose a global chat folder](knowledge.md#share-annotations-from-a-global-chat).
 
 ## Refresh the map
 

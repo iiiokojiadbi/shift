@@ -120,7 +120,7 @@ export const commands = {
     'skill /path/to/SKILL.md',
   ],
   annotations: [
-    'PATH | --glossary | --review | --graph [PATH|#ID]',
+    'PATH | --glossary | --review | --graph [PATH|#ID|--chat C#ID]',
     'List shared marks on a file or marks needing review. Use sft sources for source bindings.',
     0,
     1,
@@ -155,7 +155,8 @@ export function optionsFor(key) {
   if (key === 'map') return ['startup']
   if (key === 'backup enable') return ['history', 'letters']
   if (key === 'skill') return ['from', 'revision']
-  if (key === 'annotations') return ['glossary', 'review', 'after', 'graph']
+  if (key === 'annotations') return ['glossary', 'review', 'after', 'graph', 'chat']
+  if (key === 'document') return ['chat']
   if (key === 'sources') return ['focus', 'review']
   if (key === 'source') return ['from', 'recheck', 'revision']
   if (key === 'docs review') return ['from', 'search']
@@ -228,6 +229,7 @@ const hints = {
   kind: 'case|epic   Only cases accept comments and criteria.',
   parent: 'ID   Assign a case to an epic. Pass "" to detach it.',
   graph: '   Show visible annotation nodes and connections.',
+  chat: '   Treat C#ID as a global chat annotation even if a local file has the same name.',
   link: 'ID[:REV]   Attach an unassigned case to this epic. Repeat for more cases.',
   unlink: 'ID[:REV]   Detach a case from this epic. Repeat for more cases.',
   archive: '      List archived cases instead of active ones.',
@@ -371,5 +373,8 @@ const examples = {
     'sft decisions permanent --group Storage --recipient main',
     'Read decisions with shift_read and revise them with shift_record.',
   ],
-  document: ['In an agent session use shift_read for mapped files and shift_record for internal records.'],
+  document: [
+    'In an agent session use shift_read for mapped files and shift_record for internal records.',
+    'C#1 reads note #1 from the global chat folder set in ~/.shift/global.toml.',
+  ],
 }

@@ -6,6 +6,7 @@ import {
   changedRecords,
   contextSizes,
   docOutline,
+  globalChatFolder,
   loadProject,
   type Project,
   sessionFiles,
@@ -14,6 +15,7 @@ import {
   TOOLS,
 } from '../../../core/src'
 import { workerChanges } from '../../../core/src/context/changes'
+import { deliveredMap, type MapCursor, type MapUpdate } from '../../../core/src/context/map-reads'
 import { sessionSnapshot } from '../../../core/src/context/session'
 import { readRecords } from '../../../core/src/project/store'
 import { annotationGraph } from '../../../core/src/records/graph'
@@ -44,14 +46,19 @@ async function request(root: string, fields: Record<string, unknown>) {
   return archiveCall(join(root, '.shift/history.db'), fields)
 }
 
-async function workspace(start = true, observe?: (input: Record<string, unknown>, response: string) => unknown) {
+async function workspace(
+  start = true,
+  observe?: (input: Record<string, unknown>, response: string, root: string) => unknown,
+  globalChat?: () => Promise<string | undefined>,
+) {
   const root = await realpath(await scratch('unified'))
   const store = {
     ...nodeStore,
+    globalChat,
     archive: async (dir: string, input: string) => {
       const fields = JSON.parse(input)
       const response = JSON.stringify(await request(dir, fields))
-      await observe?.(fields, response)
+      await observe?.(fields, response, dir)
       return response
     },
   }
@@ -1355,4 +1362,189 @@ test('a repeated skipped boundary cannot erase later changes or claim a new lett
   const saved = await nativeShift(await load(), 'after')
   const entry = await request(root, { action: 'read', id: saved!.id, key: 'activity' })
   expect(entry.activity.notes).toEqual([{ id: note.id, created: 1 }])
+})
+
+test('the personal chat config takes one explicit folder from the owner', async () => {
+  const read = (text: string) =>
+    globalChatFolder('/home/owner', async path => {
+      expect(path).toBe('/home/owner/.shift/global.toml')
+      return text
+    })
+  expect(await read('folder = "~/general/chat space/" # owner')).toBe('/home/owner/general/chat space')
+  expect(await read('folder = "/shared/chat"')).toBe('/shared/chat')
+  expect(await read('folder = "C:/chat"')).toBeUndefined()
+  expect(await read("folder = '/local/back\\slash'")).toBeUndefined()
+  expect(await globalChatFolder('C:\\Users\\owner', async () => "folder = 'C:\\general\\chat'")).toBe('C:/general/chat')
+  for (const value of [
+    '',
+    'folder = false',
+    'folder = "chat"',
+    'folder = "~/../other"',
+    'folder = ""',
+    'folder = "/"',
+    'folder = "/a"\nfolder = "/b"',
+    'folder="/a"\nextra=1',
+    '[project]\nfolder = "/a"',
+  ])
+    expect(await read(value)).toBeUndefined()
+})
+
+test('a project sees just the global chat annotations, with independent addresses and links', async () => {
+  let folder: string | undefined
+  const configured = async () => folder
+  const chat = await workspace(true, undefined, configured)
+  folder = chat.root
+  const path = 'plan.md'
+  await writeFile(join(chat.root, path), 'Proposal')
+  const note = await chat.save({
+    annotation: 'new',
+    replacement: '# Flight plan\n\n## Choice\nUse offline maps.',
+    places: [{ path, lines: '1', note: 'Agreed route' }],
+  })
+  await chat.save({ annotation: 'new', replacement: 'A note before a project exists.' })
+  await chat.run({ action: 'replace', name: 'letter', lines: 'all', revision: 'new', replacement: LETTER })
+  const source = await chat.load()
+  expect(await nativeShift(source, 'chat-window')).toBeDefined()
+  const own = await map(source)
+  expect(own).toContain('Global chat. Other enabled projects')
+  expect(own).toContain('#1 Flight plan')
+  expect(own).not.toContain('C#')
+  const calls = new Set<string>()
+  const project = await workspace(
+    true,
+    (input, body, dir) => {
+      if (dir === chat.root) calls.add(String(input.action))
+    },
+    configured,
+  )
+  await writeFile(join(project.root, path), 'Other')
+  await project.save({ annotation: 'new', replacement: 'The local plan', places: [{ path, lines: '1' }] })
+  const p = await project.load()
+  for (const list of [await map(p), await project.run({ name: 'map', full: true }), await project.run({ annotation: 'annotations' })]) {
+    expect(list).toContain('#1 The local plan')
+    expect(list).toContain('C#1 [global chat, read only] Flight plan')
+    expect(list).toContain('C#2 [global chat, read only] A note before a project exists.')
+  }
+  expect(await project.run({ name: '#1' })).toContain('The local plan')
+  expect(await project.run({ name: 'C#1', section: 'Choice' })).toContain('Use offline maps.')
+  expect(await project.run({ reads: [{ name: 'C#1' }, { name: '#1' }] })).toContain('Flight plan')
+  const text = await project.run({ annotation: 'C#1' }, [], 'worker')
+  expect(text).toContain('Agreed route')
+  expect(text).toContain('plan.md')
+  expect(text).not.toContain(chat.root)
+  expect(await project.run({ annotation: 'at', path })).not.toContain('C#')
+  const graph = await annotationGraph(p)
+  const connection = graph.edges.find(edge => edge.from === 'C#1')!
+  expect(connection.scope).toBe('global')
+  expect(graph.nodes.filter(row => row.path === path)).toHaveLength(2)
+  expect((await annotationGraph(p, { path })).edges.map(row => row.from)).toEqual(['#1'])
+  expect((await annotationGraph(p, { place: connection.to })).edges).toEqual([connection])
+  expect((await annotationGraph(p, { annotation: 'C#1' })).edges).toEqual([connection])
+  expect((await readRecords(p))?.knowledge.map(row => row.text)).toEqual(['The local plan'])
+  await expect(project.run({ action: 'delete', annotation: 'C#1', revision: note.revision })).rejects.toThrow()
+  await expect(
+    project.run({ action: 'replace', name: 'C#1', lines: 'all', replacement: 'Other', revision: note.revision }),
+  ).rejects.toThrow()
+  expect(await chat.run({ name: '#1' })).toContain('Flight plan')
+  expect([...calls].sort()).toEqual(['annotation-index', 'annotation-report'])
+  const changed = await chat.save({ annotation: note.id, revision: note.revision, replacement: 'Revised offline plan' })
+  expect(await project.run({ name: 'C#1' })).toContain('Revised offline plan')
+  await chat.run({ action: 'delete', annotation: note.id, revision: changed.revision })
+  await expect(project.run({ name: 'C#1' })).rejects.toThrow('unavailable')
+  expect(await map(p)).toContain('C#2')
+  folder = undefined
+  expect(await map(p)).not.toContain('C#')
+  await expect(project.run({ name: 'C#1' })).rejects.toThrow('unavailable')
+})
+
+test('a restricted place hides the whole global chat note and a missing chat leaves the project usable', async () => {
+  const source = await workspace()
+  const target = await workspace(true, undefined, async () => source.root)
+  const file = join(source.root, '.shift/settings.toml')
+  for (const path of ['plan.md', 'hidden.md']) await writeFile(join(source.root, path), 'Original')
+  await source.save({
+    annotation: 'new',
+    replacement: 'Restricted proposal',
+    places: [
+      { path: 'plan.md', routeOnly: true },
+      { path: 'hidden.md', routeOnly: true },
+    ],
+  })
+  await source.save({ annotation: 'new', replacement: 'Public proposal' })
+  await target.save({ annotation: 'new', replacement: 'Local only' })
+  const p = await target.load()
+  expect(await map(p)).toContain('Restricted proposal')
+  await writeFile(file, 'schema_version = 4\n[docs]\nexclude = ["hidden.md"]')
+  expect(await map(p)).not.toContain('Restricted proposal')
+  expect(await map(p)).toContain('Public proposal')
+  expect((await annotationGraph(p)).edges).toHaveLength(0)
+  await expect(target.run({ annotation: 'C#1' })).rejects.toThrow('unavailable')
+  for (const settings of ['schema_version = 4\nenabled = false', 'invalid']) {
+    await writeFile(file, settings)
+    expect(await map(p)).not.toContain('C#')
+    expect(await map(p)).toContain('Local only')
+  }
+  await rm(source.root, { recursive: true, force: true })
+  expect(await target.run({ annotation: 'annotations' })).toContain('Local only')
+})
+
+test('chat notes and global skill additions check the current catalog independently', async () => {
+  const file = join(await scratch('chat-skill'), 'SKILL.md')
+  await writeFile(file, '# Index\nRead the table.')
+  const skill: SkillFile = { name: 'table', file, scope: 'global' }
+  const chat = await workspace()
+  const project = await workspace(true, undefined, async () => chat.root)
+  const fields = { action: 'global-note', file, input: { text: 'Skill addition' } }
+  const preview = await request(chat.root, fields)
+  const addition = await request(chat.root, { ...fields, revision: preview.revision })
+  await chat.save({ annotation: 'new', places: [{ skill: 'table' }], replacement: 'From a chat' }, [skill])
+  const p = await project.load([skill])
+  const listing = await map(p)
+  expect(listing).toContain('C#1 [global chat, read only]')
+  expect(listing).toContain(addition.id + ' table [global]')
+  expect(await project.run({ annotation: 'C#1' }, [skill])).toContain('From a chat')
+  expect(await project.run({ annotation: addition.id }, [skill])).toContain('Skill addition')
+  await attachSkills(p, [])
+  expect(await map(p)).not.toContain('From a chat')
+  await expect(project.run({ annotation: 'C#1' })).rejects.toThrow('unavailable')
+  expect((await annotationGraph(p)).nodes).toHaveLength(0)
+})
+
+test('global chat reads stay off in a cold project and reject an alias to a different archive', async () => {
+  const chat = await workspace()
+  await chat.save({ annotation: 'new', replacement: 'Shared memory' })
+  const cold = await workspace(false, undefined, async () => chat.root)
+  expect((await annotationGraph(await cold.load())).nodes).toHaveLength(0)
+  expect(await nodeStore.exists(join(cold.root, '.shift'))).toBe(false)
+  const source = await workspace()
+  const project = await workspace(true, undefined, async () => source.root)
+  await rm(join(source.root, '.shift'), { recursive: true })
+  await symlink(join(chat.root, '.shift'), join(source.root, '.shift'), 'dir')
+  expect(await map(await project.load())).not.toContain('Shared memory')
+})
+
+test('a sharing change reaches the map cursor and chat bookmarks work by name', async () => {
+  let root: string | undefined
+  const source = await workspace(true, undefined, async () => root)
+  await writeFile(join(source.root, 'guide.md'), '# Getting started')
+  await source.save({ annotation: 'new', places: [{ path: 'guide.md', routeOnly: true, note: 'Run here' }] })
+  let cursor: MapCursor | undefined
+  const updateMap: MapUpdate = async change => {
+    cursor = change(cursor)
+  }
+  const refresh = async () => readDocuments(await source.load(), { role: 'main', updateMap }, { name: 'map' })
+  await refresh()
+  expect(await refresh()).toBe('Map is up to date.')
+  root = source.root
+  expect(await refresh()).toContain('Other enabled projects')
+  expect(await refresh()).toBe('Map is up to date.')
+  const block = await map(await source.load())
+  const notice = block.split('\n').find(row => row.startsWith('Global chat.'))!
+  cursor = deliveredMap(block.replace(notice, ''), undefined, notice)
+  expect(await readDocuments(await source.load(), { role: 'main', updateMap }, { name: 'map', missing: '*' })).toContain(notice)
+  const consumer = await workspace(true, undefined, async () => root)
+  expect(await consumer.run({ name: 'C#1' })).toContain('guide.md')
+  expect(await consumer.run({ reads: [{ name: 'C#1' }] }, [], 'worker')).toContain('Run here')
+  root = undefined
+  expect(await refresh()).toContain('Removed from map: global chat sharing')
 })

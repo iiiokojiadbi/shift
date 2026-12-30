@@ -360,8 +360,14 @@ for (const sub of [false, true])
       const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
       try {
         await mkdir(join(root, '.shift'))
+        const chat = await scratch('global-chat')
+        await mkdir(join(home, '.shift'))
+        await writeFile(join(home, '.shift/global.toml'), 'folder = "' + chat + '"')
+        await mkdir(join(chat, '.shift'))
+        await writeFile(join(chat, '.shift/settings.toml'), 'schema_version = 4')
+        await writeFixture(join(chat, '.shift/annotations/1.md'), 'SharedChatFixture')
+        await writeFixture(join(chat, '.shift/board'), 'PrivateChatBoard')
         if (sub) {
-          await mkdir(join(home, '.shift'))
           await writeFile(join(home, '.shift/clients.toml'), '[clients]\ncodex = "sub"\n')
         }
         const body = `Unique restored letter body. ${'Long fixture line. '.repeat(3000)}End of restored letter.`
@@ -456,6 +462,8 @@ trust_level = "trusted"
         const restored = JSON.stringify(first.input)
         expect(restored.split('Review this project.')).toHaveLength(2)
         expect(restored).toContain('Shared fixture rule.')
+        expect(restored.split('SharedChatFixture')).toHaveLength(2)
+        expect(restored).not.toContain('PrivateChatBoard')
         const names = first.tools.flatMap(tool => {
           const entry = fields(tool)
           return (Array.isArray(entry.tools) ? entry.tools : [entry]).map(item => fields(item).name)
@@ -499,6 +507,8 @@ trust_level = "trusted"
           expect(rest).toBeDefined()
           expect(listing).toContain('`replacement.md`')
           expect(input.split('Shared fixture rule.')).toHaveLength(2)
+          expect(input.split('SharedChatFixture')).toHaveLength(2)
+          expect(input).not.toContain('PrivateChatBoard')
           expect(replaced.tools).toEqual(steady.tools)
           await nextTurn()
           expect(requests).toHaveLength(7)

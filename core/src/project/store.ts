@@ -7,6 +7,8 @@ import { historyWindow } from './settings'
 // The files the mod works on, as a harness gives them; paths are absolute.
 export type Store = {
   nativeRecords?: boolean
+  // The host chooses the owner's shared chat independently of the session's working directory.
+  globalChat?: () => Promise<string | undefined>
   // The installed adapter owns the executable and the child process environment.
   openWorkspace?: (root: string) => Promise<void>
   archive?: (root: string, request: string) => Promise<string>

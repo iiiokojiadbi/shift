@@ -5,7 +5,8 @@ import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { readKnowledge } from '../project/store'
 import { evidenceWarning } from '../texts/suggestions'
-import { annotationRows, annotationSelection, placeReader, summaries } from './annotation-reader'
+import { annotationRows, annotationSelection, chatRows, placeReader, summaries } from './annotation-reader'
+import { CHAT_NOTICE, chatId } from './chat'
 import { knowledgeFile, recordLabel } from './names'
 import { annotationCaption, expansion, overlaps, relatedText, samePlace } from './places'
 import { agentRevision, storedRevision } from './revisions'
@@ -49,8 +50,10 @@ function placeLabel(p: Project, path: string) {
   return path === GLOSSARY ? 'glossary' : recordLabel(path)
 }
 
-async function article(p: Project, id: string) {
-  const rows = await annotationRows(p, { projection: 'full', filter: { annotation: id } })
+export async function article(p: Project, id: string) {
+  const rows = chatId(id)
+    ? (await chatRows(p, { projection: 'full', filter: { annotation: id.slice(1) } })).rows
+    : await annotationRows(p, { projection: 'full', filter: { annotation: id } })
   if (rows.length !== 1 || rows[0]?.id !== id) throw Error(unavailable)
   return rows[0]!
 }
@@ -124,7 +127,11 @@ export function annotationLine(p: Project, item: IndexRow) {
   const first = item.places[0]
   const reason = caption(item) || (first ? bookmarkLabel(p, first, item.places.length) : '')
   const skill = item.places.map(place => visibleSkill(p, place.path)).find(Boolean)
-  const scope = skill ? skill.name + ' [' + (item.id.startsWith('G#') ? 'global' : 'project') + '] ' : ''
+  const scope = chatId(item.id)
+    ? '[global chat, read only] '
+    : skill
+      ? skill.name + ' [' + (item.id.startsWith('G#') ? 'global' : 'project') + '] '
+      : ''
   const status = item.places.some(pendingPlace) ? '· review ' : skill ? '· ' : ''
   return '- ' + item.id + ' ' + scope + status + reason
 }
@@ -135,7 +142,7 @@ function bookmarkLabel(p: Project, place: DisplayPlace, count: number) {
 }
 
 function compareNotes(a: string, b: string) {
-  const order = Number(a.startsWith('G')) - Number(b.startsWith('G'))
+  const order = '#GC'.indexOf(a[0]!) - '#GC'.indexOf(b[0]!)
   if (order) return order
   const n = BigInt(a.split('#')[1]!),
     m = BigInt(b.split('#')[1]!)
@@ -211,11 +218,19 @@ export function formatAnnotationPage(page: Awaited<ReturnType<typeof annotationP
     .join('\n')
 }
 
+async function listedAnnotations(p: Project) {
+  const [local, shared] = await Promise.all([summaries(p), chatRows(p, { projection: 'summary' })])
+  return { here: shared.here, rows: local.concat(shared.rows) }
+}
+
 export async function readAnnotations(p: Project, id: string) {
-  if (id === 'annotations') return (await summaries(p)).map(item => annotationLine(p, item)).join('\n') || 'No annotations.'
-  const row = await article(p, id)
+  if (id === 'annotations') return (await listedAnnotations(p)).rows.map(item => annotationLine(p, item)).join('\n') || 'No annotations.'
+  return formatArticle(p, await article(p, id))
+}
+
+export function formatArticle(p: Project, row: Annotation) {
   return [
-    row.id + ' ' + agentRevision(row.revision),
+    chatId(row.id) ? row.id + ' [global chat, read only. Places refer to the chat folder.]' : row.id + ' ' + agentRevision(row.revision),
     row.text,
     ...row.places.map(
       (item, i) =>
@@ -266,6 +281,7 @@ function relatedMark(rows: AnnotationSummary[], id: string, targets: Place[], te
 export async function editAnnotation(p: Project, raw: Record<string, unknown>, worker = false) {
   if (!p.store.nativeRecords || p.problem) throw Error('Choose a configured project.')
   const { annotation: id, places = [], detach = [], replacement, revision, action, ...rest } = raw
+  if (typeof id === 'string' && chatId(id)) throw Error('Edit this annotation in the global chat folder.')
   if (!p.working?.session) throw Error('A session identity is required to edit records.')
   if (worker && (id !== 'new' || raw.places !== undefined || raw.detach !== undefined || action === 'delete'))
     throw Error('Only main manages annotation places.')
@@ -386,15 +402,19 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>, w
 }
 
 export async function annotationMap(p: Project) {
-  const rows: IndexRow[] = p.store.nativeRecords
-    ? await summaries(p)
-    : (await readKnowledge(p))
-        .filter(item => /^[1-9]\d*\.md$/.test(item.name))
-        .map(item => ({ id: '#' + item.name.slice(0, -3), text: item.text, revision: '', places: [] }))
-  const locations = new Map(rows.map(row => [row.id, row.places.map(place => place.path)]))
+  const { rows, here }: { rows: IndexRow[]; here: boolean } = p.store.nativeRecords
+    ? await listedAnnotations(p)
+    : {
+        here: false,
+        rows: (await readKnowledge(p))
+          .filter(item => /^[1-9]\d*\.md$/.test(item.name))
+          .map(item => ({ id: '#' + item.name.slice(0, -3), text: item.text, revision: '', places: [] })),
+      }
+  const locations = new Map(rows.filter(row => !chatId(row.id)).map(row => [row.id, row.places.map(place => place.path)]))
   const marks = rows
     .sort((a, b) => Number(b.places.some(pendingPlace)) - Number(a.places.some(pendingPlace)) || compareNotes(a.id, b.id))
     .map(row => annotationLine(p, row))
+  if (here) marks.unshift(CHAT_NOTICE)
   return { marks, locations }
 }
 

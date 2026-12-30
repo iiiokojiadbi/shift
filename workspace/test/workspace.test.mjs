@@ -783,3 +783,42 @@ test('a helper CLI can inspect cases and epics but cannot change cards or commen
   await call({}, 'edit', card.id, '--status', 'Done', ...rev)
   assert.equal((await cases(root, 'show', { id: card.id })).status, 'Done')
 })
+
+test('a configured chat supplies CLI annotations without importing its other records', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'shift', 'chat-folder-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  const chat = join(dir, 'chat'),
+    project = join(dir, 'project')
+  const env = { ...outsideTerminalEnv(), HOME: dir, USERPROFILE: dir, SHIFT_WORKSPACE_HOME: join(dir, 'state') }
+  const run = async (...args) => (await exec(process.execPath, [cli, ...args], { cwd: project, env })).stdout
+  for (const folder of [chat, project]) {
+    await mkdir(join(folder, '.shift'), { recursive: true })
+    await writeFile(join(folder, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = []')
+    await writeFixture(join(folder, '.shift/annotations/1.md'), folder === chat ? '# Shared route\n## Details\nGo west.' : 'Project plan')
+    await writeFixture(join(folder, '.shift/board'), folder === chat ? 'Personal board' : 'Local board')
+  }
+  await writeFixture(join(chat, '.shift/map'), 'Secret map words')
+  await writeFile(join(project, '.shift/global.toml'), 'folder = "' + chat + '"')
+  assert.doesNotMatch(await run('map'), /Shared route/)
+  await mkdir(join(dir, '.shift'))
+  const config = join(dir, '.shift/global.toml')
+  await writeFile(config, 'folder = "~/chat"')
+  for (const map of [await run('map'), await run('map', '--startup', 'main'), await run('map', '--startup', 'worker')]) {
+    assert.match(map, /C#1 .*Shared route/)
+    assert.match(map, /#1 Project plan/)
+    assert.doesNotMatch(map, /Secret map words|Personal board|Go west/)
+  }
+  assert.match(await run('document', 'C#1'), /Go west/)
+  assert.match(await run('document', 'C#1', 'Details'), /Go west/)
+  assert.match(await run('document', '#1'), /Project plan/)
+  assert.match(await run('annotations', '--graph', '--chat', 'C#1'), /C#1/)
+  assert.doesNotMatch(await run('records', 'board'), /Personal board/)
+  assert.doesNotMatch(await run('annotations', '--graph', 'C#1'), /C#1/)
+  await writeFile(join(project, 'C#1'), 'Always local')
+  await writeFile(join(project, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways = ["C#1"]')
+  assert.match(await run('document', 'C#1'), /Always local/)
+  assert.match(await run('document', '--chat', 'C#1'), /Go west/)
+  await rm(config)
+  assert.match(await run('document', 'C#1'), /Always local/)
+  await assert.rejects(run('document', '--chat', 'C#1'), /unavailable/)
+})

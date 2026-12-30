@@ -161,6 +161,8 @@ def compare(requests, trigger, main, messages, log, first_after):
         rows = req["messages"]
         require(body.count("SharedFixtureRule") == 1, f"Turn {number} lost or duplicated shared rule")
         require(body.count("MainFixtureRule") == int(main), f"Turn {number} wrong role")
+        require(body.count("ChatFixtureNote") == 1 and "C#1" in body, f"Turn {number} missing or repeated chat note")
+        require("PrivateChatBoard" not in body, f"Turn {number} included the chat board")
         names = {item.get("function", item).get("name", "").removeprefix("mcp__shift__") for item in req["tools"]}
         require("shift_read" in names, f"Turn {number} missing shift_read")
         for name in ("shift_record", "shift_history"):

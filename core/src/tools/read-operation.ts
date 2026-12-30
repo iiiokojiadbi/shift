@@ -8,6 +8,8 @@ import { addressPlan, mappedSource, type ReadBatch, readSources } from '../docum
 import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '../markdown'
 import { type Project } from '../project/load'
 import type { ShiftRole } from '../project/role'
+import { article, formatArticle } from '../records/annotations'
+import { chatId } from '../records/chat'
 import { recordLabel, recordPath } from '../records/names'
 import { type Passage, readNotices } from '../records/read-notice'
 import { recordLines } from '../records/replacement'
@@ -132,6 +134,13 @@ export class ReadOperation {
     if (raw.name !== undefined) {
       if (raw.path !== undefined) throw Error('Use name or path, not both.')
       const name = field(raw, 'name')
+      if (chatId(name)) {
+        return async () => {
+          const row = await article(project, name)
+          const text = row.text.trim() ? row.text : formatArticle(project, row)
+          return { path: name, text: readSelection(text, raw, true).body }
+        }
+      }
       const path = recordPath(name)
       const knowledge = knowledgePath(path)
       if (this.worker && (name === 'board' || name === 'letter' || !(await this.allowed(path, knowledge))))

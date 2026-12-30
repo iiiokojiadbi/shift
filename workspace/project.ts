@@ -32,6 +32,8 @@ import { workspaceSettings } from './settings'
 
 export { agentName, recordFile } from '../core/src/records/names'
 export { annotationGraph } from '../core/src/records/graph'
+export { chatId } from '../core/src/records/chat'
+export { readDocuments } from '../core/src/tools/shift-read'
 export { annotationPage, formatAnnotationPage } from '../core/src/records/annotations'
 export function knowledgePath(key: string) {
   const name = knowledgeFile(key)
@@ -166,7 +168,10 @@ export async function workspaceProject(start: string, { exact = false, archive =
   if (!statSync(start, { throwIfNoEntry: false })?.isDirectory()) throw Error('Project directory not found')
   for (let path = resolve(start); ; path = dirname(path)) {
     if (existsSync(join(path, '.shift'))) {
-      const project = await loadProject({ ...disk, archive }, path)
+      // A web request is bound to a single registered archive. Only the local CLI
+      // can follow the owner's chat configuration from here.
+      const store = archive === disk.archive ? disk : { ...disk, archive, globalChat: undefined }
+      const project = await loadProject(store, path)
       if (project.problem && reportProblem) throw Error(project.problem)
       if (project.started) return project.settings.enabled && !project.problem ? project : null
     }

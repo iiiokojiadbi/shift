@@ -7,6 +7,7 @@ import {
   agentName,
   annotationGraph,
   annotationPage,
+  chatId,
   checkBindingWriter,
   checkCaseWriter,
   checkDocs,
@@ -21,6 +22,7 @@ import {
   knowledgePath,
   projectView,
   readableMap,
+  readDocuments,
   recordFile,
   saveSources,
   shiftLabel,
@@ -91,6 +93,7 @@ export async function execute() {
       ...Object.fromEntries(
         [
           'graph',
+          'chat',
           'glossary',
           'review',
           'focus',
@@ -243,11 +246,13 @@ export async function execute() {
       )
     return output(publicClaim(result), values.json)
   }
+  if (values.chat && (!chatId(rest[0]) || (key === 'annotations' && !values.graph)))
+    throw Error('Use --chat with document or annotations --graph and a global chat ID such as C#1.')
   if (key === 'annotations') {
     if (values.graph) {
       if (values.after || values.review || values.glossary) throw Error('Use --graph alone or with a path or annotation ID.')
       const ref = rest[0]
-      return output(await annotationGraph(project, ref?.startsWith('#') ? { annotation: ref } : { path: ref }), true)
+      return output(await annotationGraph(project, ref?.startsWith('#') || values.chat ? { annotation: ref } : { path: ref }), true)
     }
     if (Number(!!values.review) + Number(!!values.glossary) + rest.length !== 1)
       throw Error('Use sft annotations PATH, --glossary or --review.')
@@ -375,8 +380,12 @@ export async function execute() {
     const reading = key.endsWith(' list') || key.endsWith(' show') || (item && result.items)
     if (!values.json && !reading && key !== 'case prefix') return receipt(result)
   } else if (key === 'document') {
-    const source = project.settings.files.always.includes(rest[0]) ? rest[0] : knowledgePath(rest[0])
-    result = await projectView(project, key, source, rest[1])
+    if (values.chat || (chatId(rest[0]) && !project.settings.files.always.includes(rest[0]))) {
+      result = await readDocuments(project, { role: 'main' }, rest[1] ? { name: rest[0], section: rest[1] } : { annotation: rest[0] })
+    } else {
+      const source = project.settings.files.always.includes(rest[0]) ? rest[0] : knowledgePath(rest[0])
+      result = await projectView(project, key, source, rest[1])
+    }
   } else if (key === 'records') {
     if (!rest.length) result = (await projectView(project, key)).map(row => ({ ...row, name: agentName(row.name) }))
     else if (rest[0] === 'map') result = await readableMap(project, values.json)

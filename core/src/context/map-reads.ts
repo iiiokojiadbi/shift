@@ -2,6 +2,7 @@ import { assetLine } from '../documents/entries'
 import { mapBounds, mapParts } from '../documents/map-format'
 import { textFingerprint } from '../markdown'
 import { dirname } from '../paths'
+import { CHAT_NOTICE } from '../records/chat'
 import { agentName } from '../records/names'
 
 // The observer tracks file changes. This cursor tracks only map entries returned
@@ -17,7 +18,7 @@ export type MapUpdate = (change: (current?: MapCursor) => MapCursor | undefined)
 
 // A manually listed root file can have the same name as a mark or a cursor key.
 function pathKey(path: string) {
-  return path === '@rules' || path === '__proto__' || path.startsWith('#') ? 'path:' + path : path
+  return path === '@rules' || path === '@chat' || path === '__proto__' || /^[GC]?#/.test(path) ? 'path:' + path : path
 }
 
 // A group count belongs to its folder. Restore the full path of each
@@ -40,7 +41,7 @@ function addSupplement(entries: Map<string, string>, lines: string[]) {
     }
     const match = /^- (File|Folder|Path) `([^`]+)`/.exec(line)
     folder = match?.[1] === 'Folder' ? match[2] : undefined
-    const id = match ? pathKey(match[2]!) : /^- (G?#\d+)\b/.exec(line)?.[1]
+    const id = line === CHAT_NOTICE ? '@chat' : match ? pathKey(match[2]!) : /^- ([GC]?#\d+)\b/.exec(line)?.[1]
     if (id) entries.set(id, line)
   }
 }
@@ -87,7 +88,8 @@ export function deliveredMap(
   if (fullDocs) {
     // Folded groups can use different folder labels. Only the full projection
     // determines the keys used for comparing later reads.
-    for (const key of all.keys()) if (!key.startsWith('.shift/annotations/') && !/^G?#/.test(key) && key !== '@rules') all.delete(key)
+    for (const key of all.keys())
+      if (!key.startsWith('.shift/annotations/') && !/^[GC]?#/.test(key) && key !== '@rules' && key !== '@chat') all.delete(key)
     const full = mapParts('<!-- shift:docs — Shadow Docs -->\n' + fullDocs + '\n<!-- /shift:docs -->')
     for (const [key, row] of full.entries) {
       all.set(key, row)
@@ -111,10 +113,11 @@ export function deliveredMap(
   }
 }
 
-const display = (key: string) => (key.startsWith('.shift/annotations/') ? agentName(key.slice(7)) : key.replace(/^path:/, ''))
+const display = (key: string) =>
+  key === '@chat' ? 'global chat sharing' : key.startsWith('.shift/annotations/') ? agentName(key.slice(7)) : key.replace(/^path:/, '')
 function describe(key: string, entry: string) {
   if (key === '@rules') return entry || 'Map rules cleared.'
-  if (/^G?#/.test(key)) return entry
+  if (key === '@chat' || /^[GC]?#/.test(key)) return entry
   const name = display(key)
   return entry.replace(/^(- (?:\d+ )?)`[^`]+`/, (_, prefix) => prefix + '`' + name + '`')
 }
@@ -235,7 +238,7 @@ export async function readMap(
   const requested = (key: string) =>
     !missing ||
     missing === '*' ||
-    (key !== '@rules' && !/^G?#\d+$/.test(key) && matches(key, missing)) ||
+    (key !== '@rules' && key !== '@chat' && !/^[GC]?#\d+$/.test(key) && matches(key, missing)) ||
     !!locations?.get(key)?.some(path => matches(path, missing))
   let result = missing ? select(entries, requested) : text || 'No map entries.'
   if (!update) return result

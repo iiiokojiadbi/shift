@@ -84,7 +84,7 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
       text = await readCases(project, value)
     } else if (
       typeof value !== 'string' ||
-      !/^(?:G?#\d+|annotations|at|review)$/.test(value) ||
+      !/^(?:[GC]?#\d+|annotations|at|review)$/.test(value) ||
       extra.some(k => !page || (k !== 'after' && !(selection === 'at' && k === (named ? 'name' : 'path'))))
     )
       throw Error('Use annotation alone with #ID, annotations or review, or use "at" with a project path or a knowledge or glossary name.')

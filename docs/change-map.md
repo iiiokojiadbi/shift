@@ -146,6 +146,8 @@ A failed [archive process](../storage/cli.mjs) can report a structured pre-write
 
 **Tests** — [Shared marks](../adapters/npm/test/working-records.test.ts), [receipts and backup](../workspace/test/backup.test.mjs).
 
+For [global chat annotations](knowledge.md#share-annotations-from-a-global-chat), follow the owner's [folder setting](../core/src/project/settings.ts) through the [store](../core/src/project/store.ts), [source selection](../core/src/records/chat.ts) and [reader](../core/src/records/annotation-reader.ts). Check the [map cursor](../core/src/context/map-reads.ts), [named reads](../core/src/tools/read-operation.ts), [graph](../core/src/records/graph.ts) and [CLI](../workspace/cli/commands.mjs) with identical local and chat numbers. Only the index and requested annotation projections can reach the other archive. Verify a restricted place, the absence of chat records in a project snapshot, and the configured folder in [client requests](prompt-cache-checks.md).
+
 ### Connections and skills
 
 **Start with** [Annotation storage](../storage/annotations.mjs), [connections](../storage/sources.mjs), [place identity and evidence](../storage/places.mjs), [graph projection](../core/src/records/graph.ts), [skill access](../core/src/records/skills.ts), [delivery and replay](../core/src/records/skill-delivery.ts) and [skill files](../storage/skills.mjs).

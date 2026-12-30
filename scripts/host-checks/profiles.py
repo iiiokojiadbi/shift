@@ -91,6 +91,8 @@ def profile(host, role):
         write(root / "docs/sample.md", "# Sample\n\n## Topic\n\nShared text.\n")
         put(root, env, "board", "## Goal\n\n- Check\n\n## Current focus\n\nnone\n")
         put(root, env, "decisions", "## Rules\n\n- SharedFixtureRule.\n  Permanent\n- MainFixtureRule.\n  Permanent main\n")
+        if host != "codex":
+            chat_fixture(home, root.parent / "chat", env)
         try:
             yield home, root, env
         finally:
@@ -102,8 +104,23 @@ def put(root, env, key, text, session=None):
     request = dict(action="working-write", changes={key: dict(text=text, revision="")})
     if session:
         request["session"] = session
-    subprocess.run(["bun", "--no-env-file", str(PLUGIN / "archive/cli.mjs"), str(root / ".shift/history.db")],
-                   cwd=root, env=env, input=json.dumps(request).encode(), stdout=subprocess.DEVNULL, check=True)
+    archive_request(root, env, request)
+
+
+def archive_request(root, env, request):
+    return subprocess.check_output(
+        ["bun", "--no-env-file", str(PLUGIN / "archive/cli.mjs"), str(root / ".shift/history.db")],
+        cwd=root, env=env, input=json.dumps(request).encode())
+
+
+def chat_fixture(home, folder, env):
+    settings = "schema_version = 4"
+    write(folder / ".shift/settings.toml", settings)
+    put(folder, env, "board", "PrivateChatBoard")
+    fields = dict(settings=settings, id="new", places=[], detach=[], replacement="ChatFixtureNote")
+    plan = json.loads(archive_request(folder, env, dict(action="annotation-preview", **fields)))
+    archive_request(folder, env, dict(action="annotation-save", revision=plan["revision"], **fields))
+    write(home / ".shift/global.toml", f'folder = "{folder}"\n')
 
 
 def session_file(agent):

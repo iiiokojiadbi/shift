@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import {
   archiveFailure,
   CLIENT_FILE,
+  globalChatFolder,
   loadProject,
   lookupPath,
   type Project,
@@ -76,6 +77,7 @@ export function startupPort(root: string): StartupRolePort {
 // in its server under Bun.
 export const nodeStore: Store = {
   nativeRecords: true,
+  globalChat: () => globalChatFolder(homedir(), nodeStore.read),
   openWorkspace: async root => {
     await promisify(execFile)('bun', ['--no-env-file', '--no-install', workspace, 'web', '--project', root, '--no-open'], {
       cwd: here,

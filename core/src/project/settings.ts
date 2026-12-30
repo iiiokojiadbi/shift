@@ -250,6 +250,28 @@ function readSections(text: string): { sections: Sections; version: number } | s
 }
 
 export const CLIENT_FILE = '.shift/clients.toml'
+
+// Only the user's own configuration chooses a folder to share. A project's
+// settings, archived or live, cannot point a reader at another archive.
+export async function globalChatFolder(home: string | undefined, read: (path: string) => Promise<string | null>) {
+  if (!home) return
+  const windows = /^[A-Za-z]:[/\\]/.test(home)
+  const absolute = windows ? /^[A-Za-z]:\// : /^\//
+  const path = (value: string) => (windows ? value.replaceAll('\\', '/') : value).replace(/\/+$/, '')
+  const base = path(home)
+  if (!absolute.test(base)) return
+  const text = await read(base + '/.shift/global.toml')
+  if (!text) return
+  const parsed = readSections(text)
+  if (typeof parsed === 'string' || parsed.sections.size !== 1) return
+  const fields = parsed.sections.get('')!.filter(row => row.name)
+  const field = fields[0]
+  if (fields.length !== 1 || field?.name !== 'folder' || typeof field.value !== 'string') return
+  const folder = path(field.value).replace(/^~\//, () => base + '/')
+  if (!absolute.test(folder) || /\\|\p{Cc}|(?:^|\/)\.{1,2}(?:\/|$)/u.test(folder)) return
+  return folder
+}
+
 export type ClientProfile = 'auto' | 'sub' | 'off'
 export type ClientPolicy = { profile: ClientProfile; namedRole?: 'worker' | 'sub'; needsName?: boolean }
 

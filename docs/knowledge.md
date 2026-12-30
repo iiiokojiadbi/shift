@@ -2,6 +2,7 @@
 
 - Knowledge and where it goes
 - Write one useful thought
+- Share annotations from a global chat
 - Supplement an installed skill
 - Check the result in a fresh chat
 
@@ -20,6 +21,24 @@ Consider a test suite that skips a check silently.
 The first line lets another reader recognize the problem on the map. An optional heading and the next line can serve the same purpose in a longer article. State any conditions that matter. Include the clue that distinguishes this problem from similar failures. If you know how to check the explanation, include that too.
 
 Point to the whole development guide with a short reason to open it. Use the exact skip condition in the test fixture as evidence. The guide keeps the instructions for installing the browser. The note explains why to check. Changing the condition will flag the claim for review. [Shadow Code](source-checks.md#bind-and-recheck-a-claim) can track a different selection for each claim.
+
+## Share annotations from a global chat
+
+You can plan work before a project exists. Start Shift in a dedicated folder for general conversations. In your own `~/.shift/global.toml`, name that folder with an absolute path or one starting with `~/`.
+
+```toml
+folder = "~/general/chat"
+```
+
+This file has one setting. Keep it in your home directory. Shift ignores a copy inside another project. The folder uses the ordinary project settings and archive. Open chats there to use all the usual tools. Each chat keeps its own working letter.
+
+**All visible annotations in this folder, including existing ones, become readable by agents in every other started and enabled project using this configuration.** Review them before enabling this. Keep private details out of the text, captions and place labels. Only annotations cross over. The board, decisions, glossary, document map, working letters, cases and saved shifts stay in the chat folder.
+
+For example, record the reason for choosing offline maps in annotation `#1`. Later, a new project can have its own `#1`. Its startup map lists the chat note as `C#1` within the usual map budget. Use `shift_read(annotation="annotations")` for the complete list and `shift_read(annotation="C#1")` for the text and places. A fresh read sees the current note. Edit it in the chat folder using its local ID. The CLI equivalents are `sft map` and `sft document C#1`. If an always-loaded file has that name, use `sft document --chat C#1` for the note. In the web workspace open the chat folder itself.
+
+A path attached to a chat annotation belongs to the chat folder. A matching filename in a project creates no connection. [Place checks](annotations.md#visibility-and-missing-places) still apply to the whole annotation. Use `shift_read(annotation="graph", name="C#1")` or `sft annotations --graph --chat C#1` to follow its connections. Global skill additions use separate `G#` IDs.
+
+Remove the setting to stop sharing. Changing the folder selects a different set of `C#` IDs. A missing, disabled or unreadable source supplies no notes. Existing conversations keep any text they already received.
 
 ## Supplement an installed skill
 

@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { archiveFailure, loadProject, type Project, type Store } from '../../../core/src/index'
+import { archiveFailure, globalChatFolder, loadProject, type Project, type Store } from '../../../core/src/index'
 
 function fsErrorCode(error: unknown): string | undefined {
   const cause = error as { code?: string; message?: string } | null
@@ -11,8 +11,17 @@ function fsErrorCode(error: unknown): string | undefined {
 
 // The core's store over Claude Code's files and processes.
 export function claudeStore($: EngineInterface): Store {
+  const read = (path: string) =>
+    $.fs.read(path).then(
+      text => (typeof text === 'string' ? text : null),
+      () => null,
+    )
   return {
     nativeRecords: true,
+    globalChat: async () => {
+      const home = (await $.env.get('OS')) === 'Windows_NT' ? await $.env.get('USERPROFILE') : await $.env.get('HOME')
+      return globalChatFolder(home, read)
+    },
     openWorkspace: async root => {
       const child = $.process.spawn({
         cwd: $.plugin.root,
@@ -43,11 +52,7 @@ export function claudeStore($: EngineInterface): Store {
         ;(piece.value.stream === 'stdout' ? stdout : stderr).push(piece.value.text)
       }
     },
-    read: path =>
-      $.fs.read(path).then(
-        text => (typeof text === 'string' ? text : null),
-        () => null,
-      ),
+    read,
     realPath: async path => {
       const info = await $.fs.stat(path, { resolve: true }).catch(() => null)
       return info?.realPath?.replaceAll('\\', '/') ?? null

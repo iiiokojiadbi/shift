@@ -27,6 +27,8 @@ Read the preview. After checking the sources, repeat the same fields with `actio
 
 If the preview suggests a related mark, check whether it answers the same question. An exact text and place match takes priority over an overlap. A common navigation link to a whole file alone does not trigger a suggestion. A suggestion never merges records. When a note grows past five places, the prompt counts individual attachments, including different symbols in the same file.
 
+A [global chat folder](knowledge.md#share-annotations-from-a-global-chat) can contribute read-only entries such as `C#1`. Read the text with `shift_read(name="C#1")` or include its places with `shift_read(annotation="C#1")`. Local file queries and review queues stay within the current project.
+
 ## Edit a mark
 
 - Read `shift_read(name="#42")` for the explanation and warnings. Add `section` to read one part. Before editing text, use `shift_read(name="#42", numbered=true)` and [replace the selected lines](record-edits.md#edit-one-or-more-targets) with the returned `r-` revision.

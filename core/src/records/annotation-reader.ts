@@ -5,6 +5,7 @@ import { GLOSSARY } from '../layout'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import type { Annotation, AnnotationEntry, AnnotationSummary } from './annotations'
+import { chatSource } from './chat'
 import type { Neighborhood } from './graph'
 import { type SkillFile, type SkillView, visibleSkill } from './skills'
 
@@ -100,14 +101,9 @@ async function globalRows<Q extends Query>(p: Project, query: Q): Promise<Result
   })
 }
 
-// Keep the choice of store, visibility and projection together. Presentation
-// can rank results, but callers never fetch an article to filter its places.
-export async function annotationRows<Q extends Query>(p: Project, query: Q): Promise<Results[Q['projection']][]> {
-  const skills = p.skills
-  const filter = query.projection === 'graph' ? query.graph : query.filter
-  const id = filter?.annotation
-  const selected = id?.startsWith('G#') ? [] : await annotationSelection(p, query)
-  const local = selected.length
+async function projectRows<Q extends Query>(p: Project, query: Q): Promise<Results[Q['projection']][]> {
+  const selected = await annotationSelection(p, query)
+  return selected.length
     ? await archiveCall<Results[Q['projection']][]>(p, {
         action: 'annotation-report',
         settings: p.settingsText,
@@ -117,6 +113,38 @@ export async function annotationRows<Q extends Query>(p: Project, query: Q): Pro
         selected,
       })
     : []
+}
+
+// Only these three projections cross the folder boundary. Path notifications,
+// edit previews, pending checks and skill delivery always use the local view.
+type ChatQuery =
+  | { projection: 'summary' }
+  | { projection: 'full'; filter: { annotation: string } }
+  | { projection: 'graph'; graph: Neighborhood }
+
+export async function chatRows<Q extends ChatQuery>(p: Project, query: Q) {
+  const catalog = p.skills
+  const empty: Results[Q['projection']][] = []
+  try {
+    const source = await chatSource(p)
+    if (!source || source === 'self') return { here: source === 'self', rows: empty }
+    const rows = await projectRows(source, query)
+    if (catalog !== p.skills) throw Error('Record access changed.')
+    for (const row of rows) row.id = 'C' + row.id
+    return { here: false, rows }
+  } catch {
+    // A failed external read must not hide local notes or disclose the source path.
+    return { here: false, rows: empty }
+  }
+}
+
+// Keep the choice of store, visibility and projection together. Presentation
+// can rank results, but callers never fetch an article to filter its places.
+export async function annotationRows<Q extends Query>(p: Project, query: Q): Promise<Results[Q['projection']][]> {
+  const skills = p.skills
+  const filter = query.projection === 'graph' ? query.graph : query.filter
+  const id = filter?.annotation
+  const local = id?.startsWith('G#') ? [] : await projectRows(p, query)
   const global = id?.startsWith('#') ? [] : await globalRows(p, query)
   if (skills !== p.skills) throw Error('Record access changed.')
   if (query.projection === 'graph' || query.filter?.skills) return global.concat(local)
