@@ -1,0 +1,107 @@
+name: Publish verified package
+run-name: ${{ inputs.publish && 'Publish' || 'Check' }} ${{ inputs.package }} ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package
+        required: true
+        type: choice
+        options: [shift, shift-web]
+      version:
+        description: Exact version in the approved archive
+        required: true
+        type: string
+      asset:
+        description: Numeric release asset ID in this repository
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 of the locally tested tarball
+        required: true
+        type: string
+      publish:
+        description: Publish directly to npm under latest after verification
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: >-
+      github.repository == 'iiiokojiadbi/shift' && github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    environment: npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.19.0
+          package-manager-cache: false
+
+      - name: Verify the tested bytes and the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ inputs.package }}
+          VERSION: ${{ inputs.version }}
+          ASSET: ${{ inputs.asset }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ASSET" =~ ^[1-9][0-9]*$ && "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$PRODUCT" == shift || "$PRODUCT" == shift-web ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" -H 'Accept: application/octet-stream' > verified.tgz
+          echo "$SHA256  verified.tgz" | sha256sum --check -
+          tar -xOzf verified.tgz package/package.json > manifest.json
+          source=adapters/npm
+          if [[ "$PRODUCT" == shift-web ]]; then source=workspace/server; fi
+          gh api "repos/$GITHUB_REPOSITORY/contents/$source/package.json?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' > source.json
+          node <<'NODE'
+          const assert = require('node:assert/strict')
+          const { PRODUCT, VERSION, GITHUB_REPOSITORY, GITHUB_SHA } = process.env
+          const pkg = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8'))
+          const source = JSON.parse(require('node:fs').readFileSync('source.json', 'utf8'))
+          assert.equal(pkg.name, '@iiiokojiadbi/' + PRODUCT)
+          assert.equal(pkg.version, VERSION)
+          assert.equal(pkg.name, source.name)
+          assert.equal(pkg.version, source.version)
+          assert.equal(pkg.gitHead, GITHUB_SHA)
+          assert.equal(pkg.repository.url, 'git+https://github.com/' + GITHUB_REPOSITORY + '.git')
+          assert(!pkg.private && !pkg.publishConfig)
+          async function checkRegistry() {
+            const res = await fetch('https://registry.npmjs.org/' + encodeURIComponent(pkg.name))
+            assert(res.ok, 'Check registry availability and first publication')
+            const data = await res.json()
+            assert(!Object.hasOwn(data.versions, VERSION), 'Version already exists. Compare the public archive before resuming.')
+            const latest = data['dist-tags'].latest
+            assert.match(latest, /^\d+\.\d+\.\d+$/)
+            const old = latest.split('.').map(BigInt)
+            const diff = VERSION.split('.').map((v, i) => BigInt(v) - old[i])
+            assert(diff.find(n => n !== 0n) > 0n, 'Refusing to move latest back')
+          }
+          checkRegistry().catch(error => { console.error(error.message); process.exitCode = 1 })
+          NODE
+          if [[ "$PRODUCT" == shift ]]; then
+            tag="shift-npm--v$VERSION"
+            matches=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+            if grep -Fxq "refs/tags/$tag" <<< "$matches"; then
+              echo "Release tag $tag already exists. Check the registry and the tagged commit."
+              exit 1
+            fi
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+
+      - name: Publish the verified tarball using npm trusted publishing
+        if: inputs.publish
+        run: npm publish ./verified.tgz --ignore-scripts --access public --tag latest --registry=https://registry.npmjs.org/

@@ -48,6 +48,7 @@ import {
   renderSessionFiles,
   SERVER_HINT,
   SHIFT_TOO_EARLY,
+  startConfirmation,
   STARTED,
   supportLabel,
 } from '../texts/prompts'
@@ -126,6 +127,12 @@ const ROWS: readonly Row[] = [
       await observeUsage(project, START_TOOL)
       const started = await startProject(project, raw.language, raw.sources)
       if ('deny' in started) return started
+      // This host rebuilds the system section before the very next model request.
+      // Let that hook own the snapshot, including its observer and map cursor.
+      if (call.host === 'opencode') {
+        const created = !('noBoard' in started) && started.created
+        return { result: startConfirmation(created, 'noBoard' in started), started: true, created }
+      }
       const word = 'noBoard' in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED
 
       return {

@@ -308,13 +308,19 @@ export const FIRST_DECISION = {
   en: "# User decisions\n\n## Decision language\n\n- Write decisions in the user's language until the user explicitly revokes this rule.\n  Permanent\n",
 }
 
-export const STARTED = `Shift is started in this project: the board is empty. Its other tools are shown from your next message on; until then go by the instructions below. Read it with ${READ_TOOL}(name="board") and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the user's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`
+const emptyBoard = 'Shift is started in this project: the board is empty.'
+const nextAfterStart = `Read it with ${READ_TOOL}(name="board") and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the user's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`
+export const STARTED = `${emptyBoard} Its other tools are shown from your next message on; until then go by the instructions below. ${nextAfterStart}`
 
-export const ALREADY_STARTED =
-  'Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.'
+const running = 'Shift is already running in this project; the start wrote nothing.'
+export const ALREADY_STARTED = running + ' Its instructions and current records follow.'
 
 // A project of its own without a board: the board is the agent's to write, not a start's to invent.
-export const NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create the board before continuing. ${BOARD_FORMAT} Its instructions and current records follow.`
+const missingBoard = `Shift is already running in this project, and it has no board; the start wrote nothing. Create the board before continuing. ${BOARD_FORMAT}`
+export const NO_BOARD = missingBoard + ' Its instructions and current records follow.'
+
+export const startConfirmation = (created: boolean, noBoard: boolean) =>
+  noBoard ? missingBoard : created ? `${emptyBoard} ${nextAfterStart}` : running
 
 // A tool a harness still offers in a project the owner turned off.
 export const DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`

@@ -2,6 +2,27 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.98.0
+
+### Upgrade note
+
+- If you use the browser workspace, install `@iiiokojiadbi/shift-web` alongside [the updated CLI](docs/install.md#workspace-cli). Restart the workspace server and reopen the page. Shift 0.97.0 projects need no data conversion.
+- Start a fresh conversation after updating so the client loads the new case tools. Existing conversations can retain their previous tool definitions.
+
+### Added
+
+- Record a decision as an annotation in a [designated global chat folder](docs/knowledge.md#share-annotations-from-a-global-chat). Project agents can read its annotations by `C#` ID without importing the original chat, board or letters. All accessible annotations in that folder are shared.
+- Main agents can [manage cases and ideas](docs/cases.md#work-on-a-case) with `shift_tasks`, including from a client without a global CLI installation. Helpers retain read-only access.
+- The [standard input and output interface](docs/stdio.md) supports external integrations, including the separate Pi Roam adapter. A trusted coordinator can check project status, open questions and recent shifts without waking a project agent.
+
+### Changed
+
+- The plugin and CLI work without browser assets. [Shift Web](docs/workspace.md#open-a-project) is optional. The CLI finds a compatible installation and explains how to add it when it is missing.
+
+### Fixed
+
+- In OpenCode, starting Shift in a new project no longer sends a second copy of the full instructions and records in the tool result.
+
 ## 0.97.0
 
 ### Upgrade note

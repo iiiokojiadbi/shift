@@ -1704,8 +1704,11 @@ test('a project that has not started Shift shows one tool, no block and no comma
     expect(await server.prompt('reader', 'go')).toBe('go')
     expect(await readdir(root)).toEqual([])
     const started = await server.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
-    expect(started?.content).toContain('# Shift')
-    expect(await server.context('reader')).toContain('<shift')
+    expect(started?.content).toContain('the board is empty')
+    expect(started?.content).not.toContain('## Working with Shift')
+    const first = await server.context('reader')
+    expect(first.match(/## Working with Shift/g)).toHaveLength(1)
+    expect(await server.context('reader')).toBe(first)
     expect(server.tools.has('shift_record')).toBe(true)
     expect([...server.commands.keys()].sort()).toEqual(['shift', 'shift-tasks', 'unshift'])
   } finally {
@@ -1794,7 +1797,7 @@ test('each main chat validates settings and refreshes the shared catalog in a ru
   try {
     expect(await server.context('first')).toBe('')
     expect([...server.tools.keys()]).toEqual(['shift_start'])
-    expect((await server.tools.get('shift_start')?.execute({}, { sessionID: 'first' }))?.content).toContain('# Shift')
+    expect((await server.tools.get('shift_start')?.execute({}, { sessionID: 'first' }))?.content).toContain('the board is empty')
     expect(await server.context('first')).toContain('<shift')
     await writeFixture(path, 'schema_version = 1\nenabled = false\nretired = true\n')
     expect(await server.context('second')).toBe('')
