@@ -75,13 +75,14 @@ function session(key: string) {
 // One Bun process can use the packaged archive directly. The store still opens and closes each transaction.
 const runtime = join(dirname(archive), 'archive.mjs')
 type Change = { kind: 'record' | 'annotation' | 'tasks'; id: string }
-function storage(state: State, diagnostics: boolean, changes: Change[], chat?: string, intent?: string): Store {
+function storage(state: State, diagnostics: boolean, changes: Change[], chat?: string, intent?: string, historySession?: string): Store {
   return {
     ...nodeStore,
     globalChat: async () => chat,
     openWorkspace: undefined,
     archive: async (root, json) => {
       const fields = JSON.parse(json)
+      if (historySession && root === chat) fields.historySession = historySession
       if (fields.action === 'begin' && intent) {
         fields.key = fingerprint('intent', fields.session, intent)
       }
@@ -147,7 +148,7 @@ async function bind(scope: unknown, intent?: string, inspect = false) {
   // The private channel survives a capability change. An outstanding acceptance must settle in that same loop.
   const state = inspect ? fresh() : session(actor)
   const changes: Change[] = []
-  const store = storage(state, scope.diagnostics === true, changes, chat, intent)
+  const store = storage(state, scope.diagnostics === true, changes, chat, intent, scope.global ? actor : undefined)
   const project = await loadProject(store, root, actor, role === 'main' ? actor : '')
   if (project.problem) throw Error(project.problem)
   return { changes, role, actor, state, project, explicit, chat, global: !!scope.global } as const

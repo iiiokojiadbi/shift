@@ -42,6 +42,7 @@ function handle(line: string) {
             'native',
             'pending',
             'waiting',
+            'private-history',
             'ack',
             'cancel',
             'usage',

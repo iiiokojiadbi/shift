@@ -1,10 +1,10 @@
 import { afterAll, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
-import { cp, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { LETTER } from '../../../core/test/data'
-import { cleanup, outsideTerminalEnv, scratch } from './scratch'
+import { cleanup, isolateGit, outsideTerminalEnv, scratch } from './scratch'
 
 // Exercise the portable product so source files cannot mask a missing module.
 const entry = join(import.meta.dirname, '../../../dist/runtime/host.ts')
@@ -391,6 +391,93 @@ test('task commands bind to the host project even in global scratch sessions and
     }
     expect(await pipe.request({ ...query, target: cwd })).toEqual({ state: 'not_started' })
     expect(await readdir(cwd)).not.toContain('.shift')
+  } finally {
+    await pipe.stop()
+  }
+})
+
+test('Global shares work but keeps history, delivery and retention in each conversation', async () => {
+  const home = await realpath(await scratch('host-chat-history'))
+  const root = join(home, 'scratch')
+  const chat = join(home, 'chat')
+  for (const dir of [root, chat, join(home, '.shift')]) await mkdir(dir)
+  await writeFile(join(home, '.shift/global.toml'), 'folder = "~/chat"\n')
+  const a = { root, global: true, explicit: true, role: 'main', session: 'alpha', branch: '1' }
+  const b = { ...a, session: 'beta' }
+  const pipe = start(home)
+  const tool = async (scope: object, name: string, args: object) => pipe.request({ op: 'tool', scope, name, args })
+  const history = async (scope: object, args: object = {}) => (await tool(scope, 'shift_history', args)).text
+  const write = async (scope: object, text: string, revision = 'new') =>
+    (
+      await tool(scope, 'shift_record', {
+        action: 'replace',
+        name: 'letter',
+        revision,
+        lines: 'all',
+        replacement: LETTER.replace('fixing tests', text),
+      })
+    ).text
+  try {
+    const hello = await pipe.request({ op: 'hello' })
+    await tool(a, 'shift_start', { sources: [] })
+    await write(a, 'Private Alpha')
+    const { pending } = await tool(a, 'shift', { after: 'wait', review: 'updated' })
+    const migration = async () => (await tool(b, 'shift_setup', { section: 'migration' })).text
+    expect(await migration()).toContain('Waiting letters: 0. Pending or unsettled shifts: 1.')
+    expect(await history(b)).not.toContain('Private Alpha')
+    await pipe.request({ op: 'boundary', scope: a, pending: pending.id, identity: pending.identity, boundary: 'reset' })
+    expect(await migration()).toContain('Waiting letters: 1. Pending or unsettled shifts: 0.')
+    expect(await history(a)).toContain('Private Alpha')
+    for (const scope of [b, { ...a, branch: '2' }]) {
+      expect(await history(scope)).not.toContain('Private Alpha')
+      expect(await history(scope, { action: 'search', query: 'Alpha' })).toBe('No matches.')
+      expect(JSON.stringify(await pipe.request({ op: 'context', scope }))).not.toContain('s-1')
+      for (const action of ['read', 'export', 'take', 'delete']) {
+        const denied = await pipe.send({ op: 'tool', name: 'shift_history', scope, args: { action, id: 's-1' } })
+        expect(denied.error).toBeTruthy()
+      }
+    }
+    let revision = 'new'
+    for (let i = 0; i < 11; i++) {
+      const changed = await write(b, 'Private Beta ' + i, revision)
+      revision = changed.match(/r-[0-9a-f]+/)[0]
+      const next = await pipe.request({ op: 'boundary', scope: b, boundary: 'beta-' + i })
+      expect(next.snapshot.id).toBeTruthy()
+    }
+    const waiting = await pipe.request({ op: 'context', scope: a })
+    expect(waiting.waiting).toBe(pending.id)
+    expect(waiting.recovery).toContain('Private Alpha')
+    expect(waiting.recovery).not.toContain('Private Beta')
+    await pipe.request({ op: 'ack', scope: a, waiting: pending.id })
+    expect(await history(a, { action: 'read', id: 's-1' })).toContain('Private Alpha')
+    expect(await history(b)).toContain('Private Beta 10')
+    expect(await history(b, { action: 'search', query: 'Beta 0' })).toBe('No matches.')
+    expect(await readdir(root)).not.toContain('.shift')
+    expect(hello.capabilities).toContain('private-history')
+    isolateGit()
+    const backup = (...args: string[]) =>
+      JSON.parse(
+        execFileSync(process.execPath, [join(entry, '../workspace/cli.mjs'), '--json', 'backup', ...args], {
+          cwd: chat,
+          env: {
+            ...outsideTerminalEnv(),
+            HOME: home,
+            USERPROFILE: home,
+            XDG_STATE_HOME: join(home, 'xdg'),
+            SHIFT_WORKSPACE_HOME: join(home, 'state'),
+          },
+          encoding: 'utf8',
+        }),
+      )
+    backup('enable', '--history', '--letters')
+    const { repository } = backup('status')
+    await rename(join(chat, '.shift'), join(home, 'original'))
+    expect(backup('restore', repository, chat).verified).toBe(true)
+    expect(await history(a, { action: 'read', id: 's-1' })).toContain('Private Alpha')
+    expect(await history(b)).not.toContain('Private Alpha')
+    expect(await history(b)).toContain('Private Beta 10')
+    expect(await history(a)).not.toContain('Private Beta')
+    expect(await migration()).toContain('Waiting letters: 0. Pending or unsettled shifts: 0.')
   } finally {
     await pipe.stop()
   }

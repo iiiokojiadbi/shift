@@ -31,6 +31,7 @@ function request(raw) {
     'compare',
     'session',
     'letterSession',
+    'historySession',
     'channel',
     'boundary',
     'delivery',

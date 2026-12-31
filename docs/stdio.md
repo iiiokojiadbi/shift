@@ -37,6 +37,10 @@ The host verifies the caller on each request. Populate `scope` from current host
 
 The last three flags default to false. The [client profile](workflow.md#client-profiles) key is `stdio`. Profile `sub` can narrow a role. Profile `off` disables all calls. Check the catalog in the active scope. Include its opaque `identity` as `scopeKey` on subsequent operations to reject a change of memory or role. Never use this identifier as permission.
 
+In a Global chat, the `private-history` capability scopes saved shifts to the session and branch that wrote the working letter. Two chats can use the same board, cases and annotations without receiving each other's earlier letters or searching, taking or deleting each other's snapshots through the host. Retention applies to that conversation. The local owner can still inspect the shared archive with the CLI. This is a routing rule for the host. It does not restrict shell access.
+
+Migration counts cover the entire archive. Restoring a backup with both history and letters lets the same conversation read its snapshots in the original folder. Restore leaves previous deliveries inactive. A backup without letters omits the conversation identity.
+
 ## Prepare a request
 
 ```json

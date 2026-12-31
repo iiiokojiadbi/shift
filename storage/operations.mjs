@@ -113,6 +113,33 @@ function sameRecords(left, right) {
 
 const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined)
 
+// Global chats share working records but see only snapshots of their own letter.
+// Keep ids, content references and the owner's unfiltered archive in one database.
+function privateHistory(store, session) {
+  const channel = contentID(recordKey('letter', session))
+  const all = store.shifts
+  function belongs(entry) {
+    if (entry?.letterSource) return entry.letterSource.channel === channel
+    // Restore drops all delivery state. Only a backup with letters keeps the
+    // opaque host session in the snapshot's own metadata.
+    return entry && entry.key === `restored-${entry.id}` && readAbout(entry.about).session === session
+  }
+  return {
+    ...store,
+    allShifts: all,
+    shifts: {
+      ...all,
+      get(id) {
+        const entry = all.get(id)
+        return belongs(entry) ? entry : undefined
+      },
+      *entries(reverse) {
+        for (const pair of all.entries(reverse)) if (belongs(pair[1])) yield pair
+      },
+    },
+  }
+}
+
 function getShift(store, id) {
   const entry = store.shifts.get(id)
   if (!entry) throw new Error('unknown shift')
@@ -177,7 +204,7 @@ function expiredEntries(store, limit, releaseSession = '', expireWait = false) {
   return completed.filter((entry, index) => {
     const outside = index < completed.length - limit
     if (!held.has(entry.id)) return outside
-    return expireWait && explicitWait(entry) && (outside || count - (entry.ordinal ?? 0) >= limit)
+    return expireWait && explicitWait(entry) && (outside || (!store.allShifts && count - (entry.ordinal ?? 0) >= limit))
   })
 }
 
@@ -191,8 +218,9 @@ function rotate(store, limit, expireWait = false) {
     }
   }
   for (const entry of expired) store.shifts.delete(entry.id)
+  // Content may still be referenced by a different conversation.
   const referenced = new Set()
-  for (const [, entry] of store.shifts.entries()) {
+  for (const [, entry] of (store.allShifts ?? store.shifts).entries()) {
     for (const digest of Object.values(entry.files)) referenced.add(digest)
   }
   // Materialize the keys before deleting from the same transaction.
@@ -244,7 +272,7 @@ function author(session) {
 // Only the last completion can be offered. A later delivery never exposes
 // an older chat's unrelated waiting letter as a replacement.
 function missed(store, r) {
-  if (!r.session || store.waiting.get(r.session)) return ''
+  if (store.allShifts || !r.session || store.waiting.get(r.session)) return ''
   let latest
   let unfinished
   for (const [, entry] of store.shifts.entries()) {
@@ -278,7 +306,7 @@ function deliveryEntry(store, id) {
   const newer =
     !!entry.completion &&
     explicitWait(entry) &&
-    ((store.proof?.(latestKey) ?? 0) > entry.completion ||
+    ((!store.allShifts && (store.proof?.(latestKey) ?? 0) > entry.completion) ||
       [...store.shifts.entries()].some(([, other]) => other.state === 'complete' && other.completion > entry.completion))
   return {
     id,
@@ -570,6 +598,7 @@ function discard(store, r) {
 }
 
 export function transact(store, r) {
+  if (r.historySession) store = privateHistory(store, r.historySession)
   if (r.action === 'waiting' && r.key === 'discarded') return !!store.proof?.(`meta:discard:${r.id}`)
   if (r.action === 'take' || (r.action === 'waiting' && r.key === 'missed')) return missed(store, r)
   if (r.action === 'discard') return discard(store, r)
@@ -588,7 +617,9 @@ export function transact(store, r) {
       return {
         format: 'SQLite',
         waiting: [...store.waiting.entries()].length,
-        pending: [...store.shifts.entries()].filter(([, entry]) => entry.state === 'pending' || entry.state === 'unsettled').length,
+        pending: [...(store.allShifts ?? store.shifts).entries()].filter(
+          ([, entry]) => entry.state === 'pending' || entry.state === 'unsettled',
+        ).length,
       }
     }
   }
