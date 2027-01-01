@@ -237,14 +237,18 @@ function ports({ state, project, role, actor, explicit }: Caller, reading: Readi
 
 async function initial(project: Project, state: State, level: 1 | 2) {
   const snapshot = await sessionSnapshot(project)
-  const files = renderSessionFiles(snapshot.files, await taskCounts(project))
+  const counts = await taskCounts(project)
+  const files = renderSessionFiles(snapshot.files, counts)
   state.looks = {
     ...FRESH_LOOKS,
     seen: (await changedRecords(project, null, 'other')).seen,
     map: await initialMap(project, snapshot),
   }
   state.loaded = project.settingsText ?? ''
-  return [sessionDoctrine(project.settings, level).doctrineBody, files].filter(Boolean).join('\n\n')
+  const instructions = sessionDoctrine(project.settings, level).doctrineBody
+  const text = [instructions, files].filter(Boolean).join('\n\n')
+  // Keep the separators with the following part. Consumers need not parse tags in arbitrary record text.
+  return { text, parts: { instructionsEnd: instructions.length, countsStart: counts ? text.length - counts.length - 2 : undefined } }
 }
 
 export async function dispatch(m: Fields) {
@@ -271,17 +275,18 @@ export async function dispatch(m: Fields) {
     if (role === 'worker') {
       const block = await api.context(m.fresh === true ? undefined : state.worker)
       state.worker = block?.memory
-      return { ...status, text: block?.text, notice: block?.notice }
+      const parts = block && { instructionsEnd: block.memory.observation.doctrine.length }
+      return { ...status, text: block?.text, parts, notice: block?.notice }
     }
     const fresh = m.fresh === true || state.loaded === undefined
-    const text = fresh ? await initial(project, state, explicit ? 2 : 1) : undefined
+    const startup = fresh ? await initial(project, state, explicit ? 2 : 1) : undefined
     const offer = await promptRecords(courier, true, true)
     const hint = shiftHint(state.gauge, reading)
     state.gauge = hint.gauge
     await offer.delivered()
     return {
       ...status,
-      text,
+      ...startup,
       notice: [...offer.notes.map(wrap), hint.text].filter(Boolean).join('\n\n'),
       waiting: offer.waiting,
       recovery: offer.recovery,

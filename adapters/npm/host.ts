@@ -35,6 +35,7 @@ function handle(line: string) {
           capabilities: [
             'catalog',
             'context',
+            'context-parts',
             'tool',
             'reference',
             'project',

@@ -3,6 +3,7 @@
 - Start the process
 - Identify the caller
 - Prepare a request
+  - Reconnect in the same history
   - Read a project as a coordinator
 - Replace history
 - Recover from interruption
@@ -54,6 +55,12 @@ Migration counts cover the entire archive. Restoring a backup with both history 
 - The main conversation can use [shift_tasks](cases.md#work-on-a-case) through `tool`. For example, send `"name":"shift_tasks","args":{"args":["case","list"]}` with its scope. Task writes emit a `tasks` change with an opaque event ID. A disconnected write can have committed. Check the current card or idea before trying again.
 - `reference` reads a shared `annotation` such as `C#1`. The reply includes its source identifier, revision, digest and text. Pass that digest as `expected` when acting on a prior decision. A mismatch stops the read. The reference grants no additional access.
 - `usage` returns aggregate item counts for this scope since its observer started. The process retains up to 32 recent observers. This adapter keeps no separate transcript or activity log of reads. The archive still commits edits and delivery receipts.
+
+### Reconnect in the same history
+
+A restarted process can return `context.text` even with `fresh: false`. That process needs a new change observer. The conversation may still have its original instructions. Compare the returned text with what the host actually showed for the same identity and history. Keep unchanged instructions in place. Continue to handle `notice`, `waiting` and `recovery` independently.
+
+With the `context-parts` capability, each `context.text` comes with `parts`. These offsets count UTF-16 code units in `text`, not bytes. `text.slice(0, parts.instructionsEnd)` gives the role's complete instructions. `text.slice(parts.instructionsEnd, parts.countsStart)` gives the startup records. When `parts.countsStart` is present, `text.slice(parts.countsStart)` gives the case and idea counts. Separating blank lines belong to the following part. The three slices concatenate to the exact original text. A worker has no counts. Do not look for section boundaries in user-authored text.
 
 ### Read a project as a coordinator
 

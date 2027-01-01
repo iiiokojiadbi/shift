@@ -334,9 +334,25 @@ test('task commands bind to the host project even in global scratch sessions and
   const tool = (scope: object, name: string, args: object) => pipe.request({ op: 'tool', scope, name, args })
   const tasks = async (scope: object, ...args: unknown[]) => JSON.parse((await tool(scope, 'shift_tasks', { args })).text)
   try {
-    await pipe.request({ op: 'hello' })
+    expect((await pipe.request({ op: 'hello' })).capabilities).toContain('context-parts')
     for (const scope of [project, global]) await tool(scope, 'shift_start', { sources: [] })
     expect((await tasks(project, 'case', 'create', 'Local')).id).toBe('CASE-1')
+    const main = await pipe.request({ op: 'context', scope: project })
+    const worker = await pipe.request({ op: 'context', scope: child })
+    for (const view of [main, worker]) {
+      const { instructionsEnd, countsStart } = view.parts
+      const instructions = view.text.slice(0, instructionsEnd)
+      const records = view.text.slice(instructionsEnd, countsStart)
+      expect(instructions).not.toContain('<shift-record')
+      expect(records).toStartWith('\n\n<')
+      expect(records).toContain('<shift-record name="map">')
+      expect(records).not.toContain('Cases · To Do')
+    }
+    expect(main.text.slice(0, main.parts.instructionsEnd)).toBe((await tool(project, 'shift_guide', {})).text)
+    expect(main.text.slice(main.parts.countsStart)).toStartWith('\n\n<shift note="Cases · To Do 1 ')
+    expect(worker.text.slice(0, worker.parts.instructionsEnd)).toEndWith('</shift>')
+    expect(worker.parts.countsStart).toBeUndefined()
+    expect((await pipe.request({ op: 'context', scope: project })).parts).toBeUndefined()
     expect((await tasks(global, 'case', 'create', 'Shared')).id).toBe('CASE-1')
     await tasks(global, 'case', 'edit', 'CASE-1', '--revision', '1', '--status', 'Done')
     expect((await tasks(project, 'case', 'show', 'CASE-1')).title).toBe('Local')
